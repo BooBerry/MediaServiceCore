@@ -78,6 +78,10 @@ public class MediaServiceData {
             | CONTENT_SHORTS_CHANNEL | CONTENT_SHORTS_NEWS;
     public static final int CONTENT_SHORTS_ALL = (CONTENT_SHORTS_ALL_OLD & ~(CONTENT_SHORTS_TRENDING_OLD | CONTENT_SHORTS_HISTORY)) | CONTENT_SHORTS_GAMING
             | CONTENT_SHORTS_MUSIC | CONTENT_SHORTS_SPORTS | CONTENT_SHORTS_LIVE | CONTENT_SHORTS_MY_VIDEOS;
+    /**
+     * The watched videos of Home and Subscriptions, which the watched quick toggle turns off and on
+     */
+    public static final int CONTENT_WATCHED_ALL = CONTENT_WATCHED_HOME | CONTENT_WATCHED_SUBSCRIPTIONS;
     public static final int CONTENT_HIDDEN_DEFAULT = CONTENT_SHORTS_SUBSCRIPTIONS | CONTENT_SHORTS_HISTORY | CONTENT_SHORTS_NEWS
             | CONTENT_UPCOMING_HOME;
     private static MediaServiceData sInstance;
@@ -103,6 +107,8 @@ public class MediaServiceData {
     private String mDataApiKey;
     private boolean mIsShortsQuickToggleEnabled;
     private boolean mIsShortsQuickToggleHiding;
+    private boolean mIsWatchedQuickToggleEnabled;
+    private boolean mIsWatchedQuickToggleHiding;
     private List<String> mClientOrder = new ArrayList<>();
     private String mKeptAuthHeader;
     private String mKeptTvPoToken;
@@ -236,21 +242,22 @@ public class MediaServiceData {
     }
 
     /**
-     * Hidden now. While the Shorts quick toggle is enabled and off, none of the Shorts options apply.
+     * Hidden now. While the Shorts quick toggle is enabled and off, none of the Shorts options apply. The same goes for the
+     * watched quick toggle and the watched options.
      */
     public boolean isContentHidden(int content) {
         return (getHiddenContent() & content) == content;
     }
 
     /**
-     * Chosen in the settings, whether the Shorts quick toggle is on or off
+     * Chosen in the settings, whether the Shorts and watched quick toggles are on or off
      */
     public boolean isContentHiddenInSettings(int content) {
         return (mHiddenContent & content) == content;
     }
 
     /**
-     * All the CONTENT_* chosen in the settings, whether the Shorts quick toggle is on or off
+     * All the CONTENT_* chosen in the settings, whether the Shorts and watched quick toggles are on or off
      */
     public int getHiddenContentInSettings() {
         return mHiddenContent;
@@ -263,11 +270,23 @@ public class MediaServiceData {
     }
 
     private int getHiddenContent() {
-        if (!mIsShortsQuickToggleEnabled || mIsShortsQuickToggleHiding) {
-            return mHiddenContent;
+        return getHiddenContent(mHiddenContent, mIsShortsQuickToggleEnabled && !mIsShortsQuickToggleHiding, isWatchedQuickToggleShowing());
+    }
+
+    /**
+     * @param isShortsShown the Shorts quick toggle is enabled and off
+     * @param isWatchedShown the watched quick toggle is enabled and off
+     */
+    static int getHiddenContent(int hiddenContent, boolean isShortsShown, boolean isWatchedShown) {
+        if (isShortsShown) {
+            hiddenContent &= ~CONTENT_SHORTS_ALL;
         }
 
-        return mHiddenContent & ~CONTENT_SHORTS_ALL;
+        if (isWatchedShown) {
+            hiddenContent &= ~CONTENT_WATCHED_ALL;
+        }
+
+        return hiddenContent;
     }
 
     /**
@@ -294,6 +313,40 @@ public class MediaServiceData {
         mIsShortsQuickToggleHiding = hide;
 
         persistData();
+    }
+
+    /**
+     * A button on the main screen turns the watched options off and on, as they're set. The app's own watched options
+     * (e.g. the subscription groups) go by it too (see isWatchedQuickToggleShowing).
+     */
+    public boolean isWatchedQuickToggleEnabled() {
+        return mIsWatchedQuickToggleEnabled;
+    }
+
+    public void setWatchedQuickToggleEnabled(boolean enable) {
+        mIsWatchedQuickToggleEnabled = enable;
+
+        persistData();
+    }
+
+    /**
+     * The watched quick toggle is on: the watched options apply (while it's enabled)
+     */
+    public boolean isWatchedQuickToggleHiding() {
+        return mIsWatchedQuickToggleHiding;
+    }
+
+    public void setWatchedQuickToggleHiding(boolean hide) {
+        mIsWatchedQuickToggleHiding = hide;
+
+        persistData();
+    }
+
+    /**
+     * The watched quick toggle is enabled and off: none of the watched options apply
+     */
+    public boolean isWatchedQuickToggleShowing() {
+        return mIsWatchedQuickToggleEnabled && !mIsWatchedQuickToggleHiding;
     }
 
     public void setContentHidden(int content, boolean hide) {
@@ -499,6 +552,8 @@ public class MediaServiceData {
         mClientOrder = Helpers.parseStrList(split, 30);
         mKeptAuthHeader = Helpers.parseStr(split, 31);
         mKeptTvPoToken = Helpers.parseStr(split, 32);
+        mIsWatchedQuickToggleEnabled = Helpers.parseBoolean(split, 33);
+        mIsWatchedQuickToggleHiding = Helpers.parseBoolean(split, 34);
 
         if (!isShortsSectionsMigrated) {
             mHiddenContent = migrateShortsSections(mHiddenContent);
@@ -541,7 +596,8 @@ public class MediaServiceData {
                         null, mClientData, mHiddenContent, mIsMoreSubtitlesUnlocked,
                         null, mVisitorCookie, null, null, mFailedAppInfo, mIsLegacyUIEnabled, mDataApiKey,
                         mIsShortsQuickToggleEnabled, mIsShortsQuickToggleHiding, true,
-                        mClientOrder.isEmpty() ? null : mClientOrder, mKeptAuthHeader, mKeptTvPoToken));
+                        mClientOrder.isEmpty() ? null : mClientOrder, mKeptAuthHeader, mKeptTvPoToken,
+                        mIsWatchedQuickToggleEnabled, mIsWatchedQuickToggleHiding));
     }
 
     private void persistCachedDataInt() {

@@ -55,6 +55,34 @@ public class MediaServiceDataTest {
         assertEquals(hidden, MediaServiceData.migrateShortsSections(hidden));
     }
 
+    private static final int WATCHED_AND_SHORTS = MediaServiceData.CONTENT_WATCHED_HOME | MediaServiceData.CONTENT_WATCHED_SUBSCRIPTIONS
+            | MediaServiceData.CONTENT_SHORTS_HOME | MediaServiceData.CONTENT_MIXES;
+
+    @Test
+    public void testThatTheQuickTogglesOnLeaveTheOptionsAsTheyAre() {
+        assertEquals(WATCHED_AND_SHORTS, MediaServiceData.getHiddenContent(WATCHED_AND_SHORTS, false, false));
+    }
+
+    /**
+     * Off, the watched quick toggle shows the watched videos of Home and Subscriptions: the other options still apply
+     */
+    @Test
+    public void testThatTheWatchedQuickToggleOffShowsOnlyTheWatchedVideos() {
+        assertEquals(MediaServiceData.CONTENT_SHORTS_HOME | MediaServiceData.CONTENT_MIXES,
+                MediaServiceData.getHiddenContent(WATCHED_AND_SHORTS, false, true));
+    }
+
+    @Test
+    public void testThatTheShortsQuickToggleOffLeavesTheWatchedVideosHidden() {
+        assertEquals(MediaServiceData.CONTENT_WATCHED_ALL | MediaServiceData.CONTENT_MIXES,
+                MediaServiceData.getHiddenContent(WATCHED_AND_SHORTS, true, false));
+    }
+
+    @Test
+    public void testThatBothQuickTogglesOffLeaveTheOtherOptions() {
+        assertEquals(MediaServiceData.CONTENT_MIXES, MediaServiceData.getHiddenContent(WATCHED_AND_SHORTS, true, true));
+    }
+
     private static final List<String> DEFAULT_CLIENTS = Arrays.asList("TV", "VISIONOS", "WEB", "IOS");
 
     @Test
