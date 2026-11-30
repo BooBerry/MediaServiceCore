@@ -163,6 +163,8 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
         transformFormats(result);
 
+        applyLiveStartFix(result, videoId, clickTrackingParams);
+
         persistRecentTypeIfNeeded(result);
 
         mIsUnplayable = result.isUnplayable();
@@ -817,6 +819,42 @@ public class VideoInfoService extends VideoInfoServiceBase {
         }
 
         mUseAuth = oldUseAuth;
+    }
+
+    /**
+     * A live stream whose head the dash info didn't tell (no start time, see VideoInfoServiceBase#getDashInfo): the app plays neither its
+     * SABR nor its DASH formats without one (see VideoLoaderController#acceptAdaptiveFormats), and switched the client for each, the
+     * next one's formats refused the same way before an iOS client's HLS played (F9X2KJM4 #1-#3: TV, then TV_SAMSUNG, then VISIONOS,
+     * starts of 9.4 and 12 s; XPE94F8T #1, #2, #5, #21). The iOS client's HLS manifest for it now, as the formats fix's (see
+     * applyFixesIfNeeded): one request, with no client switched.
+     */
+    private void applyLiveStartFix(VideoInfo result, String videoId, String clickTrackingParams) {
+        if (!isLiveStartFixNeeded(result.isLive(), result.isUnplayable(), result.getStartTimeMs(), result.getHlsManifestUrl() != null,
+                result.getDashManifestUrl() != null, !Helpers.isNullOrEmpty(result.getAdaptiveFormats()))) {
+            return;
+        }
+
+        boolean oldUseAuth = mUseAuth;
+        mUseAuth = false;
+
+        try {
+            VideoInfoHls videoInfoHls = FetchStages.time("HLS fix", "live start", () -> getVideoInfoIOSHls(videoId, clickTrackingParams));
+
+            if (videoInfoHls != null && videoInfoHls.getHlsManifestUrl() != null) {
+                Log.d(TAG, "Live stream with no start time: its HLS manifest");
+                result.setHlsManifestUrl(videoInfoHls.getHlsManifestUrl());
+            }
+        } finally {
+            mUseAuth = oldUseAuth;
+        }
+    }
+
+    /**
+     * A live stream that plays, whose adaptive formats can't be played for want of a start time, and that has no manifest to play instead
+     */
+    static boolean isLiveStartFixNeeded(boolean isLive, boolean isUnplayable, long startTimeMs, boolean hasHls, boolean hasDash,
+            boolean hasAdaptiveFormats) {
+        return isLive && !isUnplayable && startTimeMs <= 0 && !hasHls && !hasDash && hasAdaptiveFormats;
     }
 
     private boolean hasTranslationLanguages() {
