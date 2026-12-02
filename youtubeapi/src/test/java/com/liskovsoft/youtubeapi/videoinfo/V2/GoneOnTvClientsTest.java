@@ -52,6 +52,41 @@ public class GoneOnTvClientsTest {
     }
 
     /**
+     * YYPVQBK7 #1, a private video: the TV clients that send the account said ERROR, VISIONOS (which doesn't) asked for a sign-in
+     */
+    @Test
+    public void aSignInAskedByVisionOsIsntOtherwise() throws Exception {
+        Map<AppClient, VideoInfo> answers = new HashMap<>();
+        answers.put(AppClient.TV, answer("ERROR"));
+        answers.put(AppClient.TV_SAMSUNG, answer("ERROR"));
+        answers.put(AppClient.VISIONOS, answer("LOGIN_REQUIRED"));
+        answers.put(AppClient.TV_DOWNGRADED, answer("ERROR"));
+
+        assertTrue(VideoInfoService.isGoneOnTvClients(ORDER, answers));
+    }
+
+    /**
+     * VISIONOS refused it for the viewer's age, or it's the only TV client that answered: the others are asked as before
+     */
+    @Test
+    public void aSignInAskedByVisionOsAloneOrForTheAgeIsOtherwise() throws Exception {
+        Map<AppClient, VideoInfo> answers = new HashMap<>();
+        answers.put(AppClient.TV, answer("ERROR"));
+        answers.put(AppClient.TV_SAMSUNG, answer("ERROR"));
+        VideoInfo ageGated = answer("LOGIN_REQUIRED");
+        Field ageGateReason = VideoInfo.class.getDeclaredField("mAgeGateReason");
+        ageGateReason.setAccessible(true);
+        ageGateReason.set(ageGated, 1);
+        answers.put(AppClient.VISIONOS, ageGated);
+        answers.put(AppClient.TV_DOWNGRADED, answer("ERROR"));
+        assertFalse(VideoInfoService.isGoneOnTvClients(ORDER, answers));
+
+        Map<AppClient, VideoInfo> visionOsOnly = new HashMap<>();
+        visionOsOnly.put(AppClient.VISIONOS, answer("LOGIN_REQUIRED"));
+        assertFalse(VideoInfoService.isGoneOnTvClients(new AppClient[]{AppClient.VISIONOS, AppClient.WEB}, visionOsOnly));
+    }
+
+    /**
      * WEB_EMBED says ERROR of a video that can't be embedded, which WEB_SAFARI and IOS played (97MSK8B6): not one of them
      */
     @Test

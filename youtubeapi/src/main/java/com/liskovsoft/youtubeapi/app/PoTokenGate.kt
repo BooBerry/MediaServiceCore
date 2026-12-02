@@ -369,11 +369,12 @@ internal object PoTokenGate {
 
     /**
      * The WEB poToken's generator, a WebView kept for the token of each video, isn't used by the TV client. The TV one has none to
-     * release: it's closed once its token is made (see TvPoTokenProvider#closeMinted).
+     * release: it's closed once its token is made (see TvPoTokenProvider#closeMinted). In the background: the TV fetch isn't held up by
+     * the web token's lock or the main thread (see WebPoTokenProvider#releaseInBackground).
      */
     private fun releaseOtherProviders(client: AppClient) {
         if (client.isTvPotRequired) {
-            WebPoTokenProvider.release()
+            WebPoTokenProvider.releaseInBackground()
         }
     }
 }

@@ -3,6 +3,7 @@ package com.liskovsoft.youtubeapi.app.potokennp2
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenResult
 import com.liskovsoft.sharedutils.helpers.DeviceHelpers
 import com.liskovsoft.sharedutils.mylogger.Log
+import com.liskovsoft.sharedutils.rx.RxHelper
 import com.liskovsoft.youtubeapi.app.AppService
 import com.liskovsoft.youtubeapi.app.potokennp2.generators.PoTokenWebView
 import com.liskovsoft.youtubeapi.app.potokennp2.core.BadWebViewException
@@ -20,6 +21,7 @@ internal object WebPoTokenProvider {
     private object WebPoTokenGenLock
     private var webPoTokenVisitorData: String? = null
     private var webPoTokenStreamingPot: String? = null
+    @Volatile
     private var webPoTokenGenerator: PoTokenGenerator? = null
     @Volatile
     private var expirationMs: Long = -1
@@ -174,6 +176,29 @@ internal object WebPoTokenProvider {
             val old = webPoTokenGenerator
             webPoTokenGenerator = null
             old?.let { runOnMainThreadSync(3) { it.close() } }
+        }
+    }
+
+    /**
+     * The generator there now is closed on a thread of its own, the caller not held up. A TV fetch released it in each of its attempts,
+     * before its request and untimed: it waited for the lock, which the making of a web token holds through its WebView (seconds), then
+     * up to 3 s for the main thread to close it. Only that one is closed: one made meanwhile (e.g. by the fetch's next client, a web
+     * one) is kept. None there: nothing to do.
+     */
+    fun releaseInBackground() {
+        val generator = webPoTokenGenerator ?: return
+
+        RxHelper.runAsync { release(generator) }
+    }
+
+    private fun release(generator: PoTokenGenerator) {
+        synchronized(WebPoTokenGenLock) {
+            if (webPoTokenGenerator !== generator) {
+                return
+            }
+
+            webPoTokenGenerator = null
+            runOnMainThreadSync(3) { generator.close() }
         }
     }
 }

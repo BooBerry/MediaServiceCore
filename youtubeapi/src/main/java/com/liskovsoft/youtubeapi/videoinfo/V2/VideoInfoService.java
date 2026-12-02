@@ -222,7 +222,11 @@ public class VideoInfoService extends VideoInfoServiceBase {
      * ERROR, e.g. removed, or an ID of no video): no other client plays it. In the 1,432 starts of the submissions analyzed to
      * 2026-11-23, no client played a video after one of them had said so. Not WEB_EMBED's ERROR: it says that of a video that can't be
      * embedded, which WEB_SAFARI and IOS played (97MSK8B6, H8ZP1GPV). Asking the others too took 7-9 s, WEB's poToken 4.9-5.7 s of it
-     * (4Z0TV6X2 #1, #2). None of them in the order: the others are asked as before.
+     * (4Z0TV6X2 #1, #2). None of them in the order: the others are asked as before.<br/>
+     * One that doesn't send the account (VISIONOS, see AppClient#isAuthSupported) asking for a sign-in, not for the viewer's age,
+     * doesn't say otherwise: a private video is refused so to a client with no account. YYPVQBK7 #1: TV, TV_SAMSUNG and TV_DOWNGRADED
+     * said "This video is private", VISIONOS "Please sign in", and the fetch asked all 11 clients for 4.7 s, 3.4 s of it WEB's poToken.
+     * At least one of them said it's gone.
      *
      * @param answers of the clients asked, null for one whose request got none
      */
@@ -237,11 +241,15 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
             VideoInfo answer = answers.get(type);
 
-            if (answer == null || !answer.isVisibilityRestricted()) {
+            if (answer == null) {
                 return false;
             }
 
-            gone++;
+            if (answer.isVisibilityRestricted()) {
+                gone++;
+            } else if (type.isAuthSupported() || !answer.isLoginRequired() || answer.isAgeGated()) {
+                return false;
+            }
         }
 
         return gone > 0;
@@ -717,15 +725,26 @@ public class VideoInfoService extends VideoInfoServiceBase {
     }
 
     private VideoInfo getVideoInfo(AppClient client, String videoInfoQuery, boolean auth) {
+        String visitorData = getVisitorData();
+
         if (client.isReelClient()) {
-            Call<VideoInfoReel> wrapper = mVideoInfoApi.getVideoInfoReel(videoInfoQuery, mAppService.getVisitorData(),
+            Call<VideoInfoReel> wrapper = mVideoInfoApi.getVideoInfoReel(videoInfoQuery, visitorData,
                     client.getUserAgent(), client.getInnerTubeName(), client.getClientVersion());
             return FetchStages.time("request", null, () -> getVideoInfoReel(wrapper, auth));
         }
 
-        Call<VideoInfo> wrapper = mVideoInfoApi.getVideoInfo(videoInfoQuery, mAppService.getVisitorData(),
+        Call<VideoInfo> wrapper = mVideoInfoApi.getVideoInfo(videoInfoQuery, visitorData,
                 client.getUserAgent(), client.getInnerTubeName(), client.getClientVersion());
         return FetchStages.time("request", null, () -> getVideoInfo(wrapper, auth));
+    }
+
+    /**
+     * Timed: it waits for the app info's lock, which its refresh holds through a request of its own (see
+     * AppServiceCoreCached#preparePlayerDataRefresh), and gets it when it expired. Untimed, an attempt's time before its request had no
+     * name: QC5736E5 0.5-0.65 s in 3 of 8 starts, 35T6R91C 6.6 s.
+     */
+    private String getVisitorData() {
+        return FetchStages.time("visitor data", null, mAppService::getVisitorData);
     }
 
     private @Nullable VideoInfo getVideoInfo(Call<VideoInfo> wrapper, boolean auth) {
