@@ -32,6 +32,9 @@ internal abstract class BaseMediaGroup(private val options: MediaGroupOptions): 
 
     // The videos the filters left out, counted while the items are made
     private var filteredVideoCount = 0
+    // The rows of a channel's page: the art of the channel and whether the account is subscribed to it (see BrowseService2.getBrowseRowsTV)
+    private var _channelBannerUrl: String? = null
+    private var _channelSubscribed: Boolean? = null
 
     private val titleItem by lazy { getTitleInt() }
     protected open val mediaItemList: List<MediaItem?>? by lazy { getItemWrappersInt()
@@ -104,6 +107,22 @@ internal abstract class BaseMediaGroup(private val options: MediaGroupOptions): 
 
     override fun getChannelUrl(): String? {
         return null
+    }
+
+    override fun getChannelBannerUrl(): String? {
+        return _channelBannerUrl
+    }
+
+    fun setChannelBannerUrl(url: String?) {
+        _channelBannerUrl = url
+    }
+
+    override fun isChannelSubscribed(): Boolean? {
+        return _channelSubscribed
+    }
+
+    fun setChannelSubscribed(subscribed: Boolean?) {
+        _channelSubscribed = subscribed
     }
 
     override fun isEmpty(): Boolean {

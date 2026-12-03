@@ -8,8 +8,24 @@ public interface MediaItem {
     int TYPE_MUSIC = 1;
     int TYPE_CHANNEL = 2;
     int TYPE_PLAYLIST = 3;
+    // The tabs of a channel's page (see getChannelTab)
+    int CHANNEL_TAB_NONE = 0;
+    int CHANNEL_TAB_OTHER = 1;
+    int CHANNEL_TAB_VIDEOS = 2;
+    int CHANNEL_TAB_SHORTS = 3;
+    int CHANNEL_TAB_LIVE = 4;
+    int CHANNEL_TAB_PODCASTS = 5;
+    int CHANNEL_TAB_PLAYLISTS = 6;
 
     int getType();
+    /**
+     * The tab of a channel's page the item opens (e.g. <b>"Videos"</b>, <b>"Shorts"</b> at the end of the page), one of CHANNEL_TAB_*: a
+     * tile with the icon of the tab and no image. Found by the style of the tile and the name of its icon, which aren't translated.<br/>
+     * CHANNEL_TAB_OTHER for a tab with another icon, CHANNEL_TAB_NONE for any other item.
+     */
+    default int getChannelTab() {
+        return CHANNEL_TAB_NONE;
+    }
 
     // Music/Video props
     boolean isLive();

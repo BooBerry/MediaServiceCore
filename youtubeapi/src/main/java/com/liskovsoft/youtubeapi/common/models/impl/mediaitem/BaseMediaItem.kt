@@ -64,6 +64,7 @@ open class BaseMediaItem : MediaItem {
     protected open val isMovieItem: Boolean? = null
     protected open val isShowItem: Boolean? = null
     protected open val membersLabelItem: String? = null
+    protected open val channelTabItem: Int? = null
     protected open val feedbackTokenItem: String? = null
     protected open val feedbackTokenItem2: String? = null
     protected open val feedbackEndpointItem: FeedbackEndpoint? = null
@@ -215,6 +216,10 @@ open class BaseMediaItem : MediaItem {
 
     override fun getMembersLabel(): String? {
         return membersLabelItem
+    }
+
+    override fun getChannelTab(): Int {
+        return channelTabItem ?: MediaItem.CHANNEL_TAB_NONE
     }
 
     override fun hasNewContent(): Boolean {

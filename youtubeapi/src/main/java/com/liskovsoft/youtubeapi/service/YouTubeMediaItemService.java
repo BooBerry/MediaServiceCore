@@ -48,6 +48,7 @@ import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItem;
 import com.liskovsoft.youtubeapi.service.data.YouTubeSponsorSegment;
 import com.liskovsoft.youtubeapi.service.internal.FormatInfoWrapper;
 import com.liskovsoft.youtubeapi.track.TrackingService;
+import com.liskovsoft.youtubeapi.utils.UtilsService;
 import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService;
 
 import io.reactivex.Observable;
@@ -293,7 +294,7 @@ public class YouTubeMediaItemService implements MediaItemService {
     private void subscribe(String channelId, String params) {
         checkSigned();
 
-        getActionsService().subscribe(channelId, params);
+        getActionsService().subscribe(canonicalChannelId(channelId), params);
     }
 
     @Override
@@ -305,7 +306,15 @@ public class YouTubeMediaItemService implements MediaItemService {
     public void unsubscribe(String channelId) {
         checkSigned();
 
-        getActionsService().unsubscribe(channelId);
+        getActionsService().unsubscribe(canonicalChannelId(channelId));
+    }
+
+    /**
+     * The id of a channel known by its handle (e.g. a channel page opened from a link): YouTube and the channels kept on the device
+     * take the id
+     */
+    private static String canonicalChannelId(String channelId) {
+        return Helpers.firstNonNull(UtilsService.canonicalChannelId(channelId), channelId);
     }
 
     @Override

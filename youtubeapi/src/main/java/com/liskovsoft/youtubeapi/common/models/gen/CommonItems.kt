@@ -320,7 +320,8 @@ internal data class TileMetadataRenderer(
             ) {
                 data class LineItemRenderer(
                     val text: TextItem?,
-                    val badge: Badge?
+                    val badge: Badge?,
+                    val icon: IconItem? = null // e.g. MY_VIDEOS: the icon of a tab of a channel's page
                 ) {
                     data class Badge(
                         val metadataBadgeRenderer: MetadataBadgeRenderer?

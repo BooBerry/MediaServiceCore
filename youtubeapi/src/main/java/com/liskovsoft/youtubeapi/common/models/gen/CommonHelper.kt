@@ -208,6 +208,14 @@ private const val TILE_STYLE_DEFAULT = "TILE_STYLE_YTLR_DEFAULT"
 private const val TILE_STYLE_SHORTS = "TILE_STYLE_YTLR_SHORTS"
 private const val TILE_STYLE_QUERY = "TILE_STYLE_YTLR_EDU" // a search query tile in Home section
 private const val TILE_STYLE_ROUND = "TILE_STYLE_YTLR_ROUND" // the avatar of a channel (the box art of a game is TILE_STYLE_YTLR_GAME)
+private const val TILE_STYLE_WORMHOLE = "TILE_STYLE_YTLR_WORMHOLE_RECTANGULAR" // a tab of a channel's page: its icon and its name
+
+// The icons of the tabs of a channel's page (see getChannelTab)
+private const val TAB_ICON_VIDEOS = "MY_VIDEOS"
+private const val TAB_ICON_SHORTS = "YOUTUBE_SHORTS_FILL_24"
+private const val TAB_ICON_LIVE = "LIVE"
+private const val TAB_ICON_PODCASTS = "BROADCAST"
+private const val TAB_ICON_PLAYLISTS = "PLAYLISTS"
 
 internal fun TileItem.getTitle() = metadata?.tileMetadataRenderer?.title?.getText()
     ?: header?.tileHeaderRenderer?.thumbnailOverlays?.firstNotNullOfOrNull { it?.tileMetadataRenderer?.title?.getText() }
@@ -398,6 +406,27 @@ internal fun ItemWrapper.getChannelName() = getChannelItem()?.getTitle()
  * A channel shown as its avatar, e.g. in "Top channels you watch". Not a game of "Top live games", whose tile is a channel too.
  */
 internal fun ItemWrapper.isChannelAvatar() = getTileItem()?.let { it.getContentType() == TILE_CONTENT_TYPE_CHANNEL && it.style == TILE_STYLE_ROUND } ?: false
+
+/**
+ * The tab of a channel's page a tile opens (the row of Videos, Shorts, Live, Podcasts and Playlists at the end of the page), one of
+ * MediaItem.CHANNEL_TAB_*: its icon, which isn't translated, unlike its name
+ */
+internal fun ItemWrapper.getChannelTab(): Int = getTileItem()
+    ?.takeIf { it.getContentType() == TILE_CONTENT_TYPE_CHANNEL && it.style == TILE_STYLE_WORMHOLE }
+    ?.let {
+        when (it.getIconType()) {
+            TAB_ICON_VIDEOS -> MediaItem.CHANNEL_TAB_VIDEOS
+            TAB_ICON_SHORTS -> MediaItem.CHANNEL_TAB_SHORTS
+            TAB_ICON_LIVE -> MediaItem.CHANNEL_TAB_LIVE
+            TAB_ICON_PODCASTS -> MediaItem.CHANNEL_TAB_PODCASTS
+            TAB_ICON_PLAYLISTS -> MediaItem.CHANNEL_TAB_PLAYLISTS
+            else -> MediaItem.CHANNEL_TAB_OTHER
+        }
+    } ?: MediaItem.CHANNEL_TAB_NONE
+
+// The icon in the lines of a tile without an image (see getChannelTab)
+private fun TileItem.getIconType() = header?.tileHeaderRenderer?.thumbnailOverlays?.firstNotNullOfOrNull { it?.tileMetadataRenderer }
+    ?.lines?.firstNotNullOfOrNull { line -> line?.lineRenderer?.items?.firstNotNullOfOrNull { it?.lineItemRenderer?.icon?.iconType } }
 
 /**
  * A topic that opens a search, e.g. in "Explore more topics". It has a thumbnail and the topic, no video.

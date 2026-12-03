@@ -13,6 +13,7 @@ import com.liskovsoft.youtubeapi.common.models.gen.getContinuationToken
 import com.liskovsoft.youtubeapi.common.models.gen.getFeedbackToken
 import com.liskovsoft.youtubeapi.common.models.gen.getParams
 import com.liskovsoft.youtubeapi.common.models.gen.getFeedbackTokens
+import com.liskovsoft.youtubeapi.common.models.gen.getHighResThumbnailUrl
 import com.liskovsoft.youtubeapi.common.models.gen.getItems
 import com.liskovsoft.youtubeapi.common.models.gen.getSubtitle
 import com.liskovsoft.youtubeapi.common.models.gen.getSuggestToken
@@ -317,6 +318,12 @@ internal fun BrowseResultTV.getContinuationToken(): String? = getSubscriptionsTa
     ?: getContent()?.gridRenderer?.getContinuationToken()
 // Get tabs, e.g. All (Subscriptions), channel1, channel2 etc
 internal fun BrowseResultTV.getTabs() = getSections()?.getOrNull(0)?.tvSecondaryNavSectionRenderer?.tabs?.mapNotNull { it.tabRenderer ?: it.expandableTabRenderer }
+// The art of the channel whose page it is, the largest (2120x1192). Only a channel's page has one.
+internal fun BrowseResultTV.getChannelBannerUrl(): String? = getChannelHeader()?.backgroundImage?.getHighResThumbnailUrl()
+// Whether the account is subscribed to the channel whose page it is, as its Subscribe button has it. Only a channel's page has one.
+internal fun BrowseResultTV.isChannelSubscribed(): Boolean? =
+    getChannelHeader()?.buttons?.firstNotNullOfOrNull { it?.subscribeButtonRenderer }?.subscribed
+private fun BrowseResultTV.getChannelHeader() = contents?.tvBrowseRenderer?.content?.tvSurfaceContentRenderer?.header?.channelHeaderRenderer
 private fun BrowseResultTV.getContent() = contents?.tvBrowseRenderer?.content?.tvSurfaceContentRenderer?.content
 private fun BrowseResultTV.getSections() = contents?.tvBrowseRenderer?.content?.tvSecondaryNavRenderer?.sections
 private fun BrowseResultTV.getSubscriptionsTab() = getTabs()?.firstOrNull { it.getBrowseId() == SUBSCRIPTIONS_BROWSE_ID } ?: getTabs()?.getOrNull(0)

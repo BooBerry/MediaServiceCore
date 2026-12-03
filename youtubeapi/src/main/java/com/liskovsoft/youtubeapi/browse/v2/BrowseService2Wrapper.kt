@@ -5,6 +5,7 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.youtubeapi.channelfeed.ChannelFeedService
 import com.liskovsoft.youtubeapi.channelgroups.ChannelGroupServiceImpl
 import com.liskovsoft.youtubeapi.channelgroups.models.ItemGroupImpl
+import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.BaseMediaGroup
 import com.liskovsoft.youtubeapi.playlist.PlaylistOrder
 import com.liskovsoft.youtubeapi.playlistgroups.PlaylistGroupServiceImpl
 import com.liskovsoft.youtubeapi.service.YouTubeSignInService
@@ -123,7 +124,16 @@ internal object BrowseService2Wrapper: BrowseService2() {
     }
 
     override fun getChannel(channelId: String?, params: String?): Pair<List<MediaGroup?>?, String?>? {
-        return super.getChannel(channelId, params) ?: getCachedGroup(channelId, MediaGroup.TYPE_CHANNEL_UPLOADS)?.let { Pair(listOf(it), null) }
+        val channel = super.getChannel(channelId, params) ?: getCachedGroup(channelId, MediaGroup.TYPE_CHANNEL_UPLOADS)?.let { Pair(listOf(it), null) }
+
+        // Signed out, the page is a visitor's, never subscribed: the subscriptions are the channels kept on the device
+        // (see ActionsServiceWrapper.subscribe)
+        if (channelId != null && !YouTubeSignInService.instance().isSigned) {
+            val isSubscribed = ChannelGroupServiceImpl.getSubscribedChannelIds()?.contains(channelId) == true
+            channel?.first?.forEach { (it as? BaseMediaGroup)?.setChannelSubscribed(isSubscribed) }
+        }
+
+        return channel
     }
 
     override fun getChannelAsGrid(channelId: String?): MediaGroup? {

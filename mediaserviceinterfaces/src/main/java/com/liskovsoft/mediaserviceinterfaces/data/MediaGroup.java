@@ -85,4 +85,19 @@ public interface MediaGroup {
      * A row left with cards only (e.g. <b>"More music"</b> of <b>"Listen again"</b>) has lost its videos.
      */
     int getFilteredVideoCount();
+    /**
+     * The art of the channel behind its page, whole (16:9, not the strip of the website), on the rows of a channel's page.<br/>
+     * Null on any other row, or when the channel has none.
+     */
+    default String getChannelBannerUrl() {
+        return null;
+    }
+    /**
+     * Whether the account is subscribed to the channel, on the rows of a channel's page (signed out: the channels kept on the
+     * device).<br/>
+     * Null on any other row, or when it isn't known.
+     */
+    default Boolean isChannelSubscribed() {
+        return null;
+    }
 }
