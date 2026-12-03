@@ -26,6 +26,7 @@ import com.liskovsoft.youtubeapi.videoinfo.FormatUrlRefusedException
 import com.liskovsoft.youtubeapi.videoinfo.SabrLiveHead
 import com.liskovsoft.youtubeapi.videoinfo.models.DashInfoUrl
 import com.liskovsoft.youtubeapi.videoinfo.models.VideoUrlHolder
+import java.io.InterruptedIOException
 
 internal class Player private constructor(
     val playerUrl: String?
@@ -155,17 +156,26 @@ internal class Player private constructor(
             return null
         }
 
-        var info = getCumulativeDashInfo(formatInfo)
+        val probe = SabrHeadProbe()
+        var info = getCumulativeDashInfo(formatInfo, probe)
 
-        // Do retry. Sometimes the previous try failed?
-        if (info == null || info.getSegmentDurationUs() <= 0 || info.getStartTimeMs() <= 0 || info.getStartSegmentNum() < 0) {
-            info = getCumulativeDashInfo(formatInfo)
+        // Do retry. Sometimes the previous try failed? Not after a SABR head that timed out (see VideoInfoServiceBase#getDashInfo).
+        if (!probe.isTimedOut
+            && (info == null || info.getSegmentDurationUs() <= 0 || info.getStartTimeMs() <= 0 || info.getStartSegmentNum() < 0)) {
+            info = getCumulativeDashInfo(formatInfo, probe)
         }
 
         return info
     }
 
-    private fun getCumulativeDashInfo(formatInfo: MediaItemFormatInfoImpl): DashInfo? {
+    /**
+     * Of a fetch's dash info: whether its SABR head probe timed out (see getDashInfoSabr)
+     */
+    private class SabrHeadProbe {
+        var isTimedOut = false
+    }
+
+    private fun getCumulativeDashInfo(formatInfo: MediaItemFormatInfoImpl, probe: SabrHeadProbe): DashInfo? {
         val format = getSmallestAudio(formatInfo)
 
         if (format == null) {
@@ -174,7 +184,7 @@ internal class Player private constructor(
 
         // Only the SABR URL: its stream tells the head (see SabrLiveHead)
         if (format.getUrl() == null) {
-            return getDashInfoSabr(formatInfo, format)
+            return getDashInfoSabr(formatInfo, format, probe)
         }
 
         return try {
@@ -182,13 +192,13 @@ internal class Player private constructor(
         } catch (_: FormatUrlRefusedException) {
             // The format URLs are refused: the SABR URL's head (see VideoInfoServiceBase#getDashInfoRefused). Live formats have no range
             // here, so the answer is played from the SABR URL anyway.
-            getDashInfoSabr(formatInfo, format)
+            getDashInfoSabr(formatInfo, format, probe)
         } catch (_: Exception) {
             fallbackDashInfo(format)
         }
     }
 
-    private fun getDashInfoSabr(formatInfo: MediaItemFormatInfoImpl, audio: MediaFormatImpl): DashInfo? {
+    private fun getDashInfoSabr(formatInfo: MediaItemFormatInfoImpl, audio: MediaFormatImpl, probe: SabrHeadProbe): DashInfo? {
         val source = SabrLiveHead.getSource() ?: return null
         val sabrUrl = formatInfo.getServerAbrStreamingUrl() ?: return null
         val ustreamerConfig = formatInfo.getVideoPlaybackUstreamerConfig() ?: return null
@@ -202,6 +212,8 @@ internal class Player private constructor(
                 ?.let { DashInfoSabr(it) }
         } catch (e: Exception) {
             Log.e(TAG, "SABR live head: ${e.message}")
+            // One that timed out isn't made again (see getDashInfo)
+            probe.isTimedOut = e is InterruptedIOException
             null
         }
     }
