@@ -1,0 +1,296 @@
+[
+  {
+    "tileRenderer": {
+      "style": "TILE_STYLE_YTLR_WORMHOLE_RECTANGULAR",
+      "header": {
+        "tileHeaderRenderer": {
+          "thumbnailOverlays": [
+            {
+              "tileMetadataRenderer": {
+                "title": {
+                  "simpleText": "Videos"
+                },
+                "lines": [
+                  {
+                    "lineRenderer": {
+                      "items": [
+                        {
+                          "lineItemRenderer": {
+                            "icon": {
+                              "iconType": "MY_VIDEOS"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "onSelectCommand": {
+        "browseEndpoint": {
+          "browseId": "UC2C_jShtL725hvbm1arSV9w",
+          "params": "8gYHEgVqAIABAg%3D%3D",
+          "canonicalBaseUrl": "/@CGPGrey"
+        }
+      },
+      "contentId": "UC2C_jShtL725hvbm1arSV9w",
+      "contentType": "TILE_CONTENT_TYPE_CHANNEL"
+    }
+  },
+  {
+    "tileRenderer": {
+      "style": "TILE_STYLE_YTLR_WORMHOLE_RECTANGULAR",
+      "header": {
+        "tileHeaderRenderer": {
+          "thumbnailOverlays": [
+            {
+              "tileMetadataRenderer": {
+                "title": {
+                  "simpleText": "Shorts"
+                },
+                "lines": [
+                  {
+                    "lineRenderer": {
+                      "items": [
+                        {
+                          "lineItemRenderer": {
+                            "icon": {
+                              "iconType": "YOUTUBE_SHORTS_FILL_24"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "onSelectCommand": {
+        "browseEndpoint": {
+          "browseId": "UC8butISFwT-Wl7EV0hUK0BQ",
+          "params": "8gYHEgVyAIABAg%3D%3D",
+          "canonicalBaseUrl": "/@freecodecamp"
+        }
+      },
+      "contentId": "UC8butISFwT-Wl7EV0hUK0BQ",
+      "contentType": "TILE_CONTENT_TYPE_CHANNEL"
+    }
+  },
+  {
+    "tileRenderer": {
+      "style": "TILE_STYLE_YTLR_WORMHOLE_RECTANGULAR",
+      "header": {
+        "tileHeaderRenderer": {
+          "thumbnailOverlays": [
+            {
+              "tileMetadataRenderer": {
+                "title": {
+                  "simpleText": "Live"
+                },
+                "lines": [
+                  {
+                    "lineRenderer": {
+                      "items": [
+                        {
+                          "lineItemRenderer": {
+                            "icon": {
+                              "iconType": "LIVE"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "onSelectCommand": {
+        "browseEndpoint": {
+          "browseId": "UC8butISFwT-Wl7EV0hUK0BQ",
+          "params": "8gYHEgVKAIABAg%3D%3D",
+          "canonicalBaseUrl": "/@freecodecamp"
+        }
+      },
+      "contentId": "UC8butISFwT-Wl7EV0hUK0BQ",
+      "contentType": "TILE_CONTENT_TYPE_CHANNEL"
+    }
+  },
+  {
+    "tileRenderer": {
+      "style": "TILE_STYLE_YTLR_WORMHOLE_RECTANGULAR",
+      "header": {
+        "tileHeaderRenderer": {
+          "thumbnailOverlays": [
+            {
+              "tileMetadataRenderer": {
+                "title": {
+                  "simpleText": "Podcasts"
+                },
+                "lines": [
+                  {
+                    "lineRenderer": {
+                      "items": [
+                        {
+                          "lineItemRenderer": {
+                            "icon": {
+                              "iconType": "BROADCAST"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "onSelectCommand": {
+        "browseEndpoint": {
+          "browseId": "UC2C_jShtL725hvbm1arSV9w",
+          "params": "8gYHEgV6AIABAg%3D%3D",
+          "canonicalBaseUrl": "/@CGPGrey"
+        }
+      },
+      "contentId": "UC2C_jShtL725hvbm1arSV9w",
+      "contentType": "TILE_CONTENT_TYPE_CHANNEL"
+    }
+  },
+  {
+    "tileRenderer": {
+      "style": "TILE_STYLE_YTLR_WORMHOLE_RECTANGULAR",
+      "header": {
+        "tileHeaderRenderer": {
+          "thumbnailOverlays": [
+            {
+              "tileMetadataRenderer": {
+                "title": {
+                  "simpleText": "Courses"
+                },
+                "lines": [
+                  {
+                    "lineRenderer": {
+                      "items": [
+                        {
+                          "lineItemRenderer": {
+                            "icon": {
+                              "iconType": "COURSE"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "onSelectCommand": {
+        "browseEndpoint": {
+          "browseId": "UC8butISFwT-Wl7EV0hUK0BQ",
+          "params": "8gYIEgaAAQKSAQA%3D",
+          "canonicalBaseUrl": "/@freecodecamp"
+        }
+      },
+      "contentId": "UC8butISFwT-Wl7EV0hUK0BQ",
+      "contentType": "TILE_CONTENT_TYPE_CHANNEL"
+    }
+  },
+  {
+    "tileRenderer": {
+      "style": "TILE_STYLE_YTLR_WORMHOLE_RECTANGULAR",
+      "header": {
+        "tileHeaderRenderer": {
+          "thumbnailOverlays": [
+            {
+              "tileMetadataRenderer": {
+                "title": {
+                  "simpleText": "Releases"
+                },
+                "lines": [
+                  {
+                    "lineRenderer": {
+                      "items": [
+                        {
+                          "lineItemRenderer": {
+                            "icon": {
+                              "iconType": "ALBUM"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "onSelectCommand": {
+        "browseEndpoint": {
+          "browseId": "UC_kRDKYrUlrbtrSiyu5Tflg",
+          "params": "8gYIEgaAAQKKAQA%3D",
+          "canonicalBaseUrl": "/@daftpunk"
+        }
+      },
+      "contentId": "UC_kRDKYrUlrbtrSiyu5Tflg",
+      "contentType": "TILE_CONTENT_TYPE_CHANNEL"
+    }
+  },
+  {
+    "tileRenderer": {
+      "style": "TILE_STYLE_YTLR_WORMHOLE_RECTANGULAR",
+      "header": {
+        "tileHeaderRenderer": {
+          "thumbnailOverlays": [
+            {
+              "tileMetadataRenderer": {
+                "title": {
+                  "simpleText": "Playlists"
+                },
+                "lines": [
+                  {
+                    "lineRenderer": {
+                      "items": [
+                        {
+                          "lineItemRenderer": {
+                            "icon": {
+                              "iconType": "PLAYLISTS"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "onSelectCommand": {
+        "browseEndpoint": {
+          "browseId": "UC2C_jShtL725hvbm1arSV9w",
+          "params": "8gYLEgliBAoCEGiAAQI%3D",
+          "canonicalBaseUrl": "/@CGPGrey"
+        }
+      },
+      "contentId": "UC2C_jShtL725hvbm1arSV9w",
+      "contentType": "TILE_CONTENT_TYPE_CHANNEL"
+    }
+  }
+]

@@ -1,5 +1,6 @@
 package com.liskovsoft.youtubeapi.browse.v2
 
+import com.liskovsoft.mediaserviceinterfaces.data.ItemGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.youtubeapi.channelfeed.ChannelFeedService
@@ -7,6 +8,7 @@ import com.liskovsoft.youtubeapi.channelgroups.ChannelGroupServiceImpl
 import com.liskovsoft.youtubeapi.channelgroups.models.ItemGroupImpl
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.BaseMediaGroup
 import com.liskovsoft.youtubeapi.playlist.PlaylistOrder
+import com.liskovsoft.youtubeapi.playlist.PlaylistServiceWrapper
 import com.liskovsoft.youtubeapi.playlistgroups.PlaylistGroupServiceImpl
 import com.liskovsoft.youtubeapi.service.YouTubeSignInService
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaGroup
@@ -91,11 +93,16 @@ internal object BrowseService2Wrapper: BrowseService2() {
         return getCachedPlaylists(super.getMyPlaylists())
     }
 
+    override fun getMyPlaylistsByLastEdited(): MediaGroup? {
+        return getCachedPlaylists(super.getMyPlaylistsByLastEdited(), byTitle = false)
+    }
+
     /**
      * YouTube's playlists and the ones kept on this device, separate playlists also when one of each has one title. Watch later and
-     * Liked videos first, the rest by title (see PlaylistOrder).
+     * Liked videos first, the rest by title, or as YouTube gives them, the ones kept on this device after YouTube's, and the ones a
+     * video was added to in the app first of all (see PlaylistOrder).
      */
-    internal fun getCachedPlaylists(myPlaylists: MediaGroup?): MediaGroup? {
+    internal fun getCachedPlaylists(myPlaylists: MediaGroup?, byTitle: Boolean = true): MediaGroup? {
         val playlistGroups = PlaylistGroupServiceImpl.getPlaylistGroups()
         if (playlistGroups.isNotEmpty()) {
             val result: MutableList<MediaItem> = myPlaylists?.mediaItems?.toMutableList() ?: mutableListOf()
@@ -112,11 +119,20 @@ internal object BrowseService2Wrapper: BrowseService2() {
             }
 
             return YouTubeMediaGroup(myPlaylists?.type ?: MediaGroup.TYPE_USER_PLAYLISTS).apply {
-                mediaItems = PlaylistOrder.sort(result)
+                mediaItems = if (byTitle) PlaylistOrder.sort(result) else sortByEdit(result, playlistGroups)
             }
         }
 
+        // YouTube's alone: its first page, the next ones as YouTube gives them (see BaseMediaGroup)
+        if (!byTitle && myPlaylists is BaseMediaGroup) {
+            myPlaylists.setMediaItems(sortByEdit(myPlaylists.mediaItems?.filterNotNull().orEmpty(), playlistGroups))
+        }
+
         return myPlaylists
+    }
+
+    private fun sortByEdit(playlists: List<MediaItem>, playlistGroups: List<ItemGroup>): List<MediaItem> {
+        return PlaylistOrder.sortByEdit(playlists, PlaylistServiceWrapper.instance().lastAdded, playlistGroups.mapTo(HashSet()) { it.id })
     }
 
     override fun getGroup(reloadPageKey: String, type: Int, title: String?): MediaGroup? {

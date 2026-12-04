@@ -11,14 +11,17 @@ internal class MediaGroupOptions private constructor(val removeShorts: Boolean =
                                       val removeMixes: Boolean = false,
                                       val groupType: Int,
                                       val enableLegacyUI: Boolean = false,
-                                      val part: FeedPart = FeedPart.ALL) {
+                                      val part: FeedPart = FeedPart.ALL,
+                                      val playlistsByTitle: Boolean = true) {
     val clientTV by lazy { if (enableLegacyUI) AppClient.TV_LEGACY else AppClient.TV }
 
     companion object {
         /**
          * @param part the row of a feed split by kind the group is (see BrowseService2.getHistoryRows)
+         * @param playlistsByTitle the Playlists section by title, or as YouTube gives it, the latest edited first
+         * (see BrowseService2.getMyPlaylistsByLastEdited)
          */
-        fun create(groupType: Int, part: FeedPart = FeedPart.ALL): MediaGroupOptions {
+        fun create(groupType: Int, part: FeedPart = FeedPart.ALL, playlistsByTitle: Boolean = true): MediaGroupOptions {
             val data = MediaServiceData.instance()
             // Not History: its shorts are a row of their own (see BrowseService2.getHistoryRows)
             val removeShorts = (MediaGroup.TYPE_SUBSCRIPTIONS == groupType && data.isContentHidden(MediaServiceData.CONTENT_SHORTS_SUBSCRIPTIONS))
@@ -54,7 +57,8 @@ internal class MediaGroupOptions private constructor(val removeShorts: Boolean =
                 removeMixes,
                 groupType,
                 enableLegacyUI,
-                part
+                part,
+                playlistsByTitle
             )
         }
     }

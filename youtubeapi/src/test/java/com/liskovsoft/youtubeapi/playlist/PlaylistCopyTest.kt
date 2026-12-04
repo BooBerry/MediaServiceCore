@@ -171,6 +171,21 @@ class PlaylistCopyTest {
     }
 
     /**
+     * As YouTube gives them (Sort options), Watch later on top: the ones kept on this device after YouTube's, not by title
+     */
+    @Test
+    fun playlistsSectionByLastEditedHasThoseOfThisDeviceAfter() {
+        restore(group(music, "Music", "video2"), group(climbing, "Climbing", "video1"))
+        val youTubes = YouTubeMediaGroup(MediaGroup.TYPE_USER_PLAYLISTS).apply {
+            mediaItems = listOf(playlistItem("VL$MUSIC", "Music"), playlistItem("VLWL", "Watch later"), playlistItem("VL$BIG", "Big"))
+        }
+
+        val result = BrowseService2Wrapper.getCachedPlaylists(youTubes, byTitle = false)?.mediaItems.orEmpty()
+
+        assertEquals(listOf("VLWL", "VL$MUSIC", "VL$BIG", music, climbing), result.map { it.channelId })
+    }
+
+    /**
      * Opened, a playlist kept here is its videos from here, its row marked so (see BrowsePresenter). The entry of a copy from before
      * (e.g. pinned) has the YouTube id, which YouTube can't open: the copy, its videos in it by its own id.
      */

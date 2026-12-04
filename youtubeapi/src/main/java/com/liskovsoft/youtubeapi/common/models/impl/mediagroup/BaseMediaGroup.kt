@@ -44,8 +44,8 @@ internal abstract class BaseMediaGroup(private val options: MediaGroupOptions): 
             ?.let { if (legacyFilter.invoke(it)) { countFiltered(it.videoId); null } else it }
             ?.let { if (isOnOtherPart(it)) null else it }
         }?.let {
-            // Watch later and Liked videos on top, then by title
-            if (options.groupType != MediaGroup.TYPE_USER_PLAYLISTS)
+            // Watch later and Liked videos on top, then by title. Or as YouTube gives them (see BrowseService2.getMyPlaylistsByLastEdited).
+            if (options.groupType != MediaGroup.TYPE_USER_PLAYLISTS || !options.playlistsByTitle)
                 return@let it
 
             PlaylistOrder.sort(it)
@@ -151,6 +151,12 @@ internal abstract class BaseMediaGroup(private val options: MediaGroupOptions): 
      */
     internal val part: FeedPart
         get() = options.part
+
+    /**
+     * The Playlists section by title, or as YouTube gives it, kept by its next pages (see BrowseService2.continueGroupTV)
+     */
+    internal val playlistsByTitle: Boolean
+        get() = options.playlistsByTitle
 
     /**
      * The items the filters kept, as they came (e.g. to be kept between the runs, see HistoryShortsCache)

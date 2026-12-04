@@ -37,9 +37,28 @@ internal object PlaylistOrder {
      */
     @JvmStatic
     fun sort(playlists: List<MediaItem>): List<MediaItem> {
-        return sort(playlists, { it.title },
-            { it.channelId == BrowseApiHelper.WATCH_LATER_CHANNEL_ID },
-            // By the start: the id can go on after VLLL
-            { it.channelId?.startsWith(BrowseApiHelper.LIKED_CHANNEL_ID) == true })
+        return sort(playlists, { it.title }, ::isWatchLater, ::isLiked)
     }
+
+    /**
+     * The playlists of the Playlists section as YouTube gives them, the latest edited first, but the ones a video was added to in the
+     * app first of all (see the other sortByEdit). Watch later and Liked videos on top, as in [sort].
+     *
+     * @param lastAdded each playlist's latest add in the app by its id (see RecentPlaylistEdits.getLastAdded)
+     * @param keptOnDevice the ids of the playlists kept on this device: the section gives them as the channel id, not "VL" + the
+     * playlist id (see BrowseService2Wrapper)
+     */
+    @JvmStatic
+    fun sortByEdit(playlists: List<MediaItem>, lastAdded: Map<String, Long>, keptOnDevice: Set<String>): List<MediaItem> {
+        return sortByEdit(playlists, { it.channelId?.let { id -> if (id in keptOnDevice) id else id.removePrefix(PLAYLIST_BROWSE_PREFIX) } },
+            lastAdded, ::isWatchLater, ::isLiked)
+    }
+
+    private fun isWatchLater(playlist: MediaItem): Boolean = playlist.channelId == BrowseApiHelper.WATCH_LATER_CHANNEL_ID
+
+    // By the start: the id can go on after VLLL
+    private fun isLiked(playlist: MediaItem): Boolean = playlist.channelId?.startsWith(BrowseApiHelper.LIKED_CHANNEL_ID) == true
+
+    // A playlist of YouTube, opened as a channel ("VL" + the playlist's id)
+    private const val PLAYLIST_BROWSE_PREFIX = "VL"
 }

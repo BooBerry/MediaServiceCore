@@ -65,6 +65,14 @@ public class PlaylistServiceWrapper extends PlaylistService implements MediaServ
         return mRecentEdits.get(playlistId, videoId);
     }
 
+    /**
+     * The playlists a video was added to in the app, each with its latest add, a later one greater: YouTube tells about it only a
+     * while after it's saved (see PlaylistOrder.sortByEdit)
+     */
+    public Map<String, Long> getLastAdded() {
+        return mRecentEdits.getLastAdded();
+    }
+
     @Override
     public String createPlaylist(String playlistName, String videoId) {
         String playlistId = null;

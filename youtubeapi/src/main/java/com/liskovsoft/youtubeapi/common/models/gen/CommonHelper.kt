@@ -216,6 +216,8 @@ private const val TAB_ICON_SHORTS = "YOUTUBE_SHORTS_FILL_24"
 private const val TAB_ICON_LIVE = "LIVE"
 private const val TAB_ICON_PODCASTS = "BROADCAST"
 private const val TAB_ICON_PLAYLISTS = "PLAYLISTS"
+private const val TAB_ICON_RELEASES = "ALBUM"
+private const val TAB_ICON_COURSES = "COURSE"
 
 internal fun TileItem.getTitle() = metadata?.tileMetadataRenderer?.title?.getText()
     ?: header?.tileHeaderRenderer?.thumbnailOverlays?.firstNotNullOfOrNull { it?.tileMetadataRenderer?.title?.getText() }
@@ -408,8 +410,8 @@ internal fun ItemWrapper.getChannelName() = getChannelItem()?.getTitle()
 internal fun ItemWrapper.isChannelAvatar() = getTileItem()?.let { it.getContentType() == TILE_CONTENT_TYPE_CHANNEL && it.style == TILE_STYLE_ROUND } ?: false
 
 /**
- * The tab of a channel's page a tile opens (the row of Videos, Shorts, Live, Podcasts and Playlists at the end of the page), one of
- * MediaItem.CHANNEL_TAB_*: its icon, which isn't translated, unlike its name
+ * The tab of a channel's page a tile opens (the row of Videos, Shorts, Live, Podcasts, Courses, Releases and Playlists at the end of
+ * the page), one of MediaItem.CHANNEL_TAB_*: its icon, which isn't translated, unlike its name
  */
 internal fun ItemWrapper.getChannelTab(): Int = getTileItem()
     ?.takeIf { it.getContentType() == TILE_CONTENT_TYPE_CHANNEL && it.style == TILE_STYLE_WORMHOLE }
@@ -420,6 +422,8 @@ internal fun ItemWrapper.getChannelTab(): Int = getTileItem()
             TAB_ICON_LIVE -> MediaItem.CHANNEL_TAB_LIVE
             TAB_ICON_PODCASTS -> MediaItem.CHANNEL_TAB_PODCASTS
             TAB_ICON_PLAYLISTS -> MediaItem.CHANNEL_TAB_PLAYLISTS
+            TAB_ICON_RELEASES -> MediaItem.CHANNEL_TAB_RELEASES
+            TAB_ICON_COURSES -> MediaItem.CHANNEL_TAB_COURSES
             else -> MediaItem.CHANNEL_TAB_OTHER
         }
     } ?: MediaItem.CHANNEL_TAB_NONE

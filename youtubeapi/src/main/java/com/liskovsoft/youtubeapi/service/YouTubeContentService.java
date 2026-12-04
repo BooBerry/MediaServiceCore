@@ -662,10 +662,19 @@ class YouTubeContentService implements ContentService {
 
     @Override
     public Observable<List<MediaGroup>> getPlaylistRowsObserve() {
+        return getPlaylistRowsObserve(true);
+    }
+
+    @Override
+    public Observable<List<MediaGroup>> getPlaylistRowsByLastEditedObserve() {
+        return getPlaylistRowsObserve(false);
+    }
+
+    private Observable<List<MediaGroup>> getPlaylistRowsObserve(boolean byTitle) {
         return RxHelper.create(emitter -> {
             checkSigned();
 
-            MediaGroup playlists = getPlaylists();
+            MediaGroup playlists = byTitle ? getPlaylists() : getPlaylistsByLastEdited();
 
             if (playlists != null && playlists.getMediaItems() != null) {
                 for (MediaItem playlist : playlists.getMediaItems()) {
@@ -690,10 +699,21 @@ class YouTubeContentService implements ContentService {
         return RxHelper.fromCallable(this::getPlaylists);
     }
 
+    @Override
+    public Observable<MediaGroup> getPlaylistsByLastEditedObserve() {
+        return RxHelper.fromCallable(this::getPlaylistsByLastEdited);
+    }
+
     private MediaGroup getPlaylists() {
         checkSigned();
 
         return getBrowseService2().getMyPlaylists();
+    }
+
+    private MediaGroup getPlaylistsByLastEdited() {
+        checkSigned();
+
+        return getBrowseService2().getMyPlaylistsByLastEdited();
     }
 
     @Override

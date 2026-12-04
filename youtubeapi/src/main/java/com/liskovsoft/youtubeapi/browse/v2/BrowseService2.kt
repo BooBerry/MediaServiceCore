@@ -576,8 +576,22 @@ internal open class BrowseService2 {
         return RetrofitHelper.get(result, false)?.let { BrowseMediaGroup(it, MediaGroupOptions.create(MediaGroup.TYPE_MUSIC)) }
     }
 
+    /**
+     * The Playlists section: Watch later and Liked videos on top, then by title, so that they don't move around
+     */
     open fun getMyPlaylists(): MediaGroup? {
-        val options = MediaGroupOptions.create(MediaGroup.TYPE_USER_PLAYLISTS)
+        return getMyPlaylistsTV(playlistsByTitle = true)
+    }
+
+    /**
+     * The Playlists section as YouTube gives it, the latest edited first
+     */
+    open fun getMyPlaylistsByLastEdited(): MediaGroup? {
+        return getMyPlaylistsTV(playlistsByTitle = false)
+    }
+
+    private fun getMyPlaylistsTV(playlistsByTitle: Boolean): MediaGroup? {
+        val options = MediaGroupOptions.create(MediaGroup.TYPE_USER_PLAYLISTS, playlistsByTitle = playlistsByTitle)
         val result = mBrowseApi.getBrowseResultTV(BrowseApiHelper.getMyPlaylistQuery(options.clientTV))
 
         return RetrofitHelper.get(result)?.let {
@@ -1176,8 +1190,10 @@ internal open class BrowseService2 {
             return null
         }
 
-        // A row of a feed split by kind keeps its kind (e.g. the row of shorts of History, see getHistoryRows)
-        val options = MediaGroupOptions.create(group.type, (group as? BaseMediaGroup)?.part ?: FeedPart.ALL)
+        // A row of a feed split by kind keeps its kind (e.g. the row of shorts of History, see getHistoryRows), the Playlists section
+        // its order (see getMyPlaylistsByLastEdited)
+        val options = MediaGroupOptions.create(group.type, (group as? BaseMediaGroup)?.part ?: FeedPart.ALL,
+            (group as? BaseMediaGroup)?.playlistsByTitle ?: true)
         val continuationResult =
             mBrowseApi.getContinuationResultTV(BrowseApiHelper.getContinuationQuery(options.clientTV, group.nextPageKey))
 

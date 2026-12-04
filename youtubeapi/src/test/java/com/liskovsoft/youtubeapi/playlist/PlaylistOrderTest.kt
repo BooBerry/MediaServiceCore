@@ -105,6 +105,35 @@ class PlaylistOrderTest {
         assertEquals(listOf("A", null, "B"), sortByEdit(mapOf("A" to 1L), null, "B", "A"))
     }
 
+    /**
+     * The Playlists section as YouTube gives it, Watch later and Liked videos on top, then a playlist a video was added to in the app:
+     * by its id, the channel id without the "VL"
+     */
+    @Test
+    fun sectionByEditAddedInTheAppFirst() {
+        val playlists = listOf(
+            item("Music", "VLPLmusic"),
+            item("Liked videos", BrowseApiHelper.LIKED_CHANNEL_ID),
+            item("Games", "VLPLgames"),
+            item("Watch later", BrowseApiHelper.WATCH_LATER_CHANNEL_ID),
+            item("Comedy", "VLPLcomedy")
+        )
+
+        assertEquals(listOf("Watch later", "Liked videos", "Comedy", "Music", "Games"),
+            PlaylistOrder.sortByEdit(playlists, mapOf("PLcomedy" to 1L), emptySet()).map { it.title })
+    }
+
+    /**
+     * One kept on this device is added to by its own id, the channel id the section gives it, also when it starts as YouTube's do
+     */
+    @Test
+    fun sectionByEditKeptOnDeviceByItsOwnId() {
+        val keptHere = "VLrandom0123"
+        val playlists = listOf(item("Music", "VLPLmusic"), item("Climbing", keptHere))
+
+        assertEquals(listOf("Climbing", "Music"), PlaylistOrder.sortByEdit(playlists, mapOf(keptHere to 1L), setOf(keptHere)).map { it.title })
+    }
+
     private fun sort(vararg titles: String?): List<String?> {
         return PlaylistOrder.sort(titles.toList(), { it }, { it == "Watch later" }, { it == "Liked videos" })
     }

@@ -16,6 +16,8 @@ public interface MediaItem {
     int CHANNEL_TAB_LIVE = 4;
     int CHANNEL_TAB_PODCASTS = 5;
     int CHANNEL_TAB_PLAYLISTS = 6;
+    int CHANNEL_TAB_RELEASES = 7;
+    int CHANNEL_TAB_COURSES = 8;
 
     int getType();
     /**

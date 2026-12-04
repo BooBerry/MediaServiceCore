@@ -102,8 +102,23 @@ public interface ContentService {
     Observable<List<MediaGroup>> getChannelSortingOptionsObserve(String channelId);
     Observable<List<MediaGroup>> getChannelSortingOptionsObserve(MediaItem item);
     Observable<MediaGroup> getChannelSearchObserve(String channelId, String query);
+    /**
+     * The Playlists section as rows, Watch later and Liked videos on top, then by title (see {@link #getPlaylistsObserve})
+     */
     Observable<List<MediaGroup>> getPlaylistRowsObserve();
+    /**
+     * The Playlists section as rows, in the order of {@link #getPlaylistsByLastEditedObserve}
+     */
+    Observable<List<MediaGroup>> getPlaylistRowsByLastEditedObserve();
+    /**
+     * The Playlists section: Watch later and Liked videos on top, then by title, so that they don't move around
+     */
     Observable<MediaGroup> getPlaylistsObserve();
+    /**
+     * The Playlists section as YouTube gives it, the latest edited first, but the ones a video was added to in the app first of all:
+     * YouTube tells about it only a while after it's saved. Watch later and Liked videos on top.
+     */
+    Observable<MediaGroup> getPlaylistsByLastEditedObserve();
     /**
      * The ids of every video in the signed-in account's Watch later, unfiltered. An error when a page failed.
      */
