@@ -341,6 +341,7 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
 
         return containsMedia() && AppService.instance().isPlayerCacheActual && !PoTokenGate.isPotExpired(clientInfo)
                 && !YouTubeMediaItemFormatInfo.isStreamsExpiring(getStreamsExpireTimeMs())
+                && !YouTubeMediaItemFormatInfo.isLiveCacheStale(_isLive, createdTimeMs)
     }
 
     /**

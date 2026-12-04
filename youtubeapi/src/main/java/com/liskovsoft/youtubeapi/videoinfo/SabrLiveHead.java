@@ -23,11 +23,14 @@ public final class SabrLiveHead {
          *
          * @param audio the format asked for, as the player's first request asks for its audio track's
          * @param video named too, as the player's request does: without, the server answered with a reload of the player response
-         * @return null when the server doesn't say (e.g. an error, no live metadata)
+         * @param timeoutMs the most the fetch takes, its redirects included: past it, an InterruptedIOException
+         * @return null when the server's answer doesn't say (no live metadata)
+         * @throws IOException saying what failed, e.g. "HTTP 403", for the fetch's stages (see VideoInfoServiceBase#getDashInfoSabr)
          */
         @Nullable
         SabrLiveHead fetch(String serverAbrStreamingUrl, String videoPlaybackUstreamerConfig, @Nullable String poToken,
-                           MediaItemFormatInfo.ClientInfo clientInfo, Format audio, @Nullable Format video) throws IOException;
+                           MediaItemFormatInfo.ClientInfo clientInfo, Format audio, @Nullable Format video, long timeoutMs)
+                throws IOException;
     }
 
     /**

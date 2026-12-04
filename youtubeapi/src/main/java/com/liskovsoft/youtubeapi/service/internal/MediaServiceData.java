@@ -89,6 +89,12 @@ public class MediaServiceData {
     private String mDeviceId;
     private String mOldAppVersion;
     private int mVideoInfoType;
+    /**
+     * The clients at the attestation wall, asked last till then (see VideoInfoService#onAttestationWall): "WEB:1796264039279,…", the
+     * device's clock. Null for none.
+     */
+    @Nullable
+    private String mAttestationWalls;
     private String mVisitorCookie;
     private int mEnabledFormats;
     private int mHiddenContent;
@@ -185,6 +191,16 @@ public class MediaServiceData {
     
     public int getVideoInfoType() {
         return mVideoInfoType;
+    }
+
+    @Nullable
+    public String getAttestationWalls() {
+        return mAttestationWalls;
+    }
+
+    public void setAttestationWalls(@Nullable String attestationWalls) {
+        mAttestationWalls = attestationWalls;
+        persistData();
     }
 
     public void setVideoInfoType(int videoInfoType) {
@@ -554,6 +570,7 @@ public class MediaServiceData {
         mKeptTvPoToken = Helpers.parseStr(split, 32);
         mIsWatchedQuickToggleEnabled = Helpers.parseBoolean(split, 33);
         mIsWatchedQuickToggleHiding = Helpers.parseBoolean(split, 34);
+        mAttestationWalls = Helpers.parseStr(split, 35);
 
         if (!isShortsSectionsMigrated) {
             mHiddenContent = migrateShortsSections(mHiddenContent);
@@ -597,7 +614,7 @@ public class MediaServiceData {
                         null, mVisitorCookie, null, null, mFailedAppInfo, mIsLegacyUIEnabled, mDataApiKey,
                         mIsShortsQuickToggleEnabled, mIsShortsQuickToggleHiding, true,
                         mClientOrder.isEmpty() ? null : mClientOrder, mKeptAuthHeader, mKeptTvPoToken,
-                        mIsWatchedQuickToggleEnabled, mIsWatchedQuickToggleHiding));
+                        mIsWatchedQuickToggleEnabled, mIsWatchedQuickToggleHiding, mAttestationWalls));
     }
 
     private void persistCachedDataInt() {

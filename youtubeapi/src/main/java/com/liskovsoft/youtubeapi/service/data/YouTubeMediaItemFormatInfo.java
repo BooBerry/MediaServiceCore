@@ -83,6 +83,10 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
     private static final Pattern EXPIRE_PATTERN = Pattern.compile("[?&/]expire[=/](\\d+)");
     private static final Pattern MADE_PATTERN = Pattern.compile("[?&/]met[=/](\\d+)");
     /**
+     * See #isLiveCacheStale
+     */
+    public static final long LIVE_CACHE_MS = 3 * 60_000;
+    /**
      * On this device's clock: its streams' lifetime counts from here (see #getStreamsExpireTimeMs)
      */
     private final long mCreatedTimeMs = System.currentTimeMillis();
@@ -565,7 +569,16 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
         // So, also check internal cache state.
         // Future translations (no media) should be polled constantly.
         return containsMedia() && AppService.instance().isPlayerCacheActual() && !PoTokenGate.isPotExpired(mClient)
-                && !isStreamsExpiring();
+                && !isStreamsExpiring() && !isLiveCacheStale(mIsLive, mCreatedTimeMs);
+    }
+
+    /**
+     * Of a live stream, formats fetched LIVE_CACHE_MS ago or more aren't reused: its window has moved on since. DPR56WAW #2: a stream
+     * opened again had its formats of 19m48s before reused, 12 of its requests got an empty "live head" answer over 17.5 s, and it took
+     * 26.8 s to start (its first open, 3.7 s).
+     */
+    public static boolean isLiveCacheStale(boolean isLive, long createdTimeMs) {
+        return isLive && System.currentTimeMillis() - createdTimeMs >= LIVE_CACHE_MS;
     }
 
     private boolean isStreamsExpiring() {

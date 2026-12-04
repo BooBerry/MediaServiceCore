@@ -40,6 +40,13 @@ public interface ServiceManager {
      */
     String switchNextClientOrPoToken();
     void switchNextClientNow();
+    /**
+     * The client's SABR stream held back the media pending its poToken's attestation, past its grace period (the attestation wall): it's
+     * asked after the order's others for a while, in this run and the ones after it
+     *
+     * @param clientName one of the order's, e.g. WEB: another changes nothing
+     */
+    void onAttestationWall(String clientName);
     void resetClient();
     /**
      * The video's formats are fetched again, asked of the client first and of the order's others after it (e.g. a client picked in the

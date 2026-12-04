@@ -111,6 +111,36 @@ public class GoneOnTvClientsTest {
                 AppClient.VISIONOS}, answers));
     }
 
+    /**
+     * 38SJBX4C #2: TV, TV_SAMSUNG and TV_DOWNGRADED said "Sign in to your primary account to confirm your age" (UNPLAYABLE), VISIONOS
+     * "Sign in to confirm your age", each refused for the age: the others weren't asked anymore. One that isn't, or isn't asked yet:
+     * they are.
+     */
+    @Test
+    public void ageGatedOnEveryTvClient() throws Exception {
+        Map<AppClient, VideoInfo> answers = new HashMap<>();
+        answers.put(AppClient.TV, ageGated("UNPLAYABLE"));
+        answers.put(AppClient.TV_SAMSUNG, ageGated("UNPLAYABLE"));
+        answers.put(AppClient.VISIONOS, ageGated("LOGIN_REQUIRED"));
+        assertFalse(VideoInfoService.isAgeGatedOnTvClients(ORDER, answers));
+
+        answers.put(AppClient.TV_DOWNGRADED, answer("LOGIN_REQUIRED"));
+        assertFalse(VideoInfoService.isAgeGatedOnTvClients(ORDER, answers));
+
+        answers.put(AppClient.TV_DOWNGRADED, ageGated("UNPLAYABLE"));
+        assertTrue(VideoInfoService.isAgeGatedOnTvClients(ORDER, answers));
+        assertFalse(VideoInfoService.isAgeGatedOnTvClients(new AppClient[]{AppClient.WEB, AppClient.IOS}, answers));
+    }
+
+    private static VideoInfo ageGated(String status) throws Exception {
+        VideoInfo info = answer(status);
+        Field ageGateReason = VideoInfo.class.getDeclaredField("mAgeGateReason");
+        ageGateReason.setAccessible(true);
+        ageGateReason.set(info, 1);
+
+        return info;
+    }
+
     private static VideoInfo answer(String status) throws Exception {
         VideoInfo info = new VideoInfo();
         Field field = VideoInfo.class.getDeclaredField("mPlayabilityStatus");

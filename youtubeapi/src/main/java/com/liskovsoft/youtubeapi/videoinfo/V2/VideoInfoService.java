@@ -67,8 +67,8 @@ public class VideoInfoService extends VideoInfoServiceBase {
     /**
      * The order's first client answered LOGIN_REQUIRED or ERROR (see isRefusal) for this many videos running, each played by a client
      * after it: the session is refused (e.g. "Sign in to confirm you're not a bot" signed out), or the client doesn't work for the user,
-     * not the video (e.g. its age), and the fetches begin at the one that played (see noteAnswers). One video's refusal is its own: an
-     * age-restricted one doesn't move the others.
+     * and the fetches begin at the one that played (see noteAnswers). Counted per open, the same video's again too: one refusal moves
+     * nothing.
      */
     @VisibleForTesting
     static final int LOGIN_REFUSALS_TO_SKIP = 2;
@@ -78,6 +78,11 @@ public class VideoInfoService extends VideoInfoServiceBase {
      */
     @VisibleForTesting
     static final long LOGIN_SKIP_MS = 10 * 60 * 1_000;
+    /**
+     * How long a client at the attestation wall is asked after the others (see onAttestationWall), across runs
+     */
+    @VisibleForTesting
+    static final long WALL_SKIP_MS = 60 * 60 * 1_000;
     @Nullable
     private AppClient mActualInfoType = null;
     @Nullable
@@ -121,10 +126,15 @@ public class VideoInfoService extends VideoInfoServiceBase {
     private final Object mLoginSkipLock = new Object();
     private int mLoginRefusals;
     @Nullable
-    private String mLoginRefusedVideoId;
-    @Nullable
     private AppClient mLoginSkipClient;
     private long mLoginSkipUntilMs;
+    /**
+     * Of each client at the attestation wall (see onAttestationWall), till when it's asked last, on the device's clock: read from the
+     * data kept by the runs before once, null till then
+     */
+    @Nullable
+    private Map<AppClient, Long> mWalls;
+    private final Object mWallLock = new Object();
     /**
      * Of the last video info request on the thread, 0 when it got no response (see firstInfoWith). Per thread: the history's
      * auth info (see getAuthVideoInfo) is fetched while the next video's formats are.
@@ -195,9 +205,10 @@ public class VideoInfoService extends VideoInfoServiceBase {
         // A live stream with nothing to play it from is skipped for the next client's, which may have it
         VideoInfo result = firstInfoWith(videoId, clickTrackingParams, info -> !info.isUnplayable() && !info.hasNoLiveMedia(), answers);
 
-        // A members' video the account can't watch, or one the TV clients said is gone: no other client plays it (see
-        // isMembersOnlyAnswer, isGoneOnTvClients)
-        if (result != null || hasMembersOnlyAnswer(answers) || isGoneOnTvClients(getVideoInfoTypes(), answers)) {
+        // A members' video the account can't watch, or one the TV clients said is gone or refused for the viewer's age: no other client
+        // plays it (see isMembersOnlyAnswer, isGoneOnTvClients, isAgeGatedOnTvClients)
+        if (result != null || hasMembersOnlyAnswer(answers) || isGoneOnTvClients(getVideoInfoTypes(), answers)
+                || isAgeGatedOnTvClients(getVideoInfoTypes(), answers)) {
             return result;
         }
 
@@ -255,6 +266,36 @@ public class VideoInfoService extends VideoInfoServiceBase {
         return gone > 0;
     }
 
+    /**
+     * The TV clients of the order (see isGoneOnTvClients) were all asked, and each refused the video for the viewer's age (see
+     * VideoInfo#isAgeGated): the account isn't old enough to watch it, or isn't verified, and the clients after them refuse it the same
+     * way, those that send it (WEB) and those that don't (they ask for a sign-in). 38SJBX4C #2: TV, TV_SAMSUNG and TV_DOWNGRADED said
+     * "Sign in to your primary account to confirm your age", and the fetch asked all 11 clients, each refusing it for the age, in 4.0 s,
+     * WEB's poToken 2.8 s of it. None of them in the order: the others are asked as before.
+     *
+     * @param answers of the clients asked, null for one whose request got none
+     */
+    @VisibleForTesting
+    static boolean isAgeGatedOnTvClients(AppClient[] types, Map<AppClient, VideoInfo> answers) {
+        boolean isAsked = false;
+
+        for (AppClient type : types) {
+            if (!isTvClient(type)) {
+                continue;
+            }
+
+            VideoInfo answer = answers.get(type);
+
+            if (answer == null || !answer.isAgeGated()) {
+                return false;
+            }
+
+            isAsked = true;
+        }
+
+        return isAsked;
+    }
+
     private static boolean isTvClient(AppClient client) {
         return client == AppClient.TV || client == AppClient.TV_SAMSUNG || client == AppClient.VISIONOS
                 || client == AppClient.TV_DOWNGRADED;
@@ -282,10 +323,8 @@ public class VideoInfoService extends VideoInfoServiceBase {
         final AppClient[] types = getVideoInfoTypes();
         //final AppClient beginType = getDefaultClient();
         final AppClient beginType = getFirstClient(videoId, types);
-        AppClient nextType = beginType;
 
-        do {
-            final AppClient type = nextType;
+        for (final AppClient type : getAskOrder(videoId, types, beginType)) {
             VideoInfo answer = answers.get(type);
 
             if (answer != null) {
@@ -295,7 +334,6 @@ public class VideoInfoService extends VideoInfoServiceBase {
                     return answer;
                 }
 
-                nextType = Helpers.getNextValue(types, nextType);
                 continue;
             }
 
@@ -328,14 +366,136 @@ public class VideoInfoService extends VideoInfoServiceBase {
                 return result;
             }
 
-            if (isMembersOnlyAnswer(result) || isGoneOnTvClients(types, answers)) {
+            if (isMembersOnlyAnswer(result) || isGoneOnTvClients(types, answers) || isAgeGatedOnTvClients(types, answers)) {
                 return null;
             }
-
-            nextType = Helpers.getNextValue(types, nextType);
-        } while (nextType != beginType);
+        }
 
         return null;
+    }
+
+    /**
+     * The order's clients from the one asked first round to the one before it, those at the attestation wall (see onAttestationWall)
+     * last. Not the one picked for the video: it's asked first as it was picked.
+     */
+    @VisibleForTesting
+    List<AppClient> getAskOrder(@Nullable String videoId, AppClient[] types, AppClient beginType) {
+        List<AppClient> result = new ArrayList<>();
+        List<AppClient> walled = new ArrayList<>();
+        AppClient picked = getPickedClient(videoId);
+        AppClient type = beginType;
+
+        // Bounded: a first one not of the order (e.g. the order changed since) is never come round to again, the order's all follow it
+        for (int i = 0; i <= types.length; i++) {
+            (type != picked && isAtAttestationWall(type) ? walled : result).add(type);
+            type = Helpers.getNextValue(types, type);
+
+            if (type == beginType) {
+                break;
+            }
+        }
+
+        result.addAll(walled);
+
+        return result;
+    }
+
+    /**
+     * The client's SABR stream held back the media pending its poToken's attestation, past its grace period (the app switched the client,
+     * see ErrorFixerController#applyAttestationWallSwitch in the app): it's asked after the order's others for WALL_SKIP_MS, in this run
+     * and the ones after it. The DuneHD (WebView 83: 0VE934JH #1, EZTWPPQ3 #1, 5VDGKNSN #1) never got WEB's attestation, and each open
+     * began at the user's WEB_EMBED and WEB again: a 13.6 s start of WEB_EMBED's poToken (3.3-3.6 s, for "Видео недоступно"), two server
+     * backoffs of WEB's (4.8 s each), its wall a minute in, then TV.
+     */
+    public void onAttestationWall(AppClient client) {
+        synchronized (mWallLock) {
+            Map<AppClient, Long> walls = getWalls();
+            walls.put(client, System.currentTimeMillis() + WALL_SKIP_MS);
+
+            if (GlobalPreferences.isInitialized()) {
+                getData().setAttestationWalls(writeWalls(walls));
+            }
+        }
+    }
+
+    @VisibleForTesting
+    boolean isAtAttestationWall(AppClient client) {
+        synchronized (mWallLock) {
+            Long untilMs = getWalls().get(client);
+
+            return untilMs != null && System.currentTimeMillis() < untilMs;
+        }
+    }
+
+    @VisibleForTesting
+    void clearAttestationWalls() {
+        synchronized (mWallLock) {
+            getWalls().clear();
+
+            if (GlobalPreferences.isInitialized()) {
+                getData().setAttestationWalls(null);
+            }
+        }
+    }
+
+    private Map<AppClient, Long> getWalls() {
+        if (mWalls == null) {
+            mWalls = readWalls(GlobalPreferences.isInitialized() ? getData().getAttestationWalls() : null);
+        }
+
+        return mWalls;
+    }
+
+    /**
+     * "WEB:1796264039279,…" (see MediaServiceData#getAttestationWalls): the ones whose time has passed, or of no client, left out
+     */
+    @VisibleForTesting
+    static Map<AppClient, Long> readWalls(@Nullable String value) {
+        Map<AppClient, Long> result = new HashMap<>();
+
+        if (value == null || value.isEmpty()) {
+            return result;
+        }
+
+        long now = System.currentTimeMillis();
+
+        for (String item : value.split(",")) {
+            int colon = item.indexOf(':');
+
+            if (colon <= 0) {
+                continue;
+            }
+
+            long untilMs = Helpers.parseLong(item.substring(colon + 1));
+
+            for (AppClient client : AppClient.values()) {
+                if (client.name().equals(item.substring(0, colon)) && untilMs > now) {
+                    result.put(client, untilMs);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    @VisibleForTesting
+    static String writeWalls(Map<AppClient, Long> walls) {
+        StringBuilder result = new StringBuilder();
+        long now = System.currentTimeMillis();
+
+        for (Map.Entry<AppClient, Long> wall : walls.entrySet()) {
+            if (wall.getValue() <= now) {
+                continue;
+            }
+
+            if (result.length() > 0) {
+                result.append(',');
+            }
+
+            result.append(wall.getKey().name()).append(':').append(wall.getValue());
+        }
+
+        return result.toString();
     }
 
     private Attempt toAttempt(AppClient client, @Nullable VideoInfo result, boolean accepted) {
@@ -462,7 +622,8 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
     /**
      * A video's formats were accepted from a client (see firstInfoWith): whether the order's first one refused it (see
-     * LOGIN_REFUSALS_TO_SKIP)
+     * LOGIN_REFUSALS_TO_SKIP). Each open counts, the same video's again too: the DuneHD's WEB_EMBED refused one video opened again and
+     * again (0VE934JH, EZTWPPQ3, 5VDGKNSN), and counted once, the skip never came.
      *
      * @param isFirstRefused the order's first client was asked for this video and refused it (see isRefusal)
      */
@@ -472,16 +633,13 @@ public class VideoInfoService extends VideoInfoServiceBase {
             if (accepted == first) {
                 // It plays again: the refusal is over
                 mLoginRefusals = 0;
-                mLoginRefusedVideoId = null;
                 mLoginSkipClient = null;
                 return;
             }
 
-            if (!isFirstRefused || Helpers.equals(videoId, mLoginRefusedVideoId)) {
+            if (!isFirstRefused) {
                 return;
             }
-
-            mLoginRefusedVideoId = videoId;
 
             if (++mLoginRefusals >= LOGIN_REFUSALS_TO_SKIP) {
                 Log.d(TAG, "%s refused %s videos running (LOGIN_REQUIRED or ERROR): %s is asked first for %s min", first, mLoginRefusals,
@@ -510,7 +668,6 @@ public class VideoInfoService extends VideoInfoServiceBase {
     private void clearLoginSkip() {
         synchronized (mLoginSkipLock) {
             mLoginRefusals = 0;
-            mLoginRefusedVideoId = null;
             mLoginSkipClient = null;
         }
     }

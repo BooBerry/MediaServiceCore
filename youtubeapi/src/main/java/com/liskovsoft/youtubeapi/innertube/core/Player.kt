@@ -207,15 +207,26 @@ internal class Player private constructor(
         val video = Helpers.findLast(formatInfo.getAdaptiveFormats(),
             Helpers.Filter { item -> MediaFormatUtils.isVideo(item!!.getMimeType()) }) // smallest format
 
-        return try {
-            source.fetch(sabrUrl, ustreamerConfig, formatInfo.getPoToken(), clientInfo, toSabrFormat(audio), video?.let { toSabrFormat(it) })
-                ?.let { DashInfoSabr(it) }
-        } catch (e: Exception) {
-            Log.e(TAG, "SABR live head: ${e.message}")
-            // One that timed out isn't made again (see getDashInfo)
-            probe.isTimedOut = e is InterruptedIOException
-            null
+        // A first try that times out is made again at once, with longer (see VideoInfoServiceBase#getDashInfoSabr)
+        for (timeoutMs in SABR_HEAD_TRY_TIMEOUTS_MS) {
+            try {
+                return source.fetch(sabrUrl, ustreamerConfig, formatInfo.getPoToken(), clientInfo, toSabrFormat(audio),
+                    video?.let { toSabrFormat(it) }, timeoutMs)?.let { DashInfoSabr(it) }
+            } catch (e: InterruptedIOException) {
+                Log.e(TAG, "SABR live head timed out after $timeoutMs ms: ${e.message}")
+                // Once one has timed out, the fetch's own second try isn't made (see getDashInfo)
+                probe.isTimedOut = true
+            } catch (e: Exception) {
+                Log.e(TAG, "SABR live head: ${e.message}")
+                return null
+            }
+
+            if (Thread.currentThread().isInterrupted) {
+                break
+            }
         }
+
+        return null
     }
 
     private fun toSabrFormat(format: MediaFormatImpl) = SabrLiveHead.Format(Helpers.parseInt(format.getITag()),
@@ -270,6 +281,11 @@ internal class Player private constructor(
     }
     
     companion object {
+        /**
+         * The SABR live head's tries: the first cut sooner (see VideoInfoServiceBase#SABR_HEAD_FIRST_TRY_MS)
+         */
+        private val SABR_HEAD_TRY_TIMEOUTS_MS = longArrayOf(2_500, 5_000)
+
         fun create(poToken: String?, playerId: String?): Player {
             val realPLayerId = playerId ?: getPlayerId()
             val playerUrl = realPLayerId?.let { getPlayerUrl(it) }

@@ -61,12 +61,16 @@ public class LoginSkipTest {
         assertEquals(mFirst, getService().getNextClient());
     }
 
+    /**
+     * Each open counts: the DuneHD's WEB_EMBED refused one video opened again and again (0VE934JH, EZTWPPQ3, 5VDGKNSN), and counted once
+     * a video, the skip never came
+     */
     @Test
-    public void theSameVideoRefusedAgainCountsOnce() {
+    public void theSameVideoRefusedAgainCountsAgain() {
         getService().noteAnswers("video1", mSecond, mFirst, true);
         getService().noteAnswers("video1", mSecond, mFirst, true);
 
-        assertEquals(mFirst, getService().getNextClient());
+        assertEquals(mSecond, getService().getNextClient());
     }
 
     /**

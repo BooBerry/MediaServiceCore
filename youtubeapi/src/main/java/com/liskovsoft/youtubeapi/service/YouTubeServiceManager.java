@@ -159,6 +159,20 @@ public class YouTubeServiceManager implements ServiceManager {
         FormatInfoWrapper.switchNextFormat(true);
     }
 
+    @Override
+    public void onAttestationWall(String clientName) {
+        if (clientName == null) {
+            return;
+        }
+
+        for (AppClient client : AppClient.values()) {
+            if (client.name().equals(clientName)) {
+                VideoInfoService.instance().onAttestationWall(client);
+                return;
+            }
+        }
+    }
+
     /**
      * The first client of the order is tried next, undoing a switch (see #switchNextClientNow)
      */
