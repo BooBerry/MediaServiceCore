@@ -29,6 +29,11 @@ internal fun buildExceptionForJsError(error: String): Throwable {
 private val RESPONSE_CODE = Regex("^Invalid response code: (\\d+)")
 
 /**
+ * A generator that didn't get ready, or a token that didn't come, in time (see describePoTokenFailure)
+ */
+internal const val FAILURE_TIMEOUT = "timeout"
+
+/**
  * Why no poToken was made, in a few words for the timing of a fetch (see FetchStages): the HTTP code of a BotGuard request that
  * failed (e.g. http_429), timeout, no request key, or the exception's class. Not its message: a JavaScript error's has the identifier
  * the token is made for (the visitor data, the living room token id).
@@ -40,10 +45,21 @@ internal fun describePoTokenFailure(error: Throwable): String {
     return when {
         code != null -> "http_$code"
         // A generator that didn't get ready, or a token that didn't come, in time: what it waited for never set (see TvPoTokenWebView4)
-        error is UninitializedPropertyAccessException || message.contains("within the specified time") -> "timeout"
+        isTimeout(error) -> FAILURE_TIMEOUT
         message.contains("BotGuard request key") -> "no request key"
         error is RendererGoneException -> if (error.didCrash) "renderer crashed" else "renderer killed"
-        // A BotGuard request that couldn't connect, e.g. "refused" (see PoTokenWebView#keepInitError)
-        else -> ConnectionErrors.describe(error) ?: error.javaClass.simpleName
+        // A BotGuard request that couldn't connect, e.g. "refused" (see PoTokenWebView#keepInitError), and its host when the exception
+        // names it: "TLS failed (www.google.com)"
+        else -> ConnectionErrors.describeWithHost(error) ?: error.javaClass.simpleName
     }
 }
+
+private fun isTimeout(error: Throwable): Boolean =
+    error is UninitializedPropertyAccessException || (error.message ?: "").contains("within the specified time")
+
+/**
+ * The make failed on its network: a BotGuard request that couldn't connect (see ConnectionErrors), or a generator that never got
+ * ready in time, its script never came (N888ND4C: 20 s each, between makes that failed TLS to www.google.com). Not a broken WebView,
+ * a renderer that died, or a server's answer (e.g. http_429).
+ */
+internal fun isNetworkFailure(error: Throwable): Boolean = ConnectionErrors.isConnectionError(error) || isTimeout(error)

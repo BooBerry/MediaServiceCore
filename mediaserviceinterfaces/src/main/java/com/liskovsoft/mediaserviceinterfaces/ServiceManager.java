@@ -28,6 +28,12 @@ public interface ServiceManager {
      */
     boolean isPoTokenToMake();
     /**
+     * A poToken make that couldn't connect since this was last asked, e.g. "TLS failed (www.google.com)": BotGuard's requests go to
+     * www.youtube.com and www.google.com, and a network may block one. It isn't made again for a while, the fetches not waiting for a
+     * make that fails the same way. Null for none.
+     */
+    String takePoTokenNetworkFailure();
+    /**
      * The player's data is due its refresh, or past it (e.g. the app browsed for long without a video): the next video may load a new
      * player, which is slow on a slow device. A warm-up refreshes it (see #warmUpPlayback).
      */
@@ -47,6 +53,13 @@ public interface ServiceManager {
      * @param clientName one of the order's, e.g. WEB: another changes nothing
      */
     void onAttestationWall(String clientName);
+    /**
+     * The client asked for a sign-in, not for the viewer's age, of a video another client then played, lately: YouTube's bot check
+     * refuses the session on it, and the fetches ask it after the others for a while
+     *
+     * @param clientName one of the order's, e.g. VISIONOS: false for another
+     */
+    boolean isClientAtBotCheck(String clientName);
     void resetClient();
     /**
      * The video's formats are fetched again, asked of the client first and of the order's others after it (e.g. a client picked in the

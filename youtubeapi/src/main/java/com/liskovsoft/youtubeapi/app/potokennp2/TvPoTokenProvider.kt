@@ -120,8 +120,9 @@ internal object TvPoTokenProvider {
 
     /**
      * @param cause why none was made (see describePoTokenFailure), with NONE
+     * @param error what the make failed with, with NONE: whether to make one again soon is told by it (see PoTokenGate#getTvPoToken)
      */
-    class Taken(val result: PoTokenResult?, val source: Source, val cause: String? = null)
+    class Taken(val result: PoTokenResult?, val source: Source, val cause: String? = null, val error: Throwable? = null)
 
     /**
      * The /tv page didn't have the living room token id or the visitor data: no token is made without them
@@ -182,7 +183,7 @@ internal object TvPoTokenProvider {
         } catch (e: Exception) {
             Log.e(TAG, "Could not obtain TV poToken", e)
             reset()
-            Taken(null, Source.NONE, describePoTokenFailure(e))
+            Taken(null, Source.NONE, describePoTokenFailure(e), e)
         }
     }
 

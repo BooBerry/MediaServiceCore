@@ -130,6 +130,12 @@ public class YouTubeServiceManager implements ServiceManager {
         return FormatInfoWrapper.isPoTokenToMake();
     }
 
+    @Nullable
+    @Override
+    public String takePoTokenNetworkFailure() {
+        return PoTokenGate.takeNetworkFailure();
+    }
+
     @Override
     public boolean isPlayerDataToRefresh() {
         return AppService.instance().isPlayerDataToRefresh();
@@ -171,6 +177,21 @@ public class YouTubeServiceManager implements ServiceManager {
                 return;
             }
         }
+    }
+
+    @Override
+    public boolean isClientAtBotCheck(String clientName) {
+        if (clientName == null) {
+            return false;
+        }
+
+        for (AppClient client : AppClient.values()) {
+            if (client.name().equals(clientName)) {
+                return VideoInfoService.instance().isAtBotCheck(client);
+            }
+        }
+
+        return false;
     }
 
     /**
