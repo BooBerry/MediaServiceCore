@@ -55,7 +55,16 @@ internal object PoTokenGate {
      */
     const val CAUSE_FAILED_FOR_VIDEO = "failed for this video"
     const val CAUSE_ANOTHER_FAILED = "another call's failed"
+    /**
+     * BotGuard couldn't reach its servers in the last attempts: the TV token isn't waited for (see TvPoTokenProvider#isCoolingDown)
+     */
+    const val CAUSE_CANT_CONNECT = "BotGuard can't connect"
     private const val STAGE = "poToken"
+    /**
+     * Of each thread, the last poToken whose making failed on its connection (see timePoToken), till it's taken
+     * (see takePoTokenConnectionFailure)
+     */
+    private val mConnectionFailure = ThreadLocal<Throwable>()
     private var mWebPoToken: PoTokenResult? = null
     /**
      * Set by the poToken made ahead of a fetch's request too, on its own thread (see isPoTokenToMake)
@@ -165,11 +174,29 @@ internal object PoTokenGate {
             return poToken
         } catch (e: RuntimeException) {
             // A BotGuard request that couldn't connect says so, e.g. "refused" (see PoTokenWebView#keepInitError)
-            endDetail = ConnectionErrors.describe(e) ?: e.javaClass.simpleName
+            val connectionError = ConnectionErrors.describe(e)
+            endDetail = connectionError ?: e.javaClass.simpleName
+
+            if (connectionError != null) {
+                mConnectionFailure.set(e)
+            }
+
             throw e
         } finally {
             span.end(endDetail)
         }
+    }
+
+    /**
+     * The last poToken whose making failed on its connection on this thread (see timePoToken), taken once, null for none: a client's
+     * attempt that threw it tells its own poToken's failure from its request's (see VideoInfoService#firstInfoWith)
+     */
+    @JvmStatic
+    fun takePoTokenConnectionFailure(): Throwable? {
+        val failure = mConnectionFailure.get()
+        mConnectionFailure.remove()
+
+        return failure
     }
 
     /**
@@ -201,6 +228,12 @@ internal object PoTokenGate {
                     null
                 }
                 isPoTokenInUse(client, videoId) -> mTvPoToken?.playerRequestPoToken
+                // The request goes without one at once, as it would after waiting for an attempt that fails (EV8S1ENN: 52 of 52 fetches
+                // waited 0.61-20 s for one, and requested without it)
+                TvPoTokenProvider.isCoolingDown() -> {
+                    FetchStages.mark(STAGE, "${client.name}, ${none(describeCooldown())}")
+                    null
+                }
                 else -> timePoToken(FormatInfoWrapper.warmUpDetail(FormatInfoWrapper.WARM_UP_POTOKEN, getTvPotDetail(client))) {
                     getTvPoToken(videoId)
                 }
@@ -208,6 +241,11 @@ internal object PoTokenGate {
             else -> null
         }
     }
+
+    /**
+     * E.g. "BotGuard can't connect (TLS failed, interpreter www.google.com)"
+     */
+    private fun describeCooldown(): String = TvPoTokenProvider.cooldownCause?.let { "$CAUSE_CANT_CONNECT ($it)" } ?: CAUSE_CANT_CONNECT
 
     private fun getTvPotDetail(client: AppClient): String {
         val reason = if (WebPoTokenProvider.isPotSupported()) getTvPotMakeReason() else null
@@ -227,22 +265,25 @@ internal object PoTokenGate {
     }
 
     /**
-     * The client's poToken would be made for the video (see getPoToken), and isn't bound to it: it can be made ahead of the request
+     * The client's poToken would be made for the video (see getPoToken), and isn't bound to it: it can be made ahead of the request.
+     * Not while BotGuard can't connect (see TvPoTokenProvider#isCoolingDown): none is made then.
      */
     @JvmStatic
     fun isPoTokenToMake(client: AppClient, videoId: String?): Boolean {
-        return client.isTvPotRequired && !mTvPotRejected && WebPoTokenProvider.isPotSupported() && isTvPotMissing()
-                && (videoId == null || videoId != mTvPotFailedVideoId)
+        return client.isTvPotRequired && !mTvPotRejected && !TvPoTokenProvider.isCoolingDown() && WebPoTokenProvider.isPotSupported()
+                && isTvPotMissing() && (videoId == null || videoId != mTvPotFailedVideoId)
     }
 
     /**
-     * A fetch would wait for it being made: not when one kept by a run before is taken. Asked on the main thread: whether the WebView is
-     * supported is asked last, the first time loads it.
+     * A fetch would wait for it being made: not when one kept by a run before is taken, nor while BotGuard can't connect (see
+     * TvPoTokenProvider#isCoolingDown), when the app's fetch at the click and its prefetch of the next video wait for nothing (EV8S1ENN:
+     * the fetch began only once the player screen was up, +181-530 ms on every start). Asked on the main thread: whether the WebView
+     * is supported is asked last, the first time loads it.
      */
     @JvmStatic
     fun isPoTokenToWaitFor(client: AppClient): Boolean =
-        client.isTvPotRequired && !mTvPotRejected && isTvPotMissing() && TvPoTokenProvider.currentResult() == null
-                && !TvPoTokenProvider.hasKeptToTake() && WebPoTokenProvider.isPotSupported()
+        client.isTvPotRequired && !mTvPotRejected && !TvPoTokenProvider.isCoolingDown() && isTvPotMissing()
+                && TvPoTokenProvider.currentResult() == null && !TvPoTokenProvider.hasKeptToTake() && WebPoTokenProvider.isPotSupported()
 
     /**
      * Or made again in the background (see refreshPoToken): the new one is taken
@@ -260,14 +301,25 @@ internal object PoTokenGate {
     }
 
     /**
+     * BotGuard couldn't connect, and the cooldown's time is up: the TV poToken is made in the background, as a refresh is (see
+     * TvPoTokenProvider#retryAfterCooldown)
+     */
+    @JvmStatic
+    fun isPoTokenToRetry(client: AppClient): Boolean =
+        client.isTvPotRequired && !mTvPotRejected && TvPoTokenProvider.isCooldownRetryDue() && WebPoTokenProvider.isPotSupported()
+
+    /**
      * The TV poToken that expires soon is made again, while it's still used: the fetch that would wait for it after it expired then
-     * doesn't. Takes the time of making one: not on the main thread.
+     * doesn't. Or the one BotGuard couldn't connect for is made after the cooldown (see isPoTokenToRetry). Takes the time of making
+     * one: not on the main thread.
      *
      * @param whenIdle runs the swap to the new one when no fetch runs
      */
     fun refreshPoToken(client: AppClient, whenIdle: (() -> Unit) -> Unit) {
         if (isPoTokenToRefresh(client)) {
             TvPoTokenProvider.refreshPoToken(whenIdle)
+        } else if (isPoTokenToRetry(client)) {
+            TvPoTokenProvider.retryAfterCooldown(whenIdle)
         }
     }
 

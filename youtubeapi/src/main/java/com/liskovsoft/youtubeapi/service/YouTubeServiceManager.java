@@ -135,6 +135,14 @@ public class YouTubeServiceManager implements ServiceManager {
         return AppService.instance().isPlayerDataToRefresh();
     }
 
+    /**
+     * See FormatInfoWrapper#setStartInProgress
+     */
+    @Override
+    public void setStartInProgress(boolean inProgress) {
+        FormatInfoWrapper.setStartInProgress(inProgress);
+    }
+
     @Override
     public void switchNextClient() {
         switchNextClientOrPoToken();

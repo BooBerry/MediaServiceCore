@@ -25,14 +25,19 @@ import com.liskovsoft.youtubeapi.videoinfo.models.TranslationLanguage;
 import com.liskovsoft.youtubeapi.videoinfo.models.VideoInfo;
 import com.liskovsoft.youtubeapi.videoinfo.models.VideoInfoHls;
 import com.liskovsoft.youtubeapi.videoinfo.models.VideoInfoReel;
+import com.liskovsoft.youtubeapi.videoinfo.models.formats.AdaptiveVideoFormat;
 
 import java.net.ConnectException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import retrofit2.Call;
 import retrofit2.Response;
@@ -83,6 +88,20 @@ public class VideoInfoService extends VideoInfoServiceBase {
      */
     @VisibleForTesting
     static final long WALL_SKIP_MS = 60 * 60 * 1_000;
+    /**
+     * After the attempt of a client not asked for the web poToken that couldn't connect for one before it (see WebPoTokenFailure)
+     */
+    private static final String WEB_POTOKEN_FAILED_BEFORE = "web poToken failed before";
+    /**
+     * The fetch waits this long at most for this run's check of the languages that subtitles translate to, when none were kept (see
+     * applyFixesIfNeeded): they're only for the subtitle menu, and the check goes on for the next video. EV8S1ENN zqT0j13dZx4 waited
+     * 4.3 s for it with subtitles off (the warm-up's check took 18.0 s).
+     */
+    private static final long TRANSLATION_LANGUAGES_WAIT_MS = 1_000;
+    /**
+     * After the subtitles stage's detail when the check wasn't waited for to its end (see TRANSLATION_LANGUAGES_WAIT_MS)
+     */
+    private static final String NOT_WAITED_FOR = "not waited for";
     @Nullable
     private AppClient mActualInfoType = null;
     @Nullable
@@ -169,6 +188,12 @@ public class VideoInfoService extends VideoInfoServiceBase {
             return null;
         }
 
+        // Its streams' server looked up now, while the fetch deciphers and fixes (see FormatInfoWrapper#resolveHostAhead). Its URL got
+        // on this thread: the URL holders aren't for two at once.
+        if (!result.isUnplayable()) {
+            FormatInfoWrapper.resolveHostAhead(getStreamUrl(result));
+        }
+
         applyFixesIfNeeded(result, videoId, clickTrackingParams);
 
         transformFormats(result);
@@ -202,8 +227,11 @@ public class VideoInfoService extends VideoInfoServiceBase {
     private VideoInfo firstPlayable(String videoId, String clickTrackingParams) {
         // Of each client asked, its answer (null for none, e.g. its request failed)
         Map<AppClient, VideoInfo> answers = new HashMap<>();
+        // Of both rounds: the web poToken that couldn't connect isn't made again for the clients after it
+        WebPoTokenFailure webPoTokenFailure = new WebPoTokenFailure();
         // A live stream with nothing to play it from is skipped for the next client's, which may have it
-        VideoInfo result = firstInfoWith(videoId, clickTrackingParams, info -> !info.isUnplayable() && !info.hasNoLiveMedia(), answers);
+        VideoInfo result = firstInfoWith(videoId, clickTrackingParams, info -> !info.isUnplayable() && !info.hasNoLiveMedia(), answers,
+                webPoTokenFailure);
 
         // A members' video the account can't watch, or one the TV clients said is gone or refused for the viewer's age: no other client
         // plays it (see isMembersOnlyAnswer, isGoneOnTvClients, isAgeGatedOnTvClients)
@@ -216,7 +244,23 @@ public class VideoInfoService extends VideoInfoServiceBase {
         // answers given already: a client is asked again only when it gave none. A video no client plays (e.g. members-only) was asked
         // of every client a second time, which took as long again.
         return firstInfoWith(videoId, clickTrackingParams,
-                info -> info.getRegularFormats() != null || (!info.isUnplayable() && info.hasNoLiveMedia()), answers);
+                info -> info.getRegularFormats() != null || (!info.isUnplayable() && info.hasNoLiveMedia()), answers, webPoTokenFailure);
+    }
+
+    /**
+     * Of a fetch (see firstPlayable): the web poToken whose making failed on its connection, null for none. WEB's poToken couldn't reach
+     * BotGuard's script at www.google.com from a CN network that reached youtube.com, and that ended the fetch at WEB, after four clients
+     * had answered the video was blocked in the user's country: the app showed a stack trace for 6 opens of it instead of that reason,
+     * and IOS and ANDROID_VR were never asked (N888ND4C #25-#36). The clients after it that need one make it with the same BotGuard, and
+     * would wait as long for the same failure (WEB's took 0.76-2.07 s): they aren't asked.
+     */
+    private static final class WebPoTokenFailure {
+        @Nullable
+        private RuntimeException error;
+        /**
+         * The clients told it in this fetch's attempts already: the second round doesn't add another attempt for them
+         */
+        private final Set<AppClient> clients = new HashSet<>();
     }
 
     /**
@@ -301,6 +345,13 @@ public class VideoInfoService extends VideoInfoServiceBase {
                 || client == AppClient.TV_DOWNGRADED;
     }
 
+    /**
+     * Its request takes the web poToken (see VideoInfoApiHelper, PoTokenGate#getPoToken): INITIAL's doesn't (see getVideoInfo)
+     */
+    private static boolean isWebPoTokenClient(AppClient client) {
+        return client.isWebPotRequired() && client != AppClient.INITIAL;
+    }
+
     private static boolean hasMembersOnlyAnswer(Map<AppClient, VideoInfo> answers) {
         for (VideoInfo answer : answers.values()) {
             if (isMembersOnlyAnswer(answer)) {
@@ -318,8 +369,10 @@ public class VideoInfoService extends VideoInfoServiceBase {
     /**
      * @param answers of the clients asked before (see firstPlayable): one given is tested, not asked for again. Those asked now are
      *                added.
+     * @param webPoTokenFailure of the fetch's rounds (see WebPoTokenFailure)
      */
-    private VideoInfo firstInfoWith(String videoId, String clickTrackingParams, InfoTester infoTester, Map<AppClient, VideoInfo> answers) {
+    private VideoInfo firstInfoWith(String videoId, String clickTrackingParams, InfoTester infoTester, Map<AppClient, VideoInfo> answers,
+                                    WebPoTokenFailure webPoTokenFailure) {
         final AppClient[] types = getVideoInfoTypes();
         //final AppClient beginType = getDefaultClient();
         final AppClient beginType = getFirstClient(videoId, types);
@@ -337,9 +390,21 @@ public class VideoInfoService extends VideoInfoServiceBase {
                 continue;
             }
 
+            if (webPoTokenFailure.error != null && isWebPoTokenClient(type)) {
+                // Its attempt is the same failure, without the wait (see WebPoTokenFailure)
+                if (webPoTokenFailure.clients.add(type)) {
+                    Attempt attempt = Attempt.exception(type.name(), webPoTokenFailure.error);
+                    ClientAttempts.record(videoId, attempt);
+                    FetchStages.mark(type.name() + " attempt", attempt.describe() + ", " + WEB_POTOKEN_FAILED_BEFORE);
+                }
+
+                continue;
+            }
+
             mLastResponseCode.set(0);
             // Of a request before (e.g. another client's): this attempt's is its own
             RetrofitHelper.takeConnectException();
+            PoTokenGate.takePoTokenConnectionFailure();
             FetchStages.Span span = FetchStages.begin(type.name() + " attempt");
             VideoInfo result;
 
@@ -351,6 +416,17 @@ public class VideoInfoService extends VideoInfoServiceBase {
                 // alone (IllegalStateException) said nothing of why
                 String connectionError = ConnectionErrors.describe(e);
                 span.end(connectionError != null ? ClientAttempts.RESULT_EXCEPTION + ": " + connectionError : e.getClass().getSimpleName());
+
+                // Only the client's own poToken couldn't connect, not its request: the client's failure, not the network's. The order
+                // goes on, its attempt recorded as an exception as before, and a fetch that no client gives formats for ends with the
+                // others' answers, e.g. why the video is blocked (see WebPoTokenFailure).
+                if (connectionError != null && PoTokenGate.takePoTokenConnectionFailure() == e && isWebPoTokenClient(type)) {
+                    Log.e(TAG, "%s's poToken couldn't connect (%s): the next client is asked", type, connectionError);
+                    webPoTokenFailure.error = e;
+                    webPoTokenFailure.clients.add(type);
+                    continue;
+                }
+
                 throw e;
             }
 
@@ -782,6 +858,30 @@ public class VideoInfoService extends VideoInfoServiceBase {
     }
 
     /**
+     * Waits no longer than that: the check goes on without the caller, and keeps the languages for the next fetch
+     *
+     * @return false when it hadn't ended by then
+     */
+    private static boolean awaitCheck(@Nullable FutureTask<Void> check, long timeoutMs) {
+        if (check == null) {
+            return true;
+        }
+
+        try {
+            check.get(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            Log.d(TAG, "The translation languages' check goes on after %s ms without the fetch", timeoutMs);
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            Log.e(TAG, "Can't check the translation languages: %s", e.getMessage());
+        }
+
+        return true;
+    }
+
+    /**
      * The client switched to (tried first next), else the one the last formats came from, else the first of the order
      */
     public String getClientName() {
@@ -956,7 +1056,11 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
         boolean oldUseAuth = mUseAuth;
 
-        boolean isFormatsFix = shouldObtainExtendedFormats(result);
+        // The high bitrate formats come in the iOS client's HLS manifest, which the player plays only merged with DASH formats (see the
+        // app's VideoLoaderController#processFormatInfo): with SABR formats, which a SABR start plays without it, its request was waited
+        // for and unused, 83-606 ms on many starts and 12.2 s once, a web player load in it (RFH1606Q jZ5fuS2R0eE, 4A6ZHHRE, AX3FKJJ1,
+        // X1VT1GQG). The seek previews a response lacks are still got from it.
+        boolean isFormatsFix = shouldObtainExtendedFormats(result) && !result.isSabrFormats();
         boolean isStoryboardFix = result.isStoryboardBroken();
 
         if (isFormatsFix || isStoryboardFix) {
@@ -965,7 +1069,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
             // What it's for: the high bitrate formats, the seek previews the response lacks, or both
             String reason = isFormatsFix && isStoryboardFix ? "formats, storyboard" : isFormatsFix ? "formats" : "storyboard";
             VideoInfoHls videoInfoHls = FetchStages.time("HLS fix", reason, () -> getVideoInfoIOSHls(videoId, clickTrackingParams));
-            if (videoInfoHls != null && shouldObtainExtendedFormats(result)) {
+            if (videoInfoHls != null && isFormatsFix) {
                 result.setHlsManifestUrl(videoInfoHls.getHlsManifestUrl());
             }
             if (videoInfoHls != null && result.isStoryboardBroken()) {
@@ -978,13 +1082,21 @@ public class VideoInfoService extends VideoInfoServiceBase {
             Log.d(TAG, "Enable full list of auto generated subtitles...");
 
             if (!hasTranslationLanguages()) {
-                // None kept (e.g. the first run): this run's check is waited for, started now when the fetch didn't start it ahead
+                // None kept (e.g. the first run): this run's check is waited for, started now when the fetch didn't start it ahead, for
+                // TRANSLATION_LANGUAGES_WAIT_MS at most. Whether the user has subtitles on isn't known here.
                 FutureTask<Void> check = checkTranslationLanguages(videoId, null);
-                FetchStages.time("subtitles", FormatInfoWrapper.warmUpDetail(FormatInfoWrapper.WARM_UP_LANGUAGES,
-                        AppClient.WEB_DUMMY.name()), () -> {
-                    awaitCheck(check);
-                    return null;
-                });
+                // "warm-up" while the warm-up runs the check: the stage waits for it, its stages are shown under it (see FetchStages)
+                String warmUp = FormatInfoWrapper.warmUpDetail(FormatInfoWrapper.WARM_UP_LANGUAGES, null);
+                FetchStages.Span span = FetchStages.begin("subtitles");
+                boolean isDone = true;
+
+                try {
+                    isDone = awaitCheck(check, TRANSLATION_LANGUAGES_WAIT_MS);
+                } finally {
+                    String detail = isDone ? AppClient.WEB_DUMMY.name()
+                            : AppClient.WEB_DUMMY.name() + ", " + NOT_WAITED_FOR + " past " + TRANSLATION_LANGUAGES_WAIT_MS + " ms";
+                    span.end(warmUp != null ? detail + ", " + warmUp : detail);
+                }
             }
 
             List<TranslationLanguage> languages = mCachedTranslationLanguages;
@@ -1119,6 +1231,29 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
         mActualInfoType = videoInfo.getClient();
         persistVideoInfoType();
+    }
+
+    /**
+     * The URL its formats stream from, the SABR one first, as for the formats fetched ahead (see FormatInfoWrapper#resolvePrefetchedHost),
+     * null for none
+     */
+    @Nullable
+    private static String getStreamUrl(VideoInfo info) {
+        String sabrUrl = info.getServerAbrStreamingUrl();
+
+        if (sabrUrl != null || info.getAdaptiveFormats() == null) {
+            return sabrUrl;
+        }
+
+        for (AdaptiveVideoFormat format : info.getAdaptiveFormats()) {
+            String url = format.getUrl();
+
+            if (url != null) {
+                return url;
+            }
+        }
+
+        return null;
     }
 
     private static boolean shouldObtainExtendedFormats(VideoInfo result) {

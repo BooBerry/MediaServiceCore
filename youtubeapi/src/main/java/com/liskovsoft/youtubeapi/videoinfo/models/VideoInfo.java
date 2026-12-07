@@ -288,10 +288,11 @@ public class VideoInfo {
 
     /**
      * Refused for the viewer's age (the account's, or none signed in): it won't play for them in a while either. Unlike
-     * #isAgeRestricted, not a bot check (see #mAgeGateReason).
+     * #isAgeRestricted, not a bot check (see #mAgeGateReason). AGE_VERIFICATION_REQUIRED too: the account's age isn't verified, which
+     * no client changes (RFH1606Q #75, see #isAgeRestricted).
      */
     public boolean isAgeGated() {
-        return mAgeGateReason > 0;
+        return mAgeGateReason > 0 || STATUS_AGE_VERIFICATION_REQUIRED.equals(mPlayabilityStatus);
     }
 
     /**
@@ -309,14 +310,24 @@ public class VideoInfo {
     }
 
     /**
-     * Age restricted video
+     * Age restricted video. AGE_VERIFICATION_REQUIRED was taken for a playable answer with no formats: the fetch asked no other client,
+     * and the app reloaded the video every 30 s (RFH1606Q #75 P7xnBdx70GU).
      */
     public boolean isAgeRestricted() {
-        return ServiceHelper.atLeastOneEquals(mPlayabilityStatus, STATUS_LOGIN_REQUIRED, STATUS_AGE_CHECK_REQUIRED, STATUS_CONTENT_CHECK_REQUIRED);
+        return ServiceHelper.atLeastOneEquals(mPlayabilityStatus, STATUS_LOGIN_REQUIRED, STATUS_AGE_CHECK_REQUIRED,
+                STATUS_AGE_VERIFICATION_REQUIRED, STATUS_CONTENT_CHECK_REQUIRED);
     }
 
     public boolean isExtendedHlsFormatsBroken() {
         return !isLive() && getHlsManifestUrl() == null && isAdaptiveFullHD();
+    }
+
+    /**
+     * Its adaptive formats have no URL of their own: they're streamed by SABR (see YouTubeMediaFormat#from), never as DASH, which the
+     * app plays when the first one has one (see YouTubeMediaItemFormatInfo#containsDashFormats)
+     */
+    public boolean isSabrFormats() {
+        return mAdaptiveFormats != null && !mAdaptiveFormats.isEmpty() && mAdaptiveFormats.get(0).isBroken();
     }
 
     //public boolean hasExtendedHlsFormats() {
@@ -491,10 +502,12 @@ public class VideoInfo {
     }
 
     /**
-     * Sync live data
+     * Sync live data. Not from one whose segment duration is 0 or less: it tells no start, and its start segment's number divided by
+     * it (RFH1606Q #28, an ArithmeticException that failed the fetch). As with none, the live stream's start isn't known then (see
+     * VideoInfoService#applyLiveStartFix).
      */
     public void sync(DashInfo dashInfo) {
-        if (dashInfo == null) {
+        if (dashInfo == null || dashInfo.getSegmentDurationUs() <= 0) {
             return;
         }
 

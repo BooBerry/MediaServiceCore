@@ -139,6 +139,21 @@ internal object FormatInfoWrapper {
      * once the video plays, not while it starts (see refreshPoTokenLater)
      */
     private const val REFRESH_DELAY_MS = 15_000L
+    /**
+     * Of a video start the app tells is running (see setStartInProgress), when it began, in the time of SystemClock#elapsedRealtime;
+     * -1 for none. Under mStartLock.
+     */
+    private var mStartBeganMs = -1L
+    /**
+     * A poToken refresh fell due while a start ran: it runs once the start ends (see refreshPoTokenUnlessStarting). Under mStartLock.
+     */
+    private var mIsPoTokenRefreshPostponed = false
+    private val mStartLock = Any()
+    /**
+     * A start told as running for longer is taken as ended, its end not told: a refresh it postponed doesn't wait for it any more. A
+     * start is given up at 15 s, one that never plays at 60 s.
+     */
+    private const val START_HOLD_MAX_MS = 60_000L
 
     @JvmStatic
     fun getFormatInfo(videoId: String?, clickTrackingParams: String?): MediaItemFormatInfo? {
@@ -215,10 +230,45 @@ internal object FormatInfoWrapper {
     @JvmStatic
     fun resolvePrefetchedHost(videoId: String?) {
         val formatInfo = mCache.peekPrefetched(videoId) ?: return
-        val url = formatInfo.serverAbrStreamingUrl ?: formatInfo.adaptiveFormats?.firstOrNull { it.url != null }?.url ?: return
-        val host = Uri.parse(url).host ?: return
+
+        lookUpHost(getStreamUrl(formatInfo) ?: return)
+    }
+
+    /**
+     * The name of the server a fetch's formats stream from is looked up as its player response arrives, on a thread of its own, as the
+     * formats fetched ahead have theirs (see resolvePrefetchedHost): the start's first request then finds it cached. Every fetch's:
+     * AX3FKJJ1's init requests waited a median 88 ms for the lookup on 69 starts (up to 225 ms), the 29 prefetched ones 6 ms, and the
+     * response came a median 307 ms before them. Q9Z128AF's took 0.3-2.0 s on 20 starts.
+     *
+     * @param url one of the formats' (see getStreamUrl), null for none: nothing to look up
+     */
+    @JvmStatic
+    fun resolveHostAhead(url: String?) {
+        if (url == null) {
+            return
+        }
 
         try {
+            RxHelper.runAsync { lookUpHost(url) }
+        } catch (e: Exception) {
+            Log.d(TAG, "Can't look up the stream's server ahead: %s", e.message)
+        }
+    }
+
+    /**
+     * The URL its formats stream from, the SABR one first, null for none
+     */
+    private fun getStreamUrl(formatInfo: MediaItemFormatInfo): String? =
+        formatInfo.serverAbrStreamingUrl ?: formatInfo.adaptiveFormats?.firstOrNull { it.url != null }?.url
+
+    /**
+     * Through the player's resolver (see resolvePrefetchedHost). Throws nothing: a lookup that fails is the start's to make again.
+     */
+    private fun lookUpHost(url: String) {
+        var host: String? = null
+
+        try {
+            host = Uri.parse(url).host ?: return
             OkHttpManager.instance().client.dns.lookup(host)
         } catch (e: Exception) {
             Log.d(TAG, "Can't look up %s ahead: %s", host, e.message)
@@ -422,33 +472,108 @@ internal object FormatInfoWrapper {
 
     /**
      * The poToken of the client tried first that expires soon is made again in the background, while it's still used: the next fetch
-     * doesn't wait for one being made (see PoTokenGate#refreshPoToken)
+     * doesn't wait for one being made (see PoTokenGate#refreshPoToken). So is the one BotGuard couldn't connect for, once its cooldown is
+     * up (see PoTokenGate#isPoTokenToRetry). Not while a video starts (see refreshPoTokenUnlessStarting).
      */
     private fun refreshPoTokenLater() {
         // Called in the fetch's finally: nothing thrown here may replace its result
         try {
             val client = getVideoInfoService().nextClient
 
-            if (!PoTokenGate.isPoTokenToRefresh(client) || !mPoTokenRefresh.compareAndSet(false, true)) {
+            if (!(PoTokenGate.isPoTokenToRefresh(client) || PoTokenGate.isPoTokenToRetry(client))
+                    || !mPoTokenRefresh.compareAndSet(false, true)) {
                 return
             }
 
             // The delay ends on a computation thread, which isn't for work that waits
             RxHelper.runAsync({
-                RxHelper.runAsync {
-                    try {
-                        // Swapped not while a fetch runs: its request and its streams would have different ones, the living room id
-                        // taken from the new one (see PoTokenGate#getLivingRoomPoTokenId). A fetch doesn't wait for it being made.
-                        PoTokenGate.refreshPoToken(client) { swap -> withLock(LOCK_POTOKEN_SWAP) { swap() } }
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Can't make the poToken again: %s", e.message)
-                    } finally {
-                        mPoTokenRefresh.set(false)
-                    }
-                }
+                RxHelper.runAsync { refreshPoTokenUnlessStarting() }
             }, REFRESH_DELAY_MS)
         } catch (e: Exception) {
             Log.e(TAG, "Can't check the poToken: %s", e.message)
+        }
+    }
+
+    /**
+     * A video start begins (true) or ends, in any outcome (false), as the app tells: a TV poToken refresh that falls due meanwhile waits
+     * for its end (see refreshPoTokenUnlessStarting). The refresh builds BotGuard's WebView on the main thread: due 15 s after a warm-up,
+     * it fired 4.2 s into a 10 s start, its 1.86 s on the main thread came with 166 of 226 frames dropped, and the fix of those drops
+     * was a 3.7 s reload (Q9Z128AF #1). Called on any thread (the main one, mostly): only the refresh's thread runs it.
+     */
+    @JvmStatic
+    fun setStartInProgress(inProgress: Boolean) {
+        val isRefreshDue = synchronized(mStartLock) {
+            mStartBeganMs = if (inProgress) SystemClock.elapsedRealtime() else -1
+            val isDue = !inProgress && mIsPoTokenRefreshPostponed
+
+            if (isDue) {
+                mIsPoTokenRefreshPostponed = false
+            }
+
+            isDue
+        }
+
+        if (isRefreshDue) {
+            // Not at once: the start's end is its first frames, and the WebView would hold the main thread as the video begins to play.
+            // As a fetch's refresh, REFRESH_DELAY_MS later, once it plays. Checked again there: the next start may have begun meanwhile.
+            // The delay ends on a computation thread, which isn't for work that waits.
+            RxHelper.runAsync({ RxHelper.runAsync { refreshPoTokenUnlessStarting() } }, REFRESH_DELAY_MS)
+        }
+    }
+
+    /**
+     * The poToken refresh that fell due (see refreshPoTokenLater) runs now, unless a video start runs (see setStartInProgress): then once
+     * it ends, or once it's run for START_HOLD_MAX_MS, its end not told
+     */
+    private fun refreshPoTokenUnlessStarting() {
+        try {
+            val waitMs = synchronized(mStartLock) {
+                val leftMs = if (mStartBeganMs >= 0) mStartBeganMs + START_HOLD_MAX_MS - SystemClock.elapsedRealtime() else 0L
+                mIsPoTokenRefreshPostponed = leftMs > 0
+                leftMs
+            }
+
+            if (waitMs > 0) {
+                Log.d(TAG, "A video starts: the poToken refresh waits for it")
+                // The delay ends on a computation thread, which isn't for work that waits
+                RxHelper.runAsync({ RxHelper.runAsync { refreshPoTokenIfPostponed() } }, waitMs)
+                return
+            }
+        } catch (e: Exception) {
+            // Not stuck: the next fetch asks for a refresh again
+            Log.e(TAG, "Can't postpone the poToken refresh: %s", e.message)
+            mPoTokenRefresh.set(false)
+            return
+        }
+
+        refreshPoTokenNow()
+    }
+
+    /**
+     * The start that postponed the refresh ran for START_HOLD_MAX_MS, its end not told: the refresh isn't held up longer. Nothing to do
+     * when the start's end ran it already.
+     */
+    private fun refreshPoTokenIfPostponed() {
+        val isPostponed = synchronized(mStartLock) {
+            val isPostponed = mIsPoTokenRefreshPostponed
+            mIsPoTokenRefreshPostponed = false
+            isPostponed
+        }
+
+        if (isPostponed) {
+            refreshPoTokenUnlessStarting()
+        }
+    }
+
+    private fun refreshPoTokenNow() {
+        try {
+            // Swapped not while a fetch runs: its request and its streams would have different ones, the living room id taken from the
+            // new one (see PoTokenGate#getLivingRoomPoTokenId). A fetch doesn't wait for it being made.
+            PoTokenGate.refreshPoToken(getVideoInfoService().nextClient) { swap -> withLock(LOCK_POTOKEN_SWAP) { swap() } }
+        } catch (e: Exception) {
+            Log.e(TAG, "Can't make the poToken again: %s", e.message)
+        } finally {
+            mPoTokenRefresh.set(false)
         }
     }
 
@@ -725,6 +850,11 @@ internal object FormatInfoWrapper {
         AppService.instance().resetClientPlaybackNonce() // history fix: unique value per each video info
 
         val formatInfo = FetchStages.time("innertube", null) { InnertubeService.createFormatInfo(videoId) }
+
+        // As the legacy clients' response does (see VideoInfoService#getVideoInfo). On the fetch's thread: its URLs are made lazily.
+        if (formatInfo != null && !formatInfo.isUnplayable()) {
+            resolveHostAhead(getStreamUrl(formatInfo))
+        }
 
         setCachedFormatInfo(formatInfo, clickTrackingParams)
 

@@ -19,6 +19,18 @@ internal class V8WrapperException(message: String, cause: Exception? = null) : R
 internal class RendererGoneException(val didCrash: Boolean) :
     RuntimeException(if (didCrash) "The WebView's renderer crashed" else "The WebView's renderer was killed")
 
+/**
+ * A BotGuard request of the TV token's generator failed (see TvPoTokenWebView4#botGuardRequest). Its failure alone ("TLS failed") didn't
+ * say which of the requests it was: EV8S1ENN's 52 of 52 attempts and N888ND4C's, on CN paths that reach youtube.com, likely the
+ * interpreter's download from www.google.com, only inferred.
+ *
+ * @param request its step and host, e.g. "interpreter www.google.com"
+ * @param cause what failed: its connection (see ConnectionErrors), or its answer (e.g. its response code)
+ * @param isUnanswered it was still going when the generator's time ran out: no answer came in 20 s, as when its connection times out
+ */
+internal class BotGuardRequestException(val request: String, cause: Throwable, val isUnanswered: Boolean = false) :
+    RuntimeException("BotGuard request $request failed: ${cause.message}", cause)
+
 internal fun buildExceptionForJsError(error: String): Throwable {
     return if (error.contains("SyntaxError"))
         BadWebViewException(error)
@@ -31,9 +43,54 @@ private val RESPONSE_CODE = Regex("^Invalid response code: (\\d+)")
 /**
  * Why no poToken was made, in a few words for the timing of a fetch (see FetchStages): the HTTP code of a BotGuard request that
  * failed (e.g. http_429), timeout, no request key, or the exception's class. Not its message: a JavaScript error's has the identifier
- * the token is made for (the visitor data, the living room token id).
+ * the token is made for (the visitor data, the living room token id). Of a BotGuard request, which one after it, e.g. "TLS failed,
+ * interpreter www.google.com" (see BotGuardRequestException).
  */
 internal fun describePoTokenFailure(error: Throwable): String {
+    val request = findBotGuardRequest(error) ?: return describeFailure(error)
+
+    return "${describeFailure(request.cause ?: request)}, ${request.request}"
+}
+
+/**
+ * BotGuard couldn't reach its servers: a request of it failed on its connection (see ConnectionErrors), or got no answer in the
+ * generator's time (see BotGuardRequestException#isUnanswered). Not an answer of the server (e.g. a response code).
+ */
+internal fun isBotGuardUnreachable(error: Throwable): Boolean =
+    ConnectionErrors.isConnectionError(error) || findBotGuardRequest(error)?.isUnanswered == true
+
+/**
+ * The device had no network: the attempt failed at once, and says nothing of BotGuard's servers (e.g. a TV that woke before its Wi-Fi
+ * did). Cronet says so, OkHttp fails in its lookup: a name not resolved with a network up is BotGuard's host blocked (e.g. a DNS filter),
+ * which is unreachable all the same.
+ *
+ * @param hasNetwork the device has an active network now
+ */
+internal fun isNoNetwork(error: Throwable, hasNetwork: Boolean): Boolean {
+    val connectionError = ConnectionErrors.describe(error)
+
+    return connectionError == ConnectionErrors.DISCONNECTED || connectionError == ConnectionErrors.NO_ADDRESS && !hasNetwork
+}
+
+private fun findBotGuardRequest(error: Throwable): BotGuardRequestException? {
+    var cause: Throwable = error
+
+    while (true) {
+        if (cause is BotGuardRequestException) {
+            return cause
+        }
+
+        val next = cause.cause
+
+        if (next == null || next === cause) {
+            return null
+        }
+
+        cause = next
+    }
+}
+
+private fun describeFailure(error: Throwable): String {
     val message = error.message ?: ""
     val code = RESPONSE_CODE.find(message)?.groupValues?.get(1)
 

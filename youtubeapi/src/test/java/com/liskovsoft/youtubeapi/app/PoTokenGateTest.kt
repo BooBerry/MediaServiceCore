@@ -1,12 +1,15 @@
 package com.liskovsoft.youtubeapi.app
 
+import com.liskovsoft.sharedutils.prefs.GlobalPreferences
 import com.liskovsoft.youtubeapi.app.potokennp2.TvPoTokenProvider
 import com.liskovsoft.youtubeapi.app.potokennp2.TvPoTokenProvider.Source
 import com.liskovsoft.youtubeapi.app.potokennp2.TvPoTokenProvider.Taken
+import com.liskovsoft.youtubeapi.app.potokennp2.core.BotGuardRequestException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenResult
 import com.liskovsoft.youtubeapi.common.helpers.AppClient
 import com.liskovsoft.youtubeapi.videoinfo.V2.FetchStages
+import org.chromium.net.NetworkException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,8 +19,14 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowSystemClock
+import java.io.IOException
+import java.net.UnknownHostException
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.SSLHandshakeException
 
 @RunWith(RobolectricTestRunner::class)
 class PoTokenGateTest {
@@ -37,6 +46,10 @@ class PoTokenGateTest {
         providerField("result").set(null, null)
         providerField("refreshedResult").set(null, null)
         providerField("expirationMs").setLong(null, -1)
+        providerField("connectionFailures").setInt(null, 0)
+        providerField("cooldownRetryAtMs").setLong(null, -1)
+        providerField("cooldownCause").set(null, null)
+        (providerField("isCooldownRetrying").get(null) as AtomicBoolean).set(false)
     }
 
     /**
@@ -371,8 +384,180 @@ class PoTokenGateTest {
         }
     }
 
+    /**
+     * BotGuard couldn't reach its servers in two attempts in a row (EV8S1ENN and N888ND4C: CN paths that reach youtube.com, not
+     * www.google.com): no fetch waits for the TV token, the request goes without one at once, as it did after each attempt failed
+     * (0.6-20 s a start, 35-38 % of all their start time)
+     */
+    @Test
+    fun twoBotGuardConnectionFailuresStopTheFetchesWaiting() {
+        withoutKeptTokens {
+            attemptEnded(BOTGUARD_UNREACHABLE)
+            assertFalse(TvPoTokenProvider.isCoolingDown())
+            assertTrue(PoTokenGate.isPoTokenToWaitFor(AppClient.TV))
+            assertTrue(PoTokenGate.isPoTokenToMake(AppClient.TV, VIDEO_ID))
+
+            attemptEnded(BOTGUARD_UNREACHABLE)
+
+            assertTrue(TvPoTokenProvider.isCoolingDown())
+            assertFalse(PoTokenGate.isPoTokenToWaitFor(AppClient.TV))
+            assertFalse(PoTokenGate.isPoTokenToMake(AppClient.TV, VIDEO_ID))
+            assertNull(fetchPoToken())
+            assertEquals("TV, ${PoTokenGate.TAKEN_NONE}: ${PoTokenGate.CAUSE_CANT_CONNECT} (TLS failed, interpreter www.google.com)",
+                poTokenStage().detail)
+        }
+    }
+
+    /**
+     * About 10 min later, the token is made again in the background, as a refresh is: the fetches still don't wait for it
+     */
+    @Test
+    fun theCooldownsRetryIsDueAfterItsTime() {
+        attemptEnded(BOTGUARD_UNREACHABLE)
+        attemptEnded(BOTGUARD_UNREACHABLE)
+        assertFalse(TvPoTokenProvider.isCooldownRetryDue())
+        assertFalse(PoTokenGate.isPoTokenToRetry(AppClient.TV))
+
+        ShadowSystemClock.advanceBy(Duration.ofMillis(TvPoTokenProvider.COOLDOWN_MS - 1))
+        assertFalse(TvPoTokenProvider.isCooldownRetryDue())
+
+        ShadowSystemClock.advanceBy(Duration.ofMillis(1))
+        assertTrue(TvPoTokenProvider.isCooldownRetryDue())
+        assertTrue(PoTokenGate.isPoTokenToRetry(AppClient.TV))
+        assertTrue(TvPoTokenProvider.isCoolingDown())
+    }
+
+    /**
+     * Failures in a row only: one that isn't the connection's (BotGuard answered) starts the count over
+     */
+    @Test
+    fun anotherFailureBetweenStartsTheCountOver() {
+        attemptEnded(BOTGUARD_UNREACHABLE)
+        attemptEnded(PoTokenException("webPoSignalOutput is empty"))
+        attemptEnded(BOTGUARD_UNREACHABLE)
+        assertFalse(TvPoTokenProvider.isCoolingDown())
+
+        attemptEnded(BOTGUARD_UNREACHABLE)
+        assertTrue(TvPoTokenProvider.isCoolingDown())
+    }
+
+    /**
+     * Made (BotGuard reached its servers): the fetches wait for the token again
+     */
+    @Test
+    fun aTokenMadeEndsTheCooldown() {
+        withoutKeptTokens {
+            attemptEnded(BOTGUARD_UNREACHABLE)
+            attemptEnded(BOTGUARD_UNREACHABLE)
+            assertTrue(TvPoTokenProvider.isCoolingDown())
+
+            attemptEnded(null)
+
+            assertFalse(TvPoTokenProvider.isCoolingDown())
+            assertNull(TvPoTokenProvider.cooldownCause)
+            assertTrue(PoTokenGate.isPoTokenToWaitFor(AppClient.TV))
+        }
+    }
+
+    /**
+     * An attempt with no network failed at once, and says nothing of BotGuard's servers: it neither counts nor starts the count over. A
+     * cooldown started by it would keep the token from the fetches for 10 min once the network is back.
+     */
+    @Test
+    fun anAttemptWithNoNetworkDoesntCount() {
+        attemptEnded(BOTGUARD_UNREACHABLE)
+        attemptEnded(NO_NETWORK)
+        assertFalse(TvPoTokenProvider.isCoolingDown())
+
+        attemptEnded(BOTGUARD_UNREACHABLE)
+        assertTrue(TvPoTokenProvider.isCoolingDown())
+    }
+
+    /**
+     * Offline during a cooldown, its retry is put off as by a failure: it isn't due at each fetch while offline. The cooldown goes on.
+     */
+    @Test
+    fun anAttemptWithNoNetworkPutsTheCooldownsRetryOff() {
+        attemptEnded(BOTGUARD_UNREACHABLE)
+        attemptEnded(BOTGUARD_UNREACHABLE)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(TvPoTokenProvider.COOLDOWN_MS - 60_000))
+
+        attemptEnded(NO_NETWORK)
+        // Past the first retry's time
+        ShadowSystemClock.advanceBy(Duration.ofMillis(120_000))
+
+        assertTrue(TvPoTokenProvider.isCoolingDown())
+        assertFalse(TvPoTokenProvider.isCooldownRetryDue())
+
+        ShadowSystemClock.advanceBy(Duration.ofMillis(TvPoTokenProvider.COOLDOWN_MS - 120_000))
+        assertTrue(TvPoTokenProvider.isCooldownRetryDue())
+    }
+
+    /**
+     * Whether the device has a network can't be told before the app's prefs are set up (the context isn't): a name not resolved is
+     * then BotGuard's host blocked, as with a network. Read outside its try, the context's IllegalStateException failed the attempt's end.
+     */
+    @Test
+    fun aNameNotResolvedBeforeTheContextIsSetUpCounts() {
+        val prefs = GlobalPreferences.sInstance
+        GlobalPreferences.sInstance = null
+
+        try {
+            attemptEnded(BotGuardRequestException("interpreter www.google.com", UnknownHostException("www.google.com")))
+            attemptEnded(BotGuardRequestException("interpreter www.google.com", UnknownHostException("www.google.com")))
+
+            assertTrue(TvPoTokenProvider.isCoolingDown())
+        } finally {
+            GlobalPreferences.sInstance = prefs
+        }
+    }
+
+    /**
+     * As an attempt to make the TV token ends (see TvPoTokenProvider#onAttemptEnded)
+     *
+     * @param error what it threw, null for a token made
+     */
+    private fun attemptEnded(error: Throwable?) {
+        TvPoTokenProvider::class.java.getDeclaredMethod("onAttemptEnded", Throwable::class.java)
+            .apply { isAccessible = true }
+            .invoke(TvPoTokenProvider, error)
+    }
+
+    /**
+     * None kept by a run before to take: a fetch would wait for one to be made (see aFetchWaitsOnlyForATvPoTokenToBeMade)
+     */
+    private fun withoutKeptTokens(block: () -> Unit) {
+        val mayTakeKept = providerField("mayTakeKept")
+        val mayTakeKeptBefore = mayTakeKept.get(null)
+
+        try {
+            mayTakeKept.set(null, false)
+            block()
+        } finally {
+            mayTakeKept.set(null, mayTakeKeptBefore)
+        }
+    }
+
     private companion object {
         const val VIDEO_ID = "dQw4w9WgXcQ"
+
+        /**
+         * The interpreter's script couldn't be got: EV8S1ENN's, likely, a CN path that reaches youtube.com but not www.google.com
+         */
+        val BOTGUARD_UNREACHABLE = BotGuardRequestException("interpreter www.google.com",
+            SSLHandshakeException("Trust anchor for certification path not found."))
+
+        /**
+         * Cronet's ERR_INTERNET_DISCONNECTED: the device had no network (e.g. a TV that woke before its Wi-Fi did)
+         */
+        val NO_NETWORK: Throwable = IOException(object : NetworkException(
+            "Exception in CronetUrlRequest: ErrorCode=${NetworkException.ERROR_INTERNET_DISCONNECTED}", null) {
+            override fun getErrorCode(): Int = NetworkException.ERROR_INTERNET_DISCONNECTED
+
+            override fun getCronetInternalErrorCode(): Int = 0
+
+            override fun immediatelyRetryable(): Boolean = false
+        })
     }
 
     private fun setTvPotRejected(rejected: Boolean) {

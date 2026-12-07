@@ -11,6 +11,7 @@ import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.googlecommon.common.converters.jsonpath.JsonPath;
 import com.liskovsoft.googlecommon.common.helpers.ReflectionHelper;
+import com.liskovsoft.youtubeapi.videoinfo.V2.FetchStages;
 
 import java.io.InputStream;
 import java.lang.annotation.Annotation;
@@ -22,6 +23,11 @@ import java.util.List;
 
 public class JsonPathTypeAdapter<T> {
     private static final String TAG = JsonPathTypeAdapter.class.getSimpleName();
+    /**
+     * Of a fetch's response (see read): its body read to its end, with its size, then its parse into the result
+     */
+    private static final String STAGE_BODY = "body";
+    private static final String STAGE_PARSE = "parse";
     private final ParseContext mParser;
     private final Class<?> mType;
 
@@ -35,16 +41,21 @@ public class JsonPathTypeAdapter<T> {
         mType = (Class<?>) type;
     }
 
+    /**
+     * In a fetch of a video's formats (see FetchStages), the read of the response's body and the parse are stages of their own, under
+     * the request's: the request's time was the server's, the network's and the parse's in one, and a 0.4-3.1 s TV player request
+     * couldn't be told apart (4A6ZHHRE, Q9Z128AF). What's before the body is the connection and the server's answer.
+     */
     @SuppressWarnings("unchecked")
     public final T read(InputStream is) {
-        is = process(is);
+        final InputStream body = process(is);
 
         String jsonContent = null;
 
         String[] jsonPath = getJsonPath(getGenericType());
 
         if (jsonPath != null) { // annotation on the same collection class
-            DocumentContext parser = mParser.parse(is);
+            DocumentContext parser = mParser.parse(body);
             for (String path : jsonPath) {
                 try {
                     jsonContent = parser.read(path).toString();
@@ -54,10 +65,17 @@ public class JsonPathTypeAdapter<T> {
                 }
             }
         } else { // annotation on field
-            jsonContent = Helpers.toString(is);
+            FetchStages.Span bodySpan = FetchStages.begin(STAGE_BODY);
+
+            try {
+                jsonContent = Helpers.toString(body);
+            } finally {
+                bodySpan.end(jsonContent != null ? FetchStages.formatBytes(jsonContent.length()) : null);
+            }
         }
 
-        T result = (T) readType(getGenericType(), jsonContent);
+        final String content = jsonContent;
+        T result = FetchStages.time(STAGE_PARSE, null, () -> (T) readType(getGenericType(), content));
 
         //if (result == null) {
         //    // Dump root object

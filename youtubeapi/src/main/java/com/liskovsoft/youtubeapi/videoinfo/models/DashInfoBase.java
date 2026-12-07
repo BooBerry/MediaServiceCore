@@ -39,10 +39,20 @@ public abstract class DashInfoBase implements DashInfo {
         return System.currentTimeMillis() - Math.min(getStreamDurationMs(), MAX_DURATION_MS);
     }
 
+    /**
+     * -1 when the segment duration is 0 or less (e.g. a head of 0 segments): it's divided by, and an ArithmeticException failed the
+     * fetch (RFH1606Q #28 l8WR0U2umJU). The dash info is asked again then (see VideoInfoServiceBase#getDashInfo).
+     */
     @Override
     public int getStartSegmentNum() {
         if (mStartSegmentNum == -1) {
-            int maxSegmentCount = (int)(MAX_DURATION_MS * 1_000L / getSegmentDurationUs());
+            int segmentDurationUs = getSegmentDurationUs();
+
+            if (segmentDurationUs <= 0) {
+                return -1;
+            }
+
+            int maxSegmentCount = (int)(MAX_DURATION_MS * 1_000L / segmentDurationUs);
             int startSegment = getLastSegmentNum() - maxSegmentCount;
             mStartSegmentNum = Math.max(startSegment, 0);
         }

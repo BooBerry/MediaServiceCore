@@ -14,11 +14,13 @@ import com.liskovsoft.googlecommon.common.helpers.DefaultHeaders
 import com.liskovsoft.sharedutils.mylogger.Log
 import com.liskovsoft.sharedutils.okhttp.OkHttpManager
 import com.liskovsoft.youtubeapi.app.potokennp2.core.BadWebViewException
+import com.liskovsoft.youtubeapi.app.potokennp2.core.BotGuardRequestException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenGenerator
 import com.liskovsoft.youtubeapi.app.potokennp2.core.RendererGoneException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.buildExceptionForJsError
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.destroyBotGuard
+import com.liskovsoft.youtubeapi.app.potokennp2.misc.downloadInterpreter
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.evaluateJavascriptLegacy
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.hasThermalServiceBug
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.hasUsbServiceBug
@@ -32,8 +34,11 @@ import com.liskovsoft.youtubeapi.app.potokennp2.misc.stringToU8
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.u8ToBase64
 import com.liskovsoft.youtubeapi.common.helpers.AppClient
 import io.reactivex.SingleEmitter
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.regex.Pattern
 
 /**
@@ -65,6 +70,12 @@ internal class TvPoTokenWebView4 private constructor(
      * Closed by an error, then by its owner: once
      */
     private var isClosed = false
+    /**
+     * The BotGuard request going on, e.g. "interpreter www.google.com" (see botGuardRequest), null for none: one still going when the
+     * generator's time runs out is what it waited for (see newPoTokenGenerator)
+     */
+    @Volatile
+    private var request: String? = null
 
     //region Initialization
     init {
@@ -163,7 +174,7 @@ internal class TvPoTokenWebView4 private constructor(
         // BotGuard reads yt.config_.EVENT_ID
         // NOTE: with ytcfg pot becomes smaller: 120 chars instead of regular 124
         // NOTE: if there is no preset challenge but the client is given, the program is taken from /att/get for that client
-        val (parsedChallengeData, ytcfg) = presetChallenge?.let { Pair(parseDescrambledChallengeData(it), null) }
+        val (parsedChallengeData, ytcfg) = presetChallenge?.let { Pair(parseChallengeData(it), null) }
             ?: attClient?.let { getLegacyChallengeData(it) ?: return }
             ?: getChallengeFromHomepage() ?: getLegacyChallengeData() ?: return
 
@@ -199,6 +210,7 @@ internal class TvPoTokenWebView4 private constructor(
      */
     private fun getChallengeFromHomepage(): Pair<String, String?>? {
         val pageHtml = makeBotguardServiceRequest(
+            STEP_HOMEPAGE,
             "https://www.youtube.com",
             null,
             mapOf(
@@ -247,7 +259,7 @@ internal class TvPoTokenWebView4 private constructor(
 
         Log.d(TAG, "Using challenge from the homepage (patched)")
 
-        return Pair(parseDescrambledChallengeData(rawChallengeData), ytcfg)
+        return Pair(parseChallengeData(rawChallengeData), ytcfg)
     }
 
     /**
@@ -255,6 +267,7 @@ internal class TvPoTokenWebView4 private constructor(
      */
     private fun getLegacyChallengeData(client: AppClient = AppClient.WEB): Pair<String, String?>? {
         val responseBody = makeBotguardServiceRequest(
+            STEP_ATT_GET,
             "https://www.youtube.com/youtubei/v1/att/get?prettyPrint=false",
             """
                 {
@@ -274,8 +287,15 @@ internal class TvPoTokenWebView4 private constructor(
 
         Log.d(TAG, "Using challenge from /att/get (legacy fallback)")
 
-        return Pair(parseDescrambledChallengeData(responseBody), null)
+        return Pair(parseChallengeData(responseBody), null)
     }
+
+    /**
+     * The challenge, with its interpreter's script downloaded as a BotGuard request of its own (see botGuardRequest): on a network
+     * that reaches youtube.com, its host may be the one that fails (www.google.com, EV8S1ENN, N888ND4C)
+     */
+    private fun parseChallengeData(rawChallengeData: String): String =
+        parseDescrambledChallengeData(rawChallengeData) { url -> botGuardRequest(STEP_INTERPRETER, url) { downloadInterpreter(url) } }
 
     /**
      * Called during initialization by the JavaScript snippets from either
@@ -311,6 +331,7 @@ internal class TvPoTokenWebView4 private constructor(
         }
 
         val responseBody = makeBotguardServiceRequest(
+            STEP_GENERATE_IT,
             "https://www.youtube.com/api/jnn/v1/GenerateIT",
             "[ \"${key}\", \"$botguardResponse\" ]",
         ) ?: return
@@ -463,12 +484,15 @@ internal class TvPoTokenWebView4 private constructor(
      * initialization. Calls [handleResponseBody] with the response body if the response is
      * successful. The request is performed in the background and a disposable is added to
      * [disposables].
+     *
+     * @param step which of BotGuard's requests it is (see the STEP_ constants), told with its host when it fails
      */
     private fun makeBotguardServiceRequest(
+        step: String,
         url: String,
         data: String?,
         headers: Map<String, String> = emptyMap()
-    ): String? {
+    ): String? = botGuardRequest(step, url) {
         val response = OkHttpManager.instance().doRequest(
             url,
             mapOf(
@@ -486,15 +510,43 @@ internal class TvPoTokenWebView4 private constructor(
         val httpCode = response.code
 
         if (httpCode != 200) {
-            onInitializationErrorCloseAndCancel(PoTokenException("Invalid response code: $httpCode"))
+            // Told with the request it answered, e.g. "http_429, GenerateIT www.youtube.com" (see describePoTokenFailure)
+            onInitializationErrorCloseAndCancel(BotGuardRequestException(describeRequest(step, url),
+                PoTokenException("Invalid response code: $httpCode")))
         }
 
         if (response.body == null) {
             onInitializationErrorCloseAndCancel(PoTokenException("Response body is empty. Response code: $httpCode"))
         }
 
-        return response.body?.string()
+        response.body?.string()
     }
+
+    /**
+     * One of BotGuard's requests, said to be going on while it runs (see request). One that fails on its connection throws a
+     * BotGuardRequestException that names it, e.g. "interpreter www.google.com": its failure alone ("TLS failed") didn't say which of
+     * them failed (EV8S1ENN, N888ND4C, see describePoTokenFailure).
+     *
+     * @param step see the STEP_ constants
+     */
+    private fun <T> botGuardRequest(step: String, url: String, block: () -> T): T {
+        val name = describeRequest(step, url)
+        request = name
+
+        try {
+            return block()
+        } catch (e: Exception) {
+            // Not only OkHttpManager's IllegalStateException: an IOException of the body's read too
+            throw if (ConnectionErrors.isConnectionError(e)) BotGuardRequestException(name, e) else e
+        } finally {
+            request = null
+        }
+    }
+
+    /**
+     * E.g. "interpreter www.google.com"
+     */
+    private fun describeRequest(step: String, url: String): String = "$step ${url.toHttpUrlOrNull()?.host ?: url}"
 
     /**
      * What a method the page's script calls threw is the init error. Thrown back into the WebView, it was only "Error invoking
@@ -510,7 +562,8 @@ internal class TvPoTokenWebView4 private constructor(
 
             if (initError == null) {
                 // A request that couldn't connect is the network's, not the WebView's: the variant isn't switched for it, and the
-                // fix of the video knows it. Anything else is told as before, with what failed as its cause.
+                // fix of the video knows it. Anything else is told as before, with what failed as its cause. A BotGuard request's
+                // names it (see botGuardRequest).
                 onInitializationErrorCloseAndCancel(if (ConnectionErrors.isConnectionError(e)) e
                     else BadWebViewException("${e::class.simpleName}: ${e.message}", e))
             }
@@ -562,6 +615,18 @@ internal class TvPoTokenWebView4 private constructor(
         internal val USER_AGENT: String = DefaultHeaders.APP_USER_AGENT
         private const val JS_INTERFACE = "PoTokenWebView"
         private const val BASE_URL = "https://jnn-pa.googleapis.com"
+        /**
+         * BotGuard's requests, in the order they're made (see botGuardRequest): the challenge (from /att/get, else from the homepage),
+         * the interpreter's script it names, and the integrity token once BotGuard ran
+         */
+        private const val STEP_ATT_GET = "att/get"
+        private const val STEP_HOMEPAGE = "homepage"
+        private const val STEP_INTERPRETER = "interpreter"
+        private const val STEP_GENERATE_IT = "GenerateIT"
+        /**
+         * Of the generator getting ready: BotGuard's requests and its run
+         */
+        private const val INIT_TIMEOUT_SEC = 20L
 
         override fun newPoTokenGenerator(context: Context): PoTokenGenerator = newPoTokenGenerator(context, { REQUEST_KEY }, null)
 
@@ -583,25 +648,48 @@ internal class TvPoTokenWebView4 private constructor(
 
             val latch = CountDownLatch(1)
 
-            lateinit var potWv: TvPoTokenWebView4
+            // Made on the main thread: read here once the wait ends, which may be before the main thread got to it
+            val potWvRef = AtomicReference<TvPoTokenWebView4?>()
+            // The wait ran out, on the main thread: the generator made after is closed at once (see below)
+            val isTimedOut = AtomicBoolean()
             var initError: Throwable? = null
 
             runOnMainThread {
-                potWv = try {
+                if (isTimedOut.get()) {
+                    return@runOnMainThread
+                }
+
+                val potWv = try {
                     TvPoTokenWebView4(context, requestKey, presetChallenge, attClient) { latch.countDown() }
                 } catch (e: Throwable) {
                     initError = BadWebViewException("${e::class.simpleName}: ${e.message}")
                     latch.countDown()
                     return@runOnMainThread
                 }
+                potWvRef.set(potWv)
                 potWv.loadHtmlAndObtainBotguard(context)
             }
 
-            val completed = latch.await(20, TimeUnit.SECONDS)
+            val completed = latch.await(INIT_TIMEOUT_SEC, TimeUnit.SECONDS)
 
             initError?.let { throw it }
-            potWv.initError?.let { throw it }
-            if (!completed) throw PoTokenException("${TAG}: failed to initialize within the specified time")
+            val potWv = potWvRef.get()
+            potWv?.initError?.let { throw it }
+
+            if (!completed || potWv == null) {
+                // Not ready in its time: closed, on the main thread as it was made. Nothing held it once this threw, and BotGuard done
+                // late closes nothing: its WebView and renderer (about 49 MB on a Fire TV Stick) stayed for the rest of the process.
+                runOnMainThread {
+                    isTimedOut.set(true)
+                    potWvRef.get()?.close()
+                }
+
+                val timeout = PoTokenException("${TAG}: failed to initialize within the specified time")
+                // A BotGuard request still going: no answer came in the generator's time, as on a connection that times out (N888ND4C:
+                // three starts waited the 20 s for it)
+                val request = potWv?.request
+                throw if (request != null) BotGuardRequestException(request, timeout, isUnanswered = true) else timeout
+            }
 
             return potWv
         }

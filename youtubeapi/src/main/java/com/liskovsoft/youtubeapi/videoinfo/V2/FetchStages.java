@@ -23,9 +23,11 @@ import java.util.Set;
 public final class FetchStages {
     static final int MAX_VIDEOS = 20;
     /**
-     * Of a video, over all its fetches (e.g. the history sync's run after the app's)
+     * Of a video, over all its fetches (e.g. the history sync's run after the app's). A request is up to six stages since its body and
+     * parse are timed (see JsonPathTypeAdapter): a fetch that asks all 11 clients (N888ND4C's geo block) went past 64, and the stages
+     * dropped were the last to end, the fetch's own among them.
      */
-    static final int MAX_STAGES = 64;
+    static final int MAX_STAGES = 128;
     /**
      * Of a warm-up's step, the stages told (see {@link #describeWarmUp})
      */

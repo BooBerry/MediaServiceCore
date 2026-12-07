@@ -3,6 +3,7 @@ package com.liskovsoft.youtubeapi.videoinfo.models;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class DashInfoBaseTest {
@@ -41,6 +42,46 @@ public class DashInfoBaseTest {
         assertEquals(0, info.getStartSegmentNum());
         assertTrue(info.getStartSegmentTimeUs() >= 0);
         assertTrue(info.getStartSegmentTimeUs() < 100_000);
+    }
+
+    /**
+     * A head of no time (e.g. its headers didn't parse): its segment duration is 0, which the start segment's count was divided by, and
+     * the ArithmeticException failed the fetch (RFH1606Q #28 l8WR0U2umJU). No start segment then.
+     */
+    @Test
+    public void aZeroSegmentDurationHasNoStartSegment() {
+        DashInfo info = new Head(1_000, 0);
+
+        assertEquals(0, info.getSegmentDurationUs());
+        assertEquals(-1, info.getStartSegmentNum());
+        info.getStartSegmentTimeUs(); // doesn't throw
+    }
+
+    /**
+     * A negative duration (a head number that didn't parse, -1): no start segment either, not one counted back from it
+     */
+    @Test
+    public void aNegativeSegmentDurationHasNoStartSegment() {
+        DashInfo info = new Head(-5, 10_000);
+
+        assertTrue(info.getSegmentDurationUs() < 0);
+        assertEquals(-1, info.getStartSegmentNum());
+    }
+
+    /**
+     * Synced from, it told a live stream's start that isn't one (see VideoInfo#sync): the video's stays unknown, as with no dash info
+     */
+    @Test
+    public void aZeroSegmentDurationIsntSynced() {
+        VideoInfo videoInfo = new VideoInfo();
+
+        videoInfo.sync(new Head(1_000, 0));
+
+        assertEquals(0, videoInfo.getSegmentDurationUs());
+        assertEquals(0, videoInfo.getStartTimeMs());
+        assertEquals(0, videoInfo.getStartSegmentNum());
+        assertEquals(-1, videoInfo.getStartSegmentTimeUs());
+        assertFalse(videoInfo.isStreamSeekable());
     }
 
     private static final class Head extends DashInfoBase {

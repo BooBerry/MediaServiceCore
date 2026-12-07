@@ -111,9 +111,10 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
     private val _isUnplayable by lazy { isUnknownRestricted() || isVisibilityRestricted() || isAgeRestricted() || isPostLiveSabrOnly() }
 
     /**
-     * Refused for the viewer's age (see VideoInfo#isAgeGated)
+     * Refused for the viewer's age (see VideoInfo#isAgeGated), AGE_VERIFICATION_REQUIRED too
      */
     fun isAgeGated(): Boolean = (playerResult.playabilityStatus?.desktopLegacyAgeGateReason ?: 0) > 0
+            || _playabilityStatus == STATUS_AGE_VERIFICATION_REQUIRED
 
     /**
      * Why it's unplayable when its status doesn't say (see VideoInfo#getUnplayableCause)
@@ -445,13 +446,14 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
     }
 
     /**
-     * Age restricted video
+     * Age restricted video. AGE_VERIFICATION_REQUIRED too, as VideoInfo#isAgeRestricted (RFH1606Q #75).
      */
     private fun isAgeRestricted(): Boolean {
         return ServiceHelper.atLeastOneEquals(
             _playabilityStatus,
             STATUS_LOGIN_REQUIRED,
             STATUS_AGE_CHECK_REQUIRED,
+            STATUS_AGE_VERIFICATION_REQUIRED,
             STATUS_CONTENT_CHECK_REQUIRED
         )
     }

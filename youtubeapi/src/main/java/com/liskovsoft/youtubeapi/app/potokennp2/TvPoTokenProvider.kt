@@ -1,5 +1,8 @@
 package com.liskovsoft.youtubeapi.app.potokennp2
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.os.SystemClock
 import com.liskovsoft.googlecommon.common.helpers.DefaultHeaders
 import com.liskovsoft.sharedutils.mylogger.Log
 import com.liskovsoft.sharedutils.rx.RxHelper
@@ -8,6 +11,8 @@ import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenGenerator
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenResult
 import com.liskovsoft.youtubeapi.app.potokennp2.core.describePoTokenFailure
+import com.liskovsoft.youtubeapi.app.potokennp2.core.isBotGuardUnreachable
+import com.liskovsoft.youtubeapi.app.potokennp2.core.isNoNetwork
 import com.liskovsoft.youtubeapi.app.potokennp2.generators.TvPoTokenWebView4
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.runOnMainThread
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.runOnMainThreadSync
@@ -15,6 +20,7 @@ import com.liskovsoft.youtubeapi.common.helpers.AppClient
 import com.liskovsoft.youtubeapi.service.internal.KeptTokens
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -35,6 +41,19 @@ internal object TvPoTokenProvider {
      * A refresh that failed isn't tried again sooner (e.g. GenerateIT is down): each try runs BotGuard, on the main thread mostly
      */
     private const val REFRESH_RETRY_MS = 10 * 60 * 1_000L
+    /**
+     * Attempts in a row whose BotGuard requests couldn't reach their servers (see isBotGuardUnreachable): the network doesn't carry them,
+     * and the fetches stop waiting for the token for COOLDOWN_MS (see isCoolingDown). EV8S1ENN and N888ND4C, CN paths that reach
+     * youtube.com but not www.google.com, failed every attempt for days ("TLS failed"), and every fetch waited 0.6-20 s for one before
+     * it requested without a token anyway: 35-38 % of all their start time. A connection error never marks the WebView unsupported (see
+     * TvPoTokenWebView4#keepInitError), so nothing stopped the attempts.
+     */
+    internal const val COOLDOWN_CONNECTION_FAILURES = 2
+    /**
+     * Of the cooldown (see COOLDOWN_CONNECTION_FAILURES), as a refresh that failed isn't tried again sooner (see REFRESH_RETRY_MS). Then
+     * the token is made in the background (see retryAfterCooldown).
+     */
+    internal const val COOLDOWN_MS = 10 * 60 * 1_000L
     /**
      * A token longer than this came from a BotGuard run it didn't trust: SABR's server holds one as pending attestation on some videos,
      * a minute of media then none (51AQC7FS, BQ0MY38T). A trusted one is 120 characters: run as a Mac user agent, BotGuard made
@@ -80,6 +99,31 @@ internal object TvPoTokenProvider {
      */
     @Volatile
     private var mayTakeKept = true
+    /**
+     * Of the attempts' ends (see onAttemptEnded)
+     */
+    private val cooldownLock = Any()
+    /**
+     * Attempts in a row whose BotGuard couldn't reach its servers (see COOLDOWN_CONNECTION_FAILURES). Under cooldownLock.
+     */
+    private var connectionFailures = 0
+    /**
+     * While BotGuard can't reach its servers (see isCoolingDown), when the token is made again in the background (see
+     * retryAfterCooldown), in the time of SystemClock#elapsedRealtime (a clock set back meanwhile, e.g. by the network's time, doesn't
+     * make it longer); -1 for none: the fetches make it as before
+     */
+    @Volatile
+    private var cooldownRetryAtMs = -1L
+    /**
+     * Why BotGuard can't reach its servers, while it can't: e.g. "TLS failed, interpreter www.google.com" (see describePoTokenFailure)
+     */
+    @Volatile
+    var cooldownCause: String? = null
+        private set
+    /**
+     * The token being made after the cooldown (see retryAfterCooldown): one at a time
+     */
+    private val isCooldownRetrying = AtomicBoolean()
 
     /**
      * The id that should be passed to the player request: tvAppInfo.livingRoomPoTokenId
@@ -162,6 +206,22 @@ internal object TvPoTokenProvider {
     fun currentResult(): PoTokenResult? = validResult()
 
     /**
+     * BotGuard couldn't reach its servers in the last attempts (see COOLDOWN_CONNECTION_FAILURES): no fetch waits for the token, the
+     * request goes without one at once, as it would after an attempt that fails. It ends when one made in the background connects (see
+     * retryAfterCooldown).
+     */
+    fun isCoolingDown(): Boolean = cooldownRetryAtMs >= 0
+
+    /**
+     * The cooldown's time is up, and the token isn't being made after it yet (see retryAfterCooldown)
+     */
+    fun isCooldownRetryDue(): Boolean {
+        val retryAtMs = cooldownRetryAtMs
+
+        return retryAtMs >= 0 && SystemClock.elapsedRealtime() >= retryAtMs && !isCooldownRetrying.get()
+    }
+
+    /**
      * The token, and how it was got: for the timing of the fetch that asked (see PoTokenGate#getPoToken)
      */
     fun getPoToken(): Taken {
@@ -182,6 +242,7 @@ internal object TvPoTokenProvider {
         } catch (e: Exception) {
             Log.e(TAG, "Could not obtain TV poToken", e)
             reset()
+            onAttemptEnded(e)
             Taken(null, Source.NONE, describePoTokenFailure(e))
         }
     }
@@ -202,6 +263,8 @@ internal object TvPoTokenProvider {
 
         try {
             val made = makeNext {}
+            // BotGuard reached its servers, whatever else the refresh ends with (see onAttemptEnded)
+            onAttemptEnded(null)
 
             if (made == null) {
                 refreshFailedMs = System.currentTimeMillis()
@@ -223,7 +286,103 @@ internal object TvPoTokenProvider {
             }
         } catch (e: Exception) {
             refreshFailedMs = System.currentTimeMillis()
+            onAttemptEnded(e)
             Log.e(TAG, "Could not refresh TV poToken", e)
+        }
+    }
+
+    /**
+     * While BotGuard can't reach its servers (see isCoolingDown), the token is made in the background once the cooldown's time is up,
+     * as a refresh is: not under the lock, a fetch doesn't wait for it. Made, it's swapped in when no fetch runs, and the cooldown ends
+     * with the swap: a fetch has the same token, or none, in all it sends. Failed again on BotGuard's connection, the cooldown starts
+     * over; failed otherwise, it ends, and the fetches make the token as before.
+     *
+     * @param whenIdle runs the swap to the new one when no fetch runs
+     */
+    fun retryAfterCooldown(whenIdle: (() -> Unit) -> Unit) {
+        if (!WebPoTokenProvider.isPotSupported() || !isCooldownRetryDue() || !isCooldownRetrying.compareAndSet(false, true)) {
+            return
+        }
+
+        val resetsBefore = resets.get()
+
+        try {
+            val made = makeNext {}
+
+            if (made == null) {
+                // The /tv page had no living room id: not BotGuard's connection
+                onAttemptEnded(null)
+                return
+            }
+
+            whenIdle {
+                synchronized(lock) {
+                    useUnlessReset(made, resetsBefore)
+                    onAttemptEnded(null)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not make TV poToken after the cooldown", e)
+            onAttemptEnded(e)
+        } finally {
+            isCooldownRetrying.set(false)
+        }
+    }
+
+    /**
+     * An attempt to make the token ended (not a call that took one made or kept): one whose BotGuard couldn't reach its servers counts
+     * towards the cooldown (see COOLDOWN_CONNECTION_FAILURES), and starts it over while it's on. Any other end, made or failed otherwise,
+     * ends it. One with no network neither: it failed at once, and a cooldown started by it would keep the token from the fetches for
+     * 10 min once the network is back. A cooldown on is put off by it as by a failure: its retry isn't due at each fetch while offline.
+     *
+     * @param error what it threw, null for none
+     */
+    private fun onAttemptEnded(error: Throwable?) {
+        val isOffline = error != null && isNoNetwork(error, hasActiveNetwork())
+
+        synchronized(cooldownLock) {
+            if (isOffline) {
+                if (cooldownRetryAtMs >= 0) {
+                    cooldownRetryAtMs = SystemClock.elapsedRealtime() + COOLDOWN_MS
+                }
+
+                return
+            }
+
+            if (error == null || !isBotGuardUnreachable(error)) {
+                if (cooldownRetryAtMs >= 0) {
+                    Log.d(TAG, "BotGuard reaches its servers again: the fetches wait for the TV poToken again")
+                }
+
+                connectionFailures = 0
+                cooldownRetryAtMs = -1
+                cooldownCause = null
+                return
+            }
+
+            if (++connectionFailures < COOLDOWN_CONNECTION_FAILURES) {
+                return
+            }
+
+            cooldownCause = describePoTokenFailure(error)
+            cooldownRetryAtMs = SystemClock.elapsedRealtime() + COOLDOWN_MS
+            Log.w(TAG, "BotGuard can't reach its servers (%s), %s attempts in a row: no fetch waits for the TV poToken for %s min",
+                cooldownCause, connectionFailures, COOLDOWN_MS / 60_000)
+        }
+    }
+
+    /**
+     * The device has an active network (see isNoNetwork). True when it can't be told.
+     */
+    private fun hasActiveNetwork(): Boolean {
+        return try {
+            // Throws while the app's prefs aren't set up (IllegalStateException)
+            val context = AppService.instance().context
+            val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+            manager.activeNetwork != null
+        } catch (e: RuntimeException) {
+            // E.g. no context yet, or a SecurityException of a vendor's build
+            true
         }
     }
 
@@ -264,6 +423,8 @@ internal object TvPoTokenProvider {
 
         try {
             val made = makePoTokenSync()
+            // BotGuard reached its servers: made, or the /tv page had no living room id (see onAttemptEnded)
+            onAttemptEnded(null)
 
             return if (made != null) Taken(made, Source.MADE) else Taken(null, Source.NONE, CAUSE_NO_LIVING_ROOM_ID)
         } finally {

@@ -55,8 +55,11 @@ internal fun parseChallengeData(rawChallengeData: String): String {
 /**
  * Parses the raw challenge data obtained from the Create endpoint and returns an object that can be
  * embedded in a JavaScript snippet.
+ *
+ * @param download gets the BotGuard interpreter's script from its URL, null for no body: e.g. a request told apart by its caller when it
+ * fails (see TvPoTokenWebView4#botGuardRequest)
  */
-internal fun parseDescrambledChallengeData(rawChallengeData: String): String {
+internal fun parseDescrambledChallengeData(rawChallengeData: String, download: (String) -> String? = ::downloadInterpreter): String {
     val root = JsonParser.`object`().from(rawChallengeData)
     val bgChallenge = root.getObject("bgChallenge")
 
@@ -69,8 +72,7 @@ internal fun parseDescrambledChallengeData(rawChallengeData: String): String {
         .getObject("interpreterUrl")
         .getString("privateDoNotAccessOrElseTrustedResourceUrlWrappedValue")
     val privateDoNotAccessOrElseSafeScriptWrappedValue =
-        OkHttpManager.instance().doGetRequest("https:$privateDoNotAccessOrElseTrustedResourceUrlWrappedValue").body?.string()
-            ?: throw PoTokenException("Empty response body")
+        download("https:$privateDoNotAccessOrElseTrustedResourceUrlWrappedValue") ?: throw PoTokenException("Empty response body")
 
     return JsonWriter.string(
         JsonObject.builder()
@@ -85,6 +87,11 @@ internal fun parseDescrambledChallengeData(rawChallengeData: String): String {
             .done()
     )
 }
+
+/**
+ * The BotGuard interpreter's script, null for no body (see parseDescrambledChallengeData)
+ */
+internal fun downloadInterpreter(url: String): String? = OkHttpManager.instance().doGetRequest(url).body?.string()
 
 /**
  * ```text

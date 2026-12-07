@@ -41,6 +41,19 @@ public class VideoInfoAgeGateTest {
         assertFalse(read("{\"playabilityStatus\": {\"status\": \"OK\"}}").isAgeGated());
     }
 
+    /**
+     * The account's age isn't verified, which no client changes: taken for a playable answer with no formats, the fetch asked no other
+     * client and the app reloaded the video every 30 s (RFH1606Q #75 P7xnBdx70GU)
+     */
+    @Test
+    public void anUnverifiedAgeIsAgeRestrictedAndGated() {
+        VideoInfo info = read("{\"playabilityStatus\": {\"status\": \"AGE_VERIFICATION_REQUIRED\"}}");
+
+        assertTrue(info.isAgeRestricted());
+        assertTrue(info.isUnplayable());
+        assertTrue(info.isAgeGated());
+    }
+
     private static VideoInfo read(String json) {
         Configuration conf = Configuration
                 .builder()

@@ -32,6 +32,11 @@ public interface ServiceManager {
      * player, which is slow on a slow device. A warm-up refreshes it (see #warmUpPlayback).
      */
     boolean isPlayerDataToRefresh();
+    /**
+     * A video start begins (true) or ends, in any outcome (false): while one runs, a poToken refresh that falls due waits for its end,
+     * as it runs on the main thread mostly. Called on any thread. A start told as running for a minute is taken as ended.
+     */
+    void setStartInProgress(boolean inProgress);
     void switchNextClient();
     /**
      * As #switchNextClient, telling what it did: the client's poToken may be made again instead, the client staying

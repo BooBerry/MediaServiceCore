@@ -92,6 +92,36 @@ public class VideoInfoSabrOnlyTest {
         assertTrue(info.containsAdaptiveVideoInfo());
     }
 
+    /**
+     * Formats without a URL of their own (nor a cipher to make one) are streamed by SABR, never as DASH: the iOS client's HLS manifest
+     * for their high bitrate formats isn't asked for them (see VideoInfoService#applyFixesIfNeeded)
+     */
+    @Test
+    public void formatsWithoutUrlsAreSabrFormats() throws Exception {
+        assertTrue(info(false, false, sabrFormat("221-7064")).isSabrFormats());
+        assertTrue(info(true, true, sabrFormat(null)).isSabrFormats());
+    }
+
+    @Test
+    public void formatsWithUrlsOrCiphersAreNotSabrFormats() throws Exception {
+        AdaptiveVideoFormat withUrl = sabrFormat("221-7064");
+        set(withUrl, "mUrl", "https://rr1---sn-test.googlevideo.com/videoplayback?itag=248");
+        AdaptiveVideoFormat withCipher = sabrFormat("221-7064");
+        set(withCipher, "mSignatureCipher", "s=abc&sp=sig&url=https%3A%2F%2Frr1---sn-test.googlevideo.com%2Fvideoplayback");
+
+        assertFalse(info(false, false, withUrl).isSabrFormats());
+        assertFalse(info(false, false, withCipher).isSabrFormats());
+    }
+
+    @Test
+    public void noFormatsAreNotSabrFormats() throws Exception {
+        VideoInfo none = new VideoInfo();
+        assertFalse(none.isSabrFormats());
+
+        set(none, "mAdaptiveFormats", Collections.emptyList());
+        assertFalse(none.isSabrFormats());
+    }
+
     private static VideoInfo info(boolean isLive, boolean isLiveContent, AdaptiveVideoFormat format) throws Exception {
         VideoDetails details = new VideoDetails();
         set(details, "mIsLive", isLive);
