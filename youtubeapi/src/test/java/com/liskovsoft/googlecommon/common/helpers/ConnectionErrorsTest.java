@@ -41,6 +41,26 @@ public class ConnectionErrorsTest {
     }
 
     /**
+     * The host of the request OkHttpManager names in its exception: BotGuard's interpreter, from www.google.com, failed TLS for days
+     * while YouTube played (N888ND4C)
+     */
+    @Test
+    public void theHostOfTheFailedRequestIsTold() {
+        IllegalStateException interpreter = new IllegalStateException(
+                "Interrupted OkHttp request to https://www.google.com/js/th/Q7CpzE9Q6U_GxQJJIXImOSZigJcC3wnpAZVIVfECCbU.js",
+                new SSLHandshakeException("Connection closed by peer"));
+
+        assertEquals("www.google.com", ConnectionErrors.hostOf(interpreter));
+        assertEquals("www.google.com", ConnectionErrors.hostOf(new RuntimeException(interpreter)));
+        assertEquals(ConnectionErrors.TLS_FAILED + " (www.google.com)", ConnectionErrors.describeWithHost(interpreter));
+        // No URL named: the failure alone
+        assertNull(ConnectionErrors.hostOf(new SSLHandshakeException("Connection closed by peer")));
+        assertEquals(ConnectionErrors.TLS_FAILED, ConnectionErrors.describeWithHost(new SSLHandshakeException("Connection closed by peer")));
+        // Not a connection's: nothing
+        assertNull(ConnectionErrors.describeWithHost(new IllegalStateException("Interrupted OkHttp request to https://www.google.com/")));
+    }
+
+    /**
      * Cronet's, by its error code: the player's request on a Wi-Fi that dropped (3TKGJY3Z #3: ERR_INTERNET_DISCONNECTED, wrapped by the
      * player's data source)
      */

@@ -102,6 +102,12 @@ public class VideoInfoService extends VideoInfoServiceBase {
      * After the subtitles stage's detail when the check wasn't waited for to its end (see TRANSLATION_LANGUAGES_WAIT_MS)
      */
     private static final String NOT_WAITED_FOR = "not waited for";
+    /**
+     * How long a client at the bot check is asked after the others (see noteBotChecks). Then it's asked in its place again: at the bot
+     * check still, it's back after the others at once.
+     */
+    @VisibleForTesting
+    static final long BOT_CHECK_SKIP_MS = 10 * 60 * 1_000;
     @Nullable
     private AppClient mActualInfoType = null;
     @Nullable
@@ -147,6 +153,11 @@ public class VideoInfoService extends VideoInfoServiceBase {
     @Nullable
     private AppClient mLoginSkipClient;
     private long mLoginSkipUntilMs;
+    /**
+     * Of each client at the bot check (see noteBotChecks), till when it's asked after the others, elapsed realtime. The fetches of the
+     * next video run on other threads: guarded by itself.
+     */
+    private final Map<AppClient, Long> mBotChecks = new HashMap<>();
     /**
      * Of each client at the attestation wall (see onAttestationWall), till when it's asked last, on the device's clock: read from the
      * data kept by the runs before once, null till then
@@ -427,7 +438,13 @@ public class VideoInfoService extends VideoInfoServiceBase {
                     continue;
                 }
 
-                throw e;
+                if (!isOwnConnectionFailure(e, answers)) {
+                    throw e;
+                }
+
+                // It's asked again by the second pass, as one that got no answer
+                Log.e(TAG, "%s couldn't connect (%s): asking the next client", type, connectionError);
+                continue;
             }
 
             answers.put(type, result);
@@ -439,6 +456,11 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
             if (accepted) {
                 noteAnswers(videoId, type, types[0], isRefusal(answers.get(types[0])));
+
+                if (!result.isUnplayable()) {
+                    noteBotChecks(answers, type);
+                }
+
                 return result;
             }
 
@@ -451,8 +473,32 @@ public class VideoInfoService extends VideoInfoServiceBase {
     }
 
     /**
+     * A client's attempt failed on its connection after another client answered this fetch: YouTube is reached, the failure is the
+     * client's own (e.g. its poToken's request to another host), and the next client is asked. N888ND4C #25-#36: TV, TV_SAMSUNG,
+     * VISIONOS and TV_DOWNGRADED said the video is blocked in the country, WEB's poToken failed TLS to www.google.com, and the clients
+     * after it (GEO among them) were never asked: the app waited for a network that was there, and reloaded every 2-30 s. With no answer
+     * yet, the network may be down: the fetch fails with it, as before, not asking every client in turn.
+     *
+     * @param answers of the clients asked, null for one whose request got none
+     */
+    @VisibleForTesting
+    static boolean isOwnConnectionFailure(RuntimeException error, Map<AppClient, VideoInfo> answers) {
+        if (!ConnectionErrors.isConnectionError(error)) {
+            return false;
+        }
+
+        for (VideoInfo answer : answers.values()) {
+            if (answer != null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The order's clients from the one asked first round to the one before it, those at the attestation wall (see onAttestationWall)
-     * last. Not the one picked for the video: it's asked first as it was picked.
+     * or the bot check (see noteBotChecks) last. Not the one picked for the video: it's asked first as it was picked.
      */
     @VisibleForTesting
     List<AppClient> getAskOrder(@Nullable String videoId, AppClient[] types, AppClient beginType) {
@@ -463,7 +509,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
         // Bounded: a first one not of the order (e.g. the order changed since) is never come round to again, the order's all follow it
         for (int i = 0; i <= types.length; i++) {
-            (type != picked && isAtAttestationWall(type) ? walled : result).add(type);
+            (type != picked && (isAtAttestationWall(type) || isAtBotCheck(type)) ? walled : result).add(type);
             type = Helpers.getNextValue(types, type);
 
             if (type == beginType) {
@@ -491,6 +537,56 @@ public class VideoInfoService extends VideoInfoServiceBase {
             if (GlobalPreferences.isInitialized()) {
                 getData().setAttestationWalls(writeWalls(walls));
             }
+        }
+    }
+
+    /**
+     * A video played on a client after others had asked for a sign-in, not for the viewer's age (see isBotCheck): those refuse the
+     * session, not the video ("Sign in to confirm you're not a bot"), and are asked after the order's others for BOT_CHECK_SKIP_MS (see
+     * getAskOrder). The one that played isn't at the bot check any more. N888ND4C #9-#15: TV_SAMSUNG's streams answered 403, the app
+     * moved each video to VISIONOS, the next client, which asked for a sign-in every time, 140-270 ms, and TV_DOWNGRADED played.
+     *
+     * @param answers of the clients asked for the video, null for one whose request got none
+     */
+    @VisibleForTesting
+    void noteBotChecks(Map<AppClient, VideoInfo> answers, AppClient played) {
+        long untilMs = SystemClock.elapsedRealtime() + BOT_CHECK_SKIP_MS;
+
+        synchronized (mBotChecks) {
+            mBotChecks.remove(played);
+
+            for (Map.Entry<AppClient, VideoInfo> answer : answers.entrySet()) {
+                if (answer.getKey() != played && isBotCheck(answer.getValue())) {
+                    Log.d(TAG, "%s is at the bot check: asked after the others for %s min", answer.getKey(), BOT_CHECK_SKIP_MS / 60_000);
+                    mBotChecks.put(answer.getKey(), untilMs);
+                }
+            }
+        }
+    }
+
+    /**
+     * A sign-in asked for, not for the viewer's age (see VideoInfo#isAgeGated): a bot check when another client plays the video, a
+     * private video when none does
+     */
+    private static boolean isBotCheck(@Nullable VideoInfo answer) {
+        return answer != null && answer.isLoginRequired() && !answer.isAgeGated();
+    }
+
+    /**
+     * Asked for a sign-in of a video another client played, lately (see noteBotChecks)
+     */
+    public boolean isAtBotCheck(AppClient client) {
+        synchronized (mBotChecks) {
+            Long untilMs = mBotChecks.get(client);
+
+            return untilMs != null && SystemClock.elapsedRealtime() < untilMs;
+        }
+    }
+
+    @VisibleForTesting
+    void clearBotChecks() {
+        synchronized (mBotChecks) {
+            mBotChecks.clear();
         }
     }
 

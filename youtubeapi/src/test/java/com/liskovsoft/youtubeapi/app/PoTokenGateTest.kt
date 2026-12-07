@@ -4,6 +4,7 @@ import com.liskovsoft.sharedutils.prefs.GlobalPreferences
 import com.liskovsoft.youtubeapi.app.potokennp2.TvPoTokenProvider
 import com.liskovsoft.youtubeapi.app.potokennp2.TvPoTokenProvider.Source
 import com.liskovsoft.youtubeapi.app.potokennp2.TvPoTokenProvider.Taken
+import com.liskovsoft.youtubeapi.app.potokennp2.core.BadWebViewException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.BotGuardRequestException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenResult
@@ -50,7 +51,73 @@ class PoTokenGateTest {
         providerField("cooldownRetryAtMs").setLong(null, -1)
         providerField("cooldownCause").set(null, null)
         (providerField("isCooldownRetrying").get(null) as AtomicBoolean).set(false)
+        backoff("mTvBackoff").onMade()
+        backoff("mWebBackoff").onMade()
+        PoTokenGate.takeNetworkFailure()
     }
+
+    /**
+     * N888ND4C: BotGuard's interpreter, from www.google.com, failed TLS on 73 of 87 makes, each start waiting for it. One that failed so
+     * backs off: the next fetch goes without one at once, says why, and isn't held for one being made.
+     */
+    @Test
+    fun aTvPoTokenThatCouldNotConnectIsNotMadeAgainForAWhile() {
+        PoTokenGate.onMakeFailed(backoff("mTvBackoff"), interpreterTlsFailure())
+
+        assertNull(fetchPoToken())
+        assertEquals("TV, ${PoTokenGate.MADE_NONE_YET}, none: ${PoTokenGate.CAUSE_BACKED_OFF}, TLS failed (www.google.com)",
+            poTokenStage().detail)
+        assertFalse(PoTokenGate.isPoTokenToMake(AppClient.TV, VIDEO_ID))
+        assertFalse(PoTokenGate.isPoTokenToWaitFor(AppClient.TV))
+        // Told to the app once
+        assertEquals("TLS failed (www.google.com)", PoTokenGate.takeNetworkFailure())
+        assertNull(PoTokenGate.takeNetworkFailure())
+    }
+
+    /**
+     * A web one backs off too: the web clients can't stream without theirs, so the attempt fails at once as the make did
+     */
+    @Test
+    fun aWebPoTokenThatCouldNotConnectIsNotMadeAgainForAWhile() {
+        val failure = interpreterTlsFailure()
+        PoTokenGate.onMakeFailed(backoff("mWebBackoff"), failure)
+        FetchStages.open(VIDEO_ID)
+
+        try {
+            PoTokenGate.getPoToken(AppClient.WEB, VIDEO_ID)
+            throw AssertionError("not thrown")
+        } catch (e: IllegalStateException) {
+            assertTrue(e === failure)
+        } finally {
+            FetchStages.close()
+        }
+
+        assertEquals("${PoTokenGate.CAUSE_BACKED_OFF}, TLS failed (www.google.com)", poTokenStage().detail)
+    }
+
+    /**
+     * A generator that never got ready in time (20 s, between makes that failed TLS) backs off, but isn't a connection's failure to tell.
+     * A broken WebView or a server's answer doesn't back off.
+     */
+    @Test
+    fun onlyANetworkFailureBacksOff() {
+        PoTokenGate.onMakeFailed(backoff("mTvBackoff"), PoTokenException("TvPoTokenWebView4: failed to initialize within the specified time"))
+
+        assertTrue(backoff("mTvBackoff").isOn())
+        assertNull(PoTokenGate.takeNetworkFailure())
+
+        backoff("mTvBackoff").onMade()
+        PoTokenGate.onMakeFailed(backoff("mTvBackoff"), BadWebViewException("SyntaxError"))
+        PoTokenGate.onMakeFailed(backoff("mTvBackoff"), PoTokenException("Invalid response code: 429"))
+
+        assertFalse(backoff("mTvBackoff").isOn())
+    }
+
+    private fun interpreterTlsFailure() = IllegalStateException(
+        "Interrupted OkHttp request to https://www.google.com/js/th/Q7CpzE9Q6U_GxQJJIXImOSZigJcC3wnpAZVIVfECCbU.js",
+        SSLHandshakeException("Connection closed by peer"))
+
+    private fun backoff(name: String) = gateField(name).get(null) as PoTokenBackoff
 
     /**
      * The one in use isn't timed: a TV attempt without a poToken stage sent it

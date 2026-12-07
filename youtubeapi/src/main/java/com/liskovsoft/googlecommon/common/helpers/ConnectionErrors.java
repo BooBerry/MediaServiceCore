@@ -4,6 +4,8 @@ import androidx.annotation.Nullable;
 
 import org.chromium.net.NetworkException;
 
+import okhttp3.HttpUrl;
+
 import java.io.InterruptedIOException;
 import java.net.ConnectException;
 import java.net.NoRouteToHostException;
@@ -37,6 +39,10 @@ public final class ConnectionErrors {
      * E.g. "Connection reset", "Broken pipe"
      */
     public static final String BROKEN = "connection broken";
+    /**
+     * Of OkHttpManager's exception for a request that got no answer, before its URL (see OkHttpManager#doRequest)
+     */
+    private static final String REQUEST_TO = "request to ";
 
     private ConnectionErrors() {
     }
@@ -56,6 +62,53 @@ public final class ConnectionErrors {
 
             if (description != null) {
                 return description;
+            }
+
+            if (cause.getCause() == cause) {
+                break;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Of the first connection failure among it and its causes (see #describe), with the host of the request that failed when its
+     * exception names it, e.g. "TLS failed (www.google.com)": BotGuard's requests go to two hosts, www.youtube.com and the
+     * interpreter's www.google.com, and a network may block one only (N888ND4C: www.google.com failed TLS for days while YouTube
+     * played). Null as #describe is.
+     */
+    @Nullable
+    public static String describeWithHost(@Nullable Throwable error) {
+        String description = describe(error);
+
+        if (description == null) {
+            return null;
+        }
+
+        String host = hostOf(error);
+
+        return host != null ? description + " (" + host + ")" : description;
+    }
+
+    /**
+     * Of the request that failed, its host, e.g. www.google.com: OkHttpManager names its URL in the exception it throws ("Interrupted
+     * OkHttp request to https://…", see OkHttpManager#doRequest). Null for none named among it and its causes.
+     */
+    @Nullable
+    public static String hostOf(@Nullable Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            String message = cause.getMessage();
+            int index = message != null ? message.indexOf(REQUEST_TO) : -1;
+
+            if (index >= 0) {
+                String url = message.substring(index + REQUEST_TO.length()).trim();
+                int space = url.indexOf(' ');
+                HttpUrl parsed = HttpUrl.parse(space > 0 ? url.substring(0, space) : url);
+
+                if (parsed != null) {
+                    return parsed.host();
+                }
             }
 
             if (cause.getCause() == cause) {
