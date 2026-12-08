@@ -2,6 +2,7 @@ package com.liskovsoft.youtubeapi.aislist
 
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonParser
+import com.liskovsoft.googlecommon.common.helpers.ConnectionErrors
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper
 import com.liskovsoft.mediaserviceinterfaces.data.AiSListData
 import com.liskovsoft.mediaserviceinterfaces.data.AiSListReport
@@ -61,19 +62,24 @@ internal object AiSListService {
     fun report(channelHandle: String, videoUrl: String, username: String): AiSListReport {
         val call = mAiSListApi.reportChannel(createReportJson(channelHandle, videoUrl, username).toRequestBody(JSON_TYPE))
 
+        // Why it failed, and the server's host: what the user is told names it (e.g. "timed out (api.aisloplist.com)")
+        var failure: String? = null
+
         val response = try {
             call?.let { RetrofitHelper.getResponse(it) }
         } catch (e: IllegalStateException) {
             Log.e(TAG, "Can't report $channelHandle: ${e.message}")
+            failure = ConnectionErrors.describeWithHost(e) ?: e.message
             null
-        } ?: return createReport(0, null)
+        } ?: return createReport(0, null, failure ?: RetrofitHelper.takeNoAnswerReason())
 
         // The message comes with the error codes too, e.g. "Channel already submitted"
         val message = (if (response.isSuccessful) response.body() else response.errorBody())?.use {
             if (it.contentLength() > MAX_MESSAGE_BYTES) null else parseMessage(it.string())
         }
 
-        return createReport(response.code(), message)
+        return createReport(response.code(), message,
+            if (response.isSuccessful) null else RetrofitHelper.withHost("HTTP ${response.code()}", response.raw().request.url.host))
     }
 
     /**
@@ -104,11 +110,12 @@ internal object AiSListService {
         return message?.trim()?.take(MAX_MESSAGE_LENGTH)?.ifEmpty { null }
     }
 
-    private fun createReport(status: Int, message: String?): AiSListReport {
+    private fun createReport(status: Int, message: String?, failure: String?): AiSListReport {
         return object : AiSListReport {
             override fun isAccepted(): Boolean = status in 200..299
             override fun getStatus(): Int = status
             override fun getMessage(): String? = message
+            override fun getFailure(): String? = failure
         }
     }
 

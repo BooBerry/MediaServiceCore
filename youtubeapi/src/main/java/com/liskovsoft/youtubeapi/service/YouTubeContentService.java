@@ -26,6 +26,7 @@ import com.liskovsoft.youtubeapi.service.internal.MediaServiceData;
 import com.liskovsoft.youtubeapi.utils.UtilsService;
 import com.liskovsoft.youtubeapi.browse.v1.BrowseService;
 import com.liskovsoft.sharedutils.rx.RxHelper;
+import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.BaseMediaGroup;
 import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper;
 import com.liskovsoft.youtubeapi.search.v1.SearchService;
@@ -481,9 +482,32 @@ class YouTubeContentService implements ContentService {
     }
 
     private void emitGroups(ObservableEmitter<List<MediaGroup>> emitter, kotlin.Pair<List<MediaGroup>, String> groupsAndKey) {
+        if ((groupsAndKey == null || groupsAndKey.getFirst() == null || groupsAndKey.getFirst().isEmpty()) && failNoAnswer(emitter)) {
+            return;
+        }
+
         emitGroupsPartial(emitter, groupsAndKey);
 
         emitter.onComplete();
+    }
+
+    /**
+     * Nothing came because the section's request failed (an HTTP error, a refused connection): fails with why and from which host, as
+     * a source that gives nothing says it (see RxHelper#NULL_RESULT), e.g. "fromNullable result is null: refused (www.youtube.com)".
+     * Completing with nothing read as an empty section, and the page said only "Can't load content" (electriceel#157 follow-up).
+     *
+     * @return it failed; false for an answer with nothing in it, which completes as before
+     */
+    private static boolean failNoAnswer(ObservableEmitter<?> emitter) {
+        String reason = RetrofitHelper.takeFailureReason();
+
+        if (reason == null) {
+            return false;
+        }
+
+        emitter.tryOnError(new IllegalStateException(RxHelper.NULL_RESULT + ": " + reason));
+
+        return true;
     }
 
     private void emitGroupsPartial(ObservableEmitter<List<MediaGroup>> emitter, kotlin.Pair<List<MediaGroup>, String> groupsAndKey) {
@@ -504,6 +528,10 @@ class YouTubeContentService implements ContentService {
     }
 
     private void emitGroups(ObservableEmitter<List<MediaGroup>> emitter, List<MediaGroup> groups) {
+        if ((groups == null || groups.isEmpty()) && failNoAnswer(emitter)) {
+            return;
+        }
+
         emitGroupsPartial(emitter, groups);
 
         emitter.onComplete();

@@ -25,6 +25,8 @@ import com.liskovsoft.mediaserviceinterfaces.data.VideoChannel;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.sharedutils.rx.RxHelper;
+import com.liskovsoft.googlecommon.common.helpers.NoAnswerException;
+import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
 import com.liskovsoft.youtubeapi.actions.ActionsService;
 import com.liskovsoft.youtubeapi.actions.ActionsServiceWrapper;
 import com.liskovsoft.youtubeapi.block.SponsorBlockService;
@@ -172,9 +174,25 @@ public class YouTubeMediaItemService implements MediaItemService {
         return RxHelper.fromCallable(() -> getMetadata(videoId));
     }
 
+    /**
+     * Fails with why there's none and from where (a NoAnswerException, see RetrofitHelper#takeNoAnswerReason), e.g. "HTTP 429
+     * (www.youtube.com)": a proxy refusing YouTube's /next read as "fromNullable result is null", which the player's suggestions kept
+     * quiet, and the end of the video waited for it for good (electriceel#157)
+     */
     @Override
     public Observable<MediaItemMetadata> getMetadataObserve(String videoId, String playlistId, int playlistIndex, String playlistParams) {
-        return RxHelper.fromCallable(() -> getMetadata(videoId, playlistId, playlistIndex, playlistParams));
+        return RxHelper.create(emitter -> {
+            // Of a request before on this thread
+            RetrofitHelper.takeNoAnswerReason();
+            MediaItemMetadata metadata = getMetadata(videoId, playlistId, playlistIndex, playlistParams);
+
+            if (metadata != null) {
+                emitter.onNext(metadata);
+                emitter.onComplete();
+            } else {
+                emitter.tryOnError(new NoAnswerException(RetrofitHelper.takeNoAnswerReason()));
+            }
+        });
     }
 
     @Override

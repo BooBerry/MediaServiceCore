@@ -17,4 +17,10 @@ public interface AiSListReport {
      * The server's message or null
      */
     String getMessage();
+
+    /**
+     * Why it wasn't taken, and the server's host, e.g. "HTTP 503 (api.aisloplist.com)", "timed out (api.aisloplist.com)": null when
+     * it was
+     */
+    String getFailure();
 }

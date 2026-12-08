@@ -12,6 +12,7 @@ import com.jayway.jsonpath.spi.json.GsonJsonProvider;
 import com.jayway.jsonpath.spi.mapper.GsonMappingProvider;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
+import com.liskovsoft.sharedutils.rx.RxHelper;
 import com.liskovsoft.googlecommon.common.converters.gson.WithGson;
 import com.liskovsoft.googlecommon.common.converters.gson.GsonConverterFactory;
 import com.liskovsoft.googlecommon.common.converters.jsonpath.WithJsonPath;
@@ -35,6 +36,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import okhttp3.Headers;
+import okhttp3.HttpUrl;
+import okhttp3.Request;
 import okhttp3.ResponseBody;
 import retrofit2.Call;
 import retrofit2.Converter;
@@ -46,8 +49,22 @@ public class RetrofitHelper {
      * Of the last request on each thread that couldn't connect (see takeConnectException)
      */
     private static final ThreadLocal<ConnectException> sConnectException = new ThreadLocal<>();
+    /**
+     * Of the last request on each thread whose answer wasn't a success: its HTTP code (see takeNoAnswerReason)
+     */
+    private static final ThreadLocal<Integer> sErrorCode = new ThreadLocal<>();
+    /**
+     * Of the last request on each thread: the host that answered it, or that it couldn't connect to (see takeNoAnswerReason)
+     */
+    private static final ThreadLocal<String> sHost = new ThreadLocal<>();
 
     private static final String TAG = RetrofitHelper.class.getSimpleName();
+
+    static {
+        // A source of these that gives nothing says why and from which host (see RxHelper#NULL_RESULT)
+        RxHelper.setNoResultReason(RetrofitHelper::takeFailureReason);
+    }
+
     // Ignored when specified url is absolute
     private static final String DEFAULT_BASE_URL = "https://www.youtube.com";
 
@@ -106,12 +123,10 @@ public class RetrofitHelper {
 
         handleResponseErrors(response);
 
-        if (response == null) {
-            throw new IllegalStateException("Can't connect to the server");
-        }
-
-        if (!response.isSuccessful()) {
-            throw new IllegalStateException(String.format("Unknown %s error", response.code()));
+        // Why and from which host, e.g. "refused (www.youtube.com)", "HTTP 500 (www.youtube.com)": "Can't connect to the server" and
+        // "Unknown 500 error" named neither
+        if (response == null || !response.isSuccessful()) {
+            throw new IllegalStateException(takeNoAnswerReason());
         }
 
         return response.body();
@@ -148,22 +163,55 @@ public class RetrofitHelper {
 
     public static <T> Response<T> getResponse(Call<T> wrapper) {
         sConnectException.remove();
+        sErrorCode.remove();
+        sHost.remove();
 
         try {
-            return wrapper.execute();
+            Response<T> response = wrapper.execute();
+
+            if (response != null) {
+                // The one that answered, after any redirect
+                sHost.set(response.raw().request().url().host());
+
+                if (!response.isSuccessful()) {
+                    sErrorCode.set(response.code());
+                }
+            }
+
+            return response;
         } catch (ConnectException e) {
             // ConnectException - server is down or address is banned (returnyoutubedislikeapi.com)
             e.printStackTrace();
             sConnectException.set(e);
+            HttpUrl url = urlOf(wrapper);
+            sHost.set(url != null ? url.host() : null);
         } catch (IOException e) {
             // SocketException - no internet
             // InterruptedIOException - Thread interrupted. Thread died!!
             // UnknownHostException: Unable to resolve host (DNS error) Thread died?
             e.printStackTrace();
-            throw new IllegalStateException(e); // notify caller about network condition
+            HttpUrl url = urlOf(wrapper);
+
+            // notify caller about network condition. With its URL, as OkHttpManager's: what the user is told names the host (see
+            // ConnectionErrors#describeWithHost), e.g. "timed out (www.youtube.com)"
+            throw url != null ? new IllegalStateException(e + ", request to " + url, e) : new IllegalStateException(e);
         }
 
         return null;
+    }
+
+    /**
+     * Without its query (keys, ids), null when not known
+     */
+    @Nullable
+    private static HttpUrl urlOf(Call<?> wrapper) {
+        try {
+            Request request = wrapper.request();
+
+            return request != null ? request.url().newBuilder().query(null).fragment(null).build() : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /**
@@ -177,6 +225,61 @@ public class RetrofitHelper {
         sConnectException.remove();
 
         return result;
+    }
+
+    /**
+     * Why the last request on this thread gave {@link #get(Call)} nothing to read, and from where: it couldn't connect (as
+     * ConnectionErrors says it, e.g. "refused (www.youtube.com)"), the server answered with an HTTP error ("HTTP 429
+     * (www.youtube.com)"), or its answer was empty or not understood ("empty answer (www.youtube.com)"). The host lets the user
+     * see which server failed, and a report say it (N888ND4C: www.google.com failed TLS for days while YouTube played). A failure
+     * thrown (e.g. a timeout) isn't one of these. Taken once, with takeConnectException's. A proxy refusing YouTube's /next read
+     * "fromNullable result is null", which no one was told of, and the end of the video waited for it for good (electriceel#157).
+     */
+    public static String takeNoAnswerReason() {
+        String reason = takeFailureReason();
+
+        return reason != null ? reason : withHost("empty answer", takeHost());
+    }
+
+    /**
+     * As takeNoAnswerReason, of a request that failed only: an HTTP error ("HTTP 429 (www.youtube.com)") or a connection that didn't
+     * connect ("refused (www.youtube.com)"). Null for one that answered (a body empty or not understood may be a page with nothing in
+     * it), or none made. Taken once. A source of these that gives nothing says it (see RxHelper#NULL_RESULT).
+     */
+    @Nullable
+    public static String takeFailureReason() {
+        ConnectException connectException = takeConnectException();
+        Integer code = sErrorCode.get();
+        sErrorCode.remove();
+
+        if (connectException != null) {
+            String description = ConnectionErrors.describe(connectException);
+            return withHost(description != null ? description : ConnectionErrors.REFUSED, takeHost());
+        }
+
+        if (code != null) {
+            return withHost("HTTP " + code, takeHost());
+        }
+
+        return null;
+    }
+
+    /**
+     * Of the last request on this thread, taken once (see takeNoAnswerReason)
+     */
+    @Nullable
+    private static String takeHost() {
+        String host = sHost.get();
+        sHost.remove();
+
+        return host;
+    }
+
+    /**
+     * E.g. "HTTP 429 (www.youtube.com)": a reason shown to the user, with the host of the server it came from when it's known
+     */
+    public static String withHost(String reason, @Nullable String host) {
+        return host != null ? reason + " (" + host + ")" : reason;
     }
 
     public static <T> JsonPathTypeAdapter<T> adaptJsonPathSkip(Class<?> clazz) {
@@ -289,7 +392,7 @@ public class RetrofitHelper {
                     errorDescription = authError.getError_description();
                 }
 
-                errorMsg = errorMsg != null ? errorMsg : String.format("Unknown %s error", response.code());
+                errorMsg = withHost(errorMsg != null ? errorMsg : "HTTP " + response.code(), response.raw().request().url().host());
 
                 Log.e(TAG, errorDescription != null ? String.format("%s (%s)", errorMsg, errorDescription) : errorMsg);
                 throw new IllegalStateException(errorMsg);

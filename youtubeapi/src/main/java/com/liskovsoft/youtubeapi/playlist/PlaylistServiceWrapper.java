@@ -426,7 +426,8 @@ public class PlaylistServiceWrapper extends PlaylistService implements MediaServ
         try {
             super.renamePlaylist(playlistId, newName);
         } catch (IllegalStateException e) {
-            if (Helpers.equals(e.getMessage(), "ErrorResponse: The caller does not have permission")) {
+            // The server's host follows it (see RetrofitHelper#handleResponseErrors)
+            if (Helpers.startsWith(e.getMessage(), "ErrorResponse: The caller does not have permission")) {
                 throw e;
             }
         }
