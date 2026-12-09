@@ -111,8 +111,17 @@ public class YouTubeMediaItemService implements MediaItemService {
 
     @Override
     public Observable<Void> prefetchFormatInfoObserve(String videoId) {
+        return prefetchFormatInfoObserve(videoId, false);
+    }
+
+    @Override
+    public Observable<Void> prefetchFocusedFormatInfoObserve(String videoId) {
+        return prefetchFormatInfoObserve(videoId, true);
+    }
+
+    private Observable<Void> prefetchFormatInfoObserve(String videoId, boolean isFocused) {
         return RxHelper.fromRunnable(() -> {
-            FormatInfoWrapper.prefetchFormatInfo(videoId);
+            FormatInfoWrapper.prefetchFormatInfo(videoId, isFocused);
             // Out of the fetches' lock: the next video's start finds its server's name looked up
             FormatInfoWrapper.resolvePrefetchedHost(videoId);
         });

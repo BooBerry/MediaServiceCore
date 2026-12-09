@@ -44,6 +44,14 @@ public final class FetchStages {
      * Of the warm-up's stages: no video's id
      */
     private static final String WARM_UP_KEY = "<warm-up>";
+    /**
+     * Of a prefetch's stages, before its video's id (see {@link #runPrefetch})
+     */
+    private static final String PREFETCH_KEY = "<prefetch> ";
+    /**
+     * The detail of a prefetch's stages shown under the wait for it
+     */
+    static final String PREFETCH = "prefetch";
     private static final Map<String, List<Stage>> sStages = new LinkedHashMap<String, List<Stage>>() {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, List<Stage>> eldest) {
@@ -153,6 +161,20 @@ public final class FetchStages {
             if (isWarmUpWait && !isOfWarmUp) {
                 addWarmUpStages(mTrace, mDepth + 1, mStartMs, endMs);
             }
+        }
+
+        /**
+         * Ended as {@link #end}, for a wait for the video's own prefetch (see {@link #runPrefetch}): what the prefetch did meanwhile is
+         * added under it, as a warm-up's is. HQ5FT4V7's three clicks waited 1.0-2.0 s on their card's prefetch, ZDE2XT95's, BPK85E69's
+         * and M9VD87Y0's 0.35-1.1 s, and nothing said whether it was the request, the poToken or the player.
+         */
+        public void endAfterPrefetch(@Nullable String detail) {
+            if (mTrace == null || mIsEnded) {
+                return;
+            }
+
+            end(detail);
+            addPrefetchStages(mTrace, mDepth + 1, mStartMs, sClock.now());
         }
     }
 
@@ -277,6 +299,33 @@ public final class FetchStages {
         }
     }
 
+    /**
+     * Runs a prefetch of the video's formats on this thread (the next video's, or a focused card's), its stages recorded apart: a fetch of
+     * the video that waits for it shows the ones it waited through (see Span#endAfterPrefetch). Of its last run only. Just runs with a
+     * fetch open on this thread.
+     */
+    public static <T> T runPrefetch(@Nullable String videoId, Timed<T> prefetch) {
+        if (videoId == null || sTrace.get() != null) {
+            return prefetch.run();
+        }
+
+        String key = PREFETCH_KEY + videoId;
+
+        synchronized (FetchStages.class) {
+            sStages.remove(key);
+        }
+
+        Trace trace = new Trace(key, null);
+        sTrace.set(trace);
+
+        try {
+            return time("prefetch", null, prefetch);
+        } finally {
+            removeOpenSpans(trace);
+            sTrace.remove();
+        }
+    }
+
     public static void close() {
         Trace trace = sTrace.get();
         sTrace.remove();
@@ -373,6 +422,30 @@ public final class FetchStages {
 
             String detail = stage.detail == null ? WARM_UP : stage.detail + ", " + WARM_UP;
             add(trace.videoId, new Stage(stage.name, trace.withMark(detail), depth + stage.depth, Math.max(stage.startMs, startMs),
+                    Math.min(stageEndMs, endMs)));
+        }
+    }
+
+    /**
+     * The stages of the video's prefetch that ran while a stage of its fetch waited for it, cut to the wait, nested under it, its outer
+     * "prefetch" stage left out. Shown once: forgotten then.
+     */
+    private static synchronized void addPrefetchStages(Trace trace, int depth, long startMs, long endMs) {
+        List<Stage> stages = sStages.remove(PREFETCH_KEY + trace.videoId);
+
+        if (stages == null) {
+            return;
+        }
+
+        for (Stage stage : stages) {
+            long stageEndMs = stage.isOpen() ? endMs : stage.endMs;
+
+            if (stage.depth == 0 || stage.startMs > endMs || stageEndMs < startMs) {
+                continue;
+            }
+
+            String detail = stage.detail == null ? PREFETCH : stage.detail + ", " + PREFETCH;
+            add(trace.videoId, new Stage(stage.name, trace.withMark(detail), depth + stage.depth - 1, Math.max(stage.startMs, startMs),
                     Math.min(stageEndMs, endMs)));
         }
     }

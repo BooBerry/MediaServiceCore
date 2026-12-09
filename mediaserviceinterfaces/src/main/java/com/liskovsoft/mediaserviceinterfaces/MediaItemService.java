@@ -78,6 +78,10 @@ public interface MediaItemService {
      * thought to fail.
      */
     Observable<Void> prefetchFormatInfoObserve(String videoId);
+    /**
+     * As prefetchFormatInfoObserve, for a card the focus rests on: its start, if it comes, waits for it named as such
+     */
+    Observable<Void> prefetchFocusedFormatInfoObserve(String videoId);
     Observable<MediaItemStoryboard> getStoryboardObserve(MediaItem item);
     Observable<MediaItemStoryboard> getStoryboardObserve(String videoId);
     Observable<MediaItemMetadata> getMetadataObserve(MediaItem item);
