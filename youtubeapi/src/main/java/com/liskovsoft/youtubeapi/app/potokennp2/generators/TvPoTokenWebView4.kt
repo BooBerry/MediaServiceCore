@@ -22,6 +22,7 @@ import com.liskovsoft.youtubeapi.app.potokennp2.core.buildExceptionForJsError
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.destroyBotGuard
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.downloadInterpreter
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.evaluateJavascriptLegacy
+import com.liskovsoft.youtubeapi.app.potokennp2.misc.checkNotInBackground
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.hasThermalServiceBug
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.hasUsbServiceBug
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.onRendererGone
@@ -638,6 +639,9 @@ internal class TvPoTokenWebView4 private constructor(
         fun newPoTokenGenerator(
             context: Context, requestKey: () -> String, presetChallenge: String?, attClient: AppClient? = null
         ): PoTokenGenerator {
+            // Not a broken WebView: made again with the app in front
+            checkNotInBackground()
+
             if (hasThermalServiceBug(context)) {
                 throw BadWebViewException("ThermalService isn't available")
             }
