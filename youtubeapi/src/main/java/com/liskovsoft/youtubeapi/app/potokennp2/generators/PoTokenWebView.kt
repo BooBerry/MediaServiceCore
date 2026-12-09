@@ -19,6 +19,7 @@ import com.liskovsoft.youtubeapi.app.potokennp2.core.RendererGoneException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.buildExceptionForJsError
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.destroyBotGuard
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.evaluateJavascriptLegacy
+import com.liskovsoft.youtubeapi.app.potokennp2.misc.checkNotInBackground
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.hasThermalServiceBug
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.hasUsbServiceBug
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.onRendererGone
@@ -428,6 +429,9 @@ internal class PoTokenWebView private constructor(
         private const val JS_INTERFACE = "PoTokenWebView"
 
         override fun newPoTokenGenerator(context: Context): PoTokenGenerator {
+            // Not a broken WebView: made again with the app in front
+            checkNotInBackground()
+
             if (hasThermalServiceBug(context)) {
                 throw BadWebViewException("ThermalService isn't available")
             }

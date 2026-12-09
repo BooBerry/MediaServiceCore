@@ -22,6 +22,7 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.ClientAttempts.Attempt
 import com.liskovsoft.youtubeapi.videoinfo.V2.FetchStages
 import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService
 import com.liskovsoft.youtubeapi.videoinfo.V2.WarmUps
+import io.reactivex.disposables.Disposable
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal object FormatInfoWrapper {
@@ -135,10 +136,18 @@ internal object FormatInfoWrapper {
     @Volatile
     private var mLockHolderScope: RequestScope? = null
     /**
+     * Of the holder's fields (see setLockHolder), apart from the fetches' lock: a fetch that waits for that one reads them
+     */
+    private val mHolderLock = Any()
+    /**
      * After a fetch, the poToken that expires soon is made again this much later: its WebView runs on the main thread, so it's made
      * once the video plays, not while it starts (see refreshPoTokenLater)
      */
     private const val REFRESH_DELAY_MS = 15_000L
+    /**
+     * A fetch waits this long for another video's fetch from before the start, then has it cancelled (see yieldLock)
+     */
+    private const val OTHER_FETCH_WAIT_MS = 1_500L
     /**
      * Of a video start the app tells is running (see setStartInProgress), when it began, in the time of SystemClock#elapsedRealtime;
      * -1 for none. Under mStartLock.
@@ -163,6 +172,8 @@ internal object FormatInfoWrapper {
         val fetch = FetchStages.open(videoId)
         // Of the task that asks for them, cancelled when its observer is disposed (e.g. the video was left before they came)
         val scope = RequestScope.current()
+        // Its wait for another video's fetch (see yieldLock), over once it has the lock or ends
+        var yieldLater: Disposable? = null
 
         try {
             val lockWait = FetchStages.begin("lock wait")
@@ -172,8 +183,12 @@ internal object FormatInfoWrapper {
             // Told before the wait too: a start left inside it says what it waited for (97Z1YWD3 start 42 and WVE7ZKDD's two at
             // 22:18:28/33 gave up in a "lock wait, still going" that named nothing)
             lockWait.describe(holder)
+            // Another video's prefetch goes at once, another video's fetch from before the start after a while (see yieldLock)
+            yieldLock(videoId)
+            yieldLater = RxHelper.runAsync({ yieldLock(videoId, true) }, OTHER_FETCH_WAIT_MS)
 
             return withLock("$LOCK_FETCH $videoId") {
+                yieldLater?.dispose()
                 lockWait.end(holder)
 
                 // Nobody waits for them any more: not fetched, the lock goes to the next fetch at once. A video opened as the app started
@@ -184,6 +199,7 @@ internal object FormatInfoWrapper {
                 selectPlaybackFormatInfo(videoId, clickTrackingParams)
             }
         } finally {
+            yieldLater?.dispose()
             fetch.end(null)
             FetchStages.close()
             ReloadPlaybackGate.reset(videoId)
@@ -276,6 +292,46 @@ internal object FormatInfoWrapper {
     }
 
     /**
+     * A fetch waits for the lock: the holder's requests are cancelled (see RequestScope#cancel), and its fetch ends with nothing, when it's
+     * the next video's prefetch of another video, which nobody waits for yet, or, once the fetch has waited OTHER_FETCH_WAIT_MS, another
+     * video's fetch that took the lock before the start running now began (see setStartInProgress): the video the user left, or a
+     * check of one. Clicks waited 2.2-13.9 s on 6 devices: MRPMC1GV 11.2 s behind "next video's prefetch L138_RI3FEc", N8TJN6Y6 6.8 s
+     * behind "fetch etqtsqIHSrU". The video's own fetch or prefetch is waited for: its formats are the ones it gets.
+     *
+     * @param isLate the fetch has waited OTHER_FETCH_WAIT_MS
+     */
+    private fun yieldLock(videoId: String, isLate: Boolean = false) {
+        // Read together: another fetch's scope isn't cancelled for this holder's name
+        val (holder, takenMs, scope) = synchronized(mHolderLock) { Triple(mLockHolder, mLockTakenMs, mLockHolderScope) }
+
+        if (holder == null || scope == null) {
+            return
+        }
+
+        if (holder.endsWith(" $videoId") || scope.isCancelled()) {
+            return
+        }
+
+        val startBeganMs = synchronized(mStartLock) { mStartBeganMs }
+        val isOtherPrefetch = holder.startsWith("$LOCK_PREFETCH ")
+        val isOtherFetchBeforeStart = isLate && holder.startsWith("$LOCK_FETCH ") && startBeganMs >= 0 && takenMs in 0 until startBeganMs
+
+        if (isOtherPrefetch || isOtherFetchBeforeStart) {
+            Log.d(TAG, "The fetch of %s doesn't wait for %s: cancelled", videoId, holder)
+            scope.cancel()
+        }
+    }
+
+    /**
+     * The holder's name, when it took the lock and its task's scope, as one: a fetch that waits reads them together (see yieldLock)
+     */
+    private fun setLockHolder(holder: String?, takenMs: Long, scope: RequestScope?) = synchronized(mHolderLock) {
+        mLockHolder = holder
+        mLockTakenMs = takenMs
+        mLockHolderScope = scope
+    }
+
+    /**
      * Holding the fetches' lock, named for a fetch that waits for it (see getLockHolder)
      *
      * @param holder e.g. "fetch abc123" (see the LOCK_ constants)
@@ -285,16 +341,12 @@ internal object FormatInfoWrapper {
         val outerHolder = mLockHolder
         val outerTakenMs = mLockTakenMs
         val outerScope = mLockHolderScope
-        mLockHolder = holder
-        mLockTakenMs = SystemClock.elapsedRealtime()
-        mLockHolderScope = RequestScope.current()
+        setLockHolder(holder, SystemClock.elapsedRealtime(), RequestScope.current())
 
         try {
             block()
         } finally {
-            mLockHolder = outerHolder
-            mLockTakenMs = outerTakenMs
-            mLockHolderScope = outerScope
+            setLockHolder(outerHolder, outerTakenMs, outerScope)
         }
     }
 

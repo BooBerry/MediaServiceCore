@@ -1,5 +1,6 @@
 package com.liskovsoft.youtubeapi.app.potokennp2.misc
 
+import android.app.ActivityManager
 import android.content.Context
 import android.hardware.usb.UsbManager
 import android.os.Build
@@ -23,6 +24,26 @@ private const val TAG = "WebViewUtil"
 private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
 internal const val potLibPrefix = "potokennp2/"
+
+/**
+ * The app has nothing in front and no foreground service (e.g. a playback in the background): a WebView isn't made then. Chromium's
+ * init on the main thread hung there till the system called a background ANR: electriceel 2KRA5BFN #1, TvPoTokenWebView4's WebView
+ * made 3 s after the browse screen stopped. The poToken is made when a fetch asks for it with the app in front again.
+ */
+internal fun checkNotInBackground() {
+    val info = ActivityManager.RunningAppProcessInfo()
+
+    try {
+        ActivityManager.getMyMemoryState(info)
+    } catch (e: RuntimeException) {
+        // Not known: made as before
+        return
+    }
+
+    if (info.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE) {
+        throw PoTokenException("The app is in the background (importance ${info.importance}): no WebView made")
+    }
+}
 
 internal fun hasThermalServiceBug(context: Context): Boolean {
     // Only Android 10 has the issue
