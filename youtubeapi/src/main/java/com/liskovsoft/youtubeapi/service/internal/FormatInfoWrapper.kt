@@ -112,6 +112,11 @@ internal object FormatInfoWrapper {
      */
     const val LOCK_PREFETCH = "next video's prefetch"
     /**
+     * The detail of a fetch's lock wait while a focused card's formats are fetched ahead (see prefetchFormatInfo), with its id: HQ5FT4V7's
+     * clicks waited 1.0-2.0 s on "next video's prefetch" of their own card, which no autoplay had asked for
+     */
+    const val LOCK_FOCUS_PREFETCH = "focused card's prefetch"
+    /**
      * The detail of a fetch's lock wait while another video's formats are fetched (see getFormatInfo), with its id: e.g. a video opened
      * before, or a stream reminder's check
      */
@@ -189,7 +194,12 @@ internal object FormatInfoWrapper {
 
             return withLock("$LOCK_FETCH $videoId") {
                 yieldLater?.dispose()
-                lockWait.end(holder)
+
+                // Its own prefetch's: what it did meanwhile is the wait's (see FetchStages#runPrefetch)
+                if (isPrefetchOf(holder, videoId))
+                    lockWait.endAfterPrefetch(holder)
+                else
+                    lockWait.end(holder)
 
                 // Nobody waits for them any more: not fetched, the lock goes to the next fetch at once. A video opened as the app started
                 // waited behind "fetch -MFigmQupa8, 23444 ms in", a video no start was recorded for (CGHFJ3BZ).
@@ -209,27 +219,29 @@ internal object FormatInfoWrapper {
     }
 
     /**
-     * The formats of the video that plays next (e.g. by autoplay), fetched while another one plays: the fetch of the video then takes
-     * them, without a request (see selectPlaybackFormatInfo). Kept apart, so the ones of the video playing stay cached. Skipped when the
-     * video's are cached already.
-     * Not timed (see FetchStages): a fetch that waits for it says so in its lock wait. The poToken and the player data due a refresh
-     * are refreshed after the fetch of the video, as usual, not 15 s after this one, which may be when it starts.
+     * The formats of the video that plays next (e.g. by autoplay), or of a focused card (isFocused), fetched while another one plays: the
+     * fetch of the video then takes them, without a request (see selectPlaybackFormatInfo). Kept apart, so the ones of the video playing
+     * stay cached. Skipped when the video's are cached already.
+     * Timed apart (see FetchStages#runPrefetch): a fetch of the video that waits for it shows what it did under its lock wait. The poToken
+     * and the player data due a refresh are refreshed after the fetch of the video, as usual, not 15 s after this one, which may be when
+     * it starts.
      * What a fetch leaves for its video (see FetchState) is the one of the video playing again after it: this one's is put in use when
      * the video takes them.
      */
     @JvmStatic
-    fun prefetchFormatInfo(videoId: String?) {
+    @JvmOverloads
+    fun prefetchFormatInfo(videoId: String?, isFocused: Boolean = false) {
         if (videoId == null)
             return
 
-        withLock("$LOCK_PREFETCH $videoId") {
+        withLock("${if (isFocused) LOCK_FOCUS_PREFETCH else LOCK_PREFETCH} $videoId") {
             if (mCache.contains(videoId))
                 return
 
             val playing = getFetchState()
 
             try {
-                mCache.prefetch(videoId) { selectPlaybackFormatInfo(videoId, null) }
+                FetchStages.runPrefetch(videoId) { mCache.prefetch(videoId) { selectPlaybackFormatInfo(videoId, null) } }
                 mPrefetchedState = getFetchState()
             } finally {
                 setFetchState(playing)
@@ -313,13 +325,23 @@ internal object FormatInfoWrapper {
         }
 
         val startBeganMs = synchronized(mStartLock) { mStartBeganMs }
-        val isOtherPrefetch = holder.startsWith("$LOCK_PREFETCH ")
+        val isOtherPrefetch = holder.startsWith("$LOCK_PREFETCH ") || holder.startsWith("$LOCK_FOCUS_PREFETCH ")
         val isOtherFetchBeforeStart = isLate && holder.startsWith("$LOCK_FETCH ") && startBeganMs >= 0 && takenMs in 0 until startBeganMs
 
         if (isOtherPrefetch || isOtherFetchBeforeStart) {
             Log.d(TAG, "The fetch of %s doesn't wait for %s: cancelled", videoId, holder)
             scope.cancel()
         }
+    }
+
+    /**
+     * The lock holder told (see getLockHolder) is the video's own prefetch, either kind: e.g. "focused card's prefetch abc123, 246 ms in"
+     */
+    private fun isPrefetchOf(holder: String?, videoId: String): Boolean {
+        if (holder == null)
+            return false
+
+        return listOf(LOCK_PREFETCH, LOCK_FOCUS_PREFETCH).any { holder == "$it $videoId" || holder.startsWith("$it $videoId,") }
     }
 
     /**
