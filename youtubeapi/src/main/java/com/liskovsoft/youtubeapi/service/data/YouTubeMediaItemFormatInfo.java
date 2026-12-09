@@ -46,6 +46,10 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
     private List<MediaFormat> mAdaptiveFormats;
     private List<MediaFormat> mUrlFormats;
     private List<MediaSubtitle> mSubtitles;
+    /**
+     * Asked of another client (see #setSubtitles), set on the main thread while the player's fetch may read it: null for none
+     */
+    private volatile List<MediaSubtitle> mSetSubtitles;
     private String mDashManifestUrl;
     private String mHlsManifestUrl;
     private String mEventId; // used in tracking
@@ -191,7 +195,12 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
 
     @Override
     public List<MediaSubtitle> getSubtitles() {
-        return mSubtitles;
+        return mSetSubtitles != null ? mSetSubtitles : mSubtitles;
+    }
+
+    @Override
+    public void setSubtitles(List<MediaSubtitle> subtitles) {
+        mSetSubtitles = subtitles;
     }
 
     @Override
