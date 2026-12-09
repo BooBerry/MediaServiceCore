@@ -53,8 +53,13 @@ public class VideoInfoService extends VideoInfoServiceBase {
     // The default order. The one chosen in the settings is the one used (see getVideoInfoTypes)
     private final static AppClient[] VIDEO_INFO_TYPE_LIST = {
             AppClient.TV, // Supports auth. Fixes "please sign in" bug! (the best for Premium users)
-            AppClient.TV_SAMSUNG, // Supports auth. Still contains DASH formats
-            AppClient.VISIONOS, // no url formats
+            // DASH formats. No account and no poToken, so it isn't refused for TV's reasons. In the 425 submissions analyzed to
+            // 2026-12-08, 95.6% of its formats played while it was second (114 tries), 81.2% of TV_SAMSUNG's while that was (144).
+            // Signed out, its formats were taken in all 33 fetches TV got the bot check in; TV_SAMSUNG, asked in 5 of them, got it too.
+            AppClient.VISIONOS,
+            // Supports auth. Still contains DASH formats. Signed in, it's asked where VISIONOS gets the bot check: VISIONOS goes after
+            // the others then (see BOT_CHECK_SKIP_MS)
+            AppClient.TV_SAMSUNG,
             AppClient.TV_DOWNGRADED, // works with old UAs like old Cobalt and old Xbox (non-tcl players)
             AppClient.WEB, // Fix video clip blocked in current location
             AppClient.WEB_EMBED, // Restricted (18+) videos (not working)
