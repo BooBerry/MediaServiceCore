@@ -54,14 +54,40 @@ class ChannelHeaderTest {
     }
 
     /**
+     * Without the panel: the shortened one in it, without its " ...more"
+     */
+    @Test
+    fun aDescriptionWithoutItsPanel() {
+        val json = readJson()
+        header(json).getAsJsonObject("selectableDescription").getAsJsonObject("selectableTextRenderer").remove("onSelectCommand")
+        val header = readPage(json).getChannelHeaderInfo()
+
+        assertEquals("An average climber with above average content ...more", header?.description)
+        assertEquals("An average climber with above average content", header?.fullDescription)
+        assertNull(header?.descriptionTitle)
+        assertNull(header?.info)
+    }
+
+    /**
+     * Info rows in another shape: none, the page isn't lost
+     */
+    @Test
+    fun infoRowsInAnotherShapeAreNone() {
+        val json = readJson()
+        about(json).add("infoRows", JsonObject())
+        val header = readPage(json).getChannelHeaderInfo()
+
+        assertNull(header?.info)
+        assertEquals("An average climber with above average content", header?.fullDescription)
+    }
+
+    /**
      * Plain strings in the panel: one that comes as an object of other view models is read too, the page isn't lost
      */
     @Test
     fun aStringAsAnObjectIsReadToo() {
         val json = readJson()
-        val about = header(json).getAsJsonObject("selectableDescription").getAsJsonObject("selectableTextRenderer")
-            .getAsJsonObject("onSelectCommand").getAsJsonObject("showEngagementPanelEndpoint").getAsJsonObject("engagementPanel")
-            .getAsJsonObject("engagementPanelSectionListRenderer").getAsJsonObject("content").getAsJsonObject("aboutChannelViewModel")
+        val about = about(json)
         about.add("description", JsonObject().apply { addProperty("content", "Whole") })
         about.getAsJsonArray("infoRows")[0].asJsonObject.add("label", JsonObject().apply { addProperty("content", "Australia") })
         val page = readPage(json)
@@ -83,6 +109,10 @@ class ChannelHeaderTest {
 
     private fun header(json: JsonObject) = json.getAsJsonObject("contents").getAsJsonObject("tvBrowseRenderer").getAsJsonObject("content")
         .getAsJsonObject("tvSurfaceContentRenderer").getAsJsonObject("header").getAsJsonObject("channelHeaderRenderer")
+
+    private fun about(json: JsonObject) = header(json).getAsJsonObject("selectableDescription").getAsJsonObject("selectableTextRenderer")
+        .getAsJsonObject("onSelectCommand").getAsJsonObject("showEngagementPanelEndpoint").getAsJsonObject("engagementPanel")
+        .getAsJsonObject("engagementPanelSectionListRenderer").getAsJsonObject("content").getAsJsonObject("aboutChannelViewModel")
 
     private companion object {
         // Signed in: a channel's TV page

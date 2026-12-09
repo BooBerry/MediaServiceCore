@@ -248,12 +248,8 @@ internal data class EngagementPanel(
              */
             data class AboutChannelViewModel(
                 val description: Any?,
-                val infoRows: List<InfoRow?>?
-            ) {
-                data class InfoRow(
-                    val label: Any?
-                )
-            }
+                val infoRows: Any? // FIX: read loosely (see BrowseHelper.getInfo): a list typed lost the whole page to another shape of it
+            )
             /**
              * The buttons of a collaborator's panel: its subscribe button, then "Go to channel"
              */

@@ -27,7 +27,7 @@ public interface ChannelHeader {
      */
     String getDescriptionTitle();
     /**
-     * The whole description
+     * The whole description. Without its panel, the shortened one without its <b>" ...more"</b>
      */
     String getFullDescription();
     /**

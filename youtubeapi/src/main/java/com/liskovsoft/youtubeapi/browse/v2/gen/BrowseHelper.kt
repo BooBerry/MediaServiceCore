@@ -7,6 +7,7 @@ import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper
 import com.liskovsoft.youtubeapi.common.models.gen.CommandExecutorCommand
 import com.liskovsoft.youtubeapi.common.models.gen.ItemWrapper
 import com.liskovsoft.youtubeapi.common.models.gen.ShowSheetCommand
+import com.liskovsoft.youtubeapi.common.models.gen.TextItem
 import com.liskovsoft.youtubeapi.common.models.gen.ThumbnailItem
 import com.liskovsoft.youtubeapi.common.models.impl.ChannelHeaderImpl
 import com.liskovsoft.mediaserviceinterfaces.data.ChannelHeader
@@ -338,10 +339,17 @@ internal fun ChannelHeaderRenderer.getSubtitle() = subtitle?.lineRenderer?.items
     ?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }?.joinToString(" ")
 internal fun ChannelHeaderRenderer.getDescription() = selectableDescription?.selectableTextRenderer?.compactDescription?.getText()
 internal fun ChannelHeaderRenderer.getDescriptionTitle() = getAboutPanel()?.header?.engagementPanelTitleHeaderRenderer?.title?.getText()
+// FIX: without the panel, the shortened one without its " ...more": it was in the panel of it
 internal fun ChannelHeaderRenderer.getFullDescription() = textOf(getAboutPanel()?.content?.aboutChannelViewModel?.description)
-internal fun ChannelHeaderRenderer.getInfo() = getAboutPanel()?.content?.aboutChannelViewModel?.infoRows?.mapNotNull { textOf(it?.label) }
+    ?: selectableDescription?.selectableTextRenderer?.compactDescription?.withoutMore()?.getText()?.trim()?.takeIf { it.isNotEmpty() }
+// Its rows as a list, each {"label": ...}. Another shape: none
+internal fun ChannelHeaderRenderer.getInfo() = (getAboutPanel()?.content?.aboutChannelViewModel?.infoRows as? List<*>)
+    ?.mapNotNull { textOf((it as? Map<*, *>)?.get("label")) }
 private fun ChannelHeaderRenderer.getAboutPanel() = selectableDescription?.selectableTextRenderer?.onSelectCommand
     ?.showEngagementPanelEndpoint?.engagementPanel?.engagementPanelSectionListRenderer
+// " ...more" is a run of its own, the last, in the account's language
+private fun TextItem.withoutMore() = copy(runs = runs?.let { if (it.size > 1 && isMore(it.last()?.text)) it.dropLast(1) else it })
+private fun isMore(text: String?) = text?.trimStart()?.let { it.startsWith("...") || it.startsWith("\u2026") } == true
 // A plain string, or {"content": ...} as other view models have it (see AboutChannelViewModel)
 private fun textOf(value: Any?): String? = ((value as? String) ?: ((value as? Map<*, *>)?.get("content") as? String))?.takeIf { it.isNotBlank() }
 private fun BrowseResultTV.getContent() = contents?.tvBrowseRenderer?.content?.tvSurfaceContentRenderer?.content
