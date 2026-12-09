@@ -95,11 +95,23 @@ internal data class TvSurfaceContentRenderer(
     ) {
         data class ChannelHeaderRenderer(
             val backgroundImage: ThumbnailItem?, // The art of the channel, whole (16:9): up to 2120x1192
-            val buttons: List<Button?>? // Play mix, Subscribe, Join
+            val buttons: List<Button?>?, // Play mix, Subscribe, Join
+            val title: TextItem? = null, // The channel's name
+            val avatar: ThumbnailItem? = null, // 72x72
+            val subtitle: TileMetadataRenderer.Line? = null, // "@handle", "•", "8.66K subscribers"
+            val selectableDescription: SelectableDescription? = null
         ) {
             data class Button(
                 val subscribeButtonRenderer: SubscribeButtonRenderer?
             )
+            data class SelectableDescription(
+                val selectableTextRenderer: SelectableTextRenderer?
+            ) {
+                data class SelectableTextRenderer(
+                    val compactDescription: TextItem?, // As YouTube shortens it: " ...more" at the end
+                    val onSelectCommand: NavigationEndpointItem? // The panel of the whole one (see AboutChannelViewModel)
+                )
+            }
         }
     }
 }

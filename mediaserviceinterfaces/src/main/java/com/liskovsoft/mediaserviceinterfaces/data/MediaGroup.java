@@ -100,4 +100,11 @@ public interface MediaGroup {
     default Boolean isChannelSubscribed() {
         return null;
     }
+    /**
+     * The header of the channel's page (its avatar, handle, description), on the rows of a channel's page.<br/>
+     * Null on any other row, or when the page has none.
+     */
+    default ChannelHeader getChannelHeader() {
+        return null;
+    }
 }

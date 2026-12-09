@@ -8,6 +8,8 @@ import com.liskovsoft.youtubeapi.common.models.gen.CommandExecutorCommand
 import com.liskovsoft.youtubeapi.common.models.gen.ItemWrapper
 import com.liskovsoft.youtubeapi.common.models.gen.ShowSheetCommand
 import com.liskovsoft.youtubeapi.common.models.gen.ThumbnailItem
+import com.liskovsoft.youtubeapi.common.models.impl.ChannelHeaderImpl
+import com.liskovsoft.mediaserviceinterfaces.data.ChannelHeader
 import com.liskovsoft.youtubeapi.common.models.gen.getBrowseId
 import com.liskovsoft.youtubeapi.common.models.gen.getContinuationToken
 import com.liskovsoft.youtubeapi.common.models.gen.getFeedbackToken
@@ -29,6 +31,8 @@ import com.liskovsoft.youtubeapi.next.v2.gen.getPublishDate
 import com.liskovsoft.youtubeapi.next.v2.gen.getTitle
 import com.liskovsoft.youtubeapi.next.v2.gen.getViews
 import com.liskovsoft.youtubeapi.next.v2.gen.containsShorts
+
+internal typealias ChannelHeaderRenderer = TvSurfaceContentRenderer.Header.ChannelHeaderRenderer
 
 /**
  *  Always renders first tab
@@ -323,7 +327,23 @@ internal fun BrowseResultTV.getChannelBannerUrl(): String? = getChannelHeader()?
 // Whether the account is subscribed to the channel whose page it is, as its Subscribe button has it. Only a channel's page has one.
 internal fun BrowseResultTV.isChannelSubscribed(): Boolean? =
     getChannelHeader()?.buttons?.firstNotNullOfOrNull { it?.subscribeButtonRenderer }?.subscribed
+// The header of the channel whose page it is: its avatar, handle, description. Only a channel's page has one.
+internal fun BrowseResultTV.getChannelHeaderInfo(): ChannelHeader? = getChannelHeader()?.let { ChannelHeaderImpl(it) }
 private fun BrowseResultTV.getChannelHeader() = contents?.tvBrowseRenderer?.content?.tvSurfaceContentRenderer?.header?.channelHeaderRenderer
+
+internal fun ChannelHeaderRenderer.getTitle() = title?.getText()
+internal fun ChannelHeaderRenderer.getAvatarUrl() = avatar?.getHighResThumbnailUrl()
+// Its items as the line has them: "@handle", "•", "8.66K subscribers"
+internal fun ChannelHeaderRenderer.getSubtitle() = subtitle?.lineRenderer?.items?.mapNotNull { it?.lineItemRenderer?.text?.getText() }
+    ?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }?.joinToString(" ")
+internal fun ChannelHeaderRenderer.getDescription() = selectableDescription?.selectableTextRenderer?.compactDescription?.getText()
+internal fun ChannelHeaderRenderer.getDescriptionTitle() = getAboutPanel()?.header?.engagementPanelTitleHeaderRenderer?.title?.getText()
+internal fun ChannelHeaderRenderer.getFullDescription() = textOf(getAboutPanel()?.content?.aboutChannelViewModel?.description)
+internal fun ChannelHeaderRenderer.getInfo() = getAboutPanel()?.content?.aboutChannelViewModel?.infoRows?.mapNotNull { textOf(it?.label) }
+private fun ChannelHeaderRenderer.getAboutPanel() = selectableDescription?.selectableTextRenderer?.onSelectCommand
+    ?.showEngagementPanelEndpoint?.engagementPanel?.engagementPanelSectionListRenderer
+// A plain string, or {"content": ...} as other view models have it (see AboutChannelViewModel)
+private fun textOf(value: Any?): String? = ((value as? String) ?: ((value as? Map<*, *>)?.get("content") as? String))?.takeIf { it.isNotBlank() }
 private fun BrowseResultTV.getContent() = contents?.tvBrowseRenderer?.content?.tvSurfaceContentRenderer?.content
 private fun BrowseResultTV.getSections() = contents?.tvBrowseRenderer?.content?.tvSecondaryNavRenderer?.sections
 private fun BrowseResultTV.getSubscriptionsTab() = getTabs()?.firstOrNull { it.getBrowseId() == SUBSCRIPTIONS_BROWSE_ID } ?: getTabs()?.getOrNull(0)

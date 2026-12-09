@@ -1232,13 +1232,15 @@ internal open class BrowseService2 {
             if (result.isEmpty()) // playlist
                 addOrMerge(result, BrowseMediaGroupTV(it, gridOptions))
 
-            // A channel's page: the art of the channel behind it, and whether the account is subscribed to it
+            // A channel's page: the art of the channel behind it, whether the account is subscribed to it, its header
             val bannerUrl = it.getChannelBannerUrl()
             val isSubscribed = it.isChannelSubscribed()
+            val header = it.getChannelHeaderInfo()
             result.forEach { group ->
                 (group as? BaseMediaGroup)?.apply {
                     setChannelBannerUrl(bannerUrl)
                     setChannelSubscribed(isSubscribed)
+                    setChannelHeader(header)
                 }
             }
 

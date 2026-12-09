@@ -239,8 +239,21 @@ internal data class EngagementPanel(
             val macroMarkersListRenderer: MacroMarkersListRenderer?,
             val sectionListRenderer: SectionListRenderer?,
             val listViewModel: ListViewModel?,
-            val itemSectionRenderer: ItemSectionRenderer?
+            val itemSectionRenderer: ItemSectionRenderer?,
+            val aboutChannelViewModel: AboutChannelViewModel? = null
         ) {
+            /**
+             * The panel of a channel's description, of its page: the whole description and its info ("Joined Jun 24, 2019", "230
+             * videos"). Plain strings in it, kept as Any: a page isn't lost if one ever comes as an object (e.g. {"content": ...}).
+             */
+            data class AboutChannelViewModel(
+                val description: Any?,
+                val infoRows: List<InfoRow?>?
+            ) {
+                data class InfoRow(
+                    val label: Any?
+                )
+            }
             /**
              * The buttons of a collaborator's panel: its subscribe button, then "Go to channel"
              */

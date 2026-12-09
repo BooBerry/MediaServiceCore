@@ -1,6 +1,7 @@
 package com.liskovsoft.youtubeapi.common.models.impl.mediagroup
 
 import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper
+import com.liskovsoft.mediaserviceinterfaces.data.ChannelHeader
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.youtubeapi.common.models.gen.*
@@ -35,6 +36,7 @@ internal abstract class BaseMediaGroup(private val options: MediaGroupOptions): 
     // The rows of a channel's page: the art of the channel and whether the account is subscribed to it (see BrowseService2.getBrowseRowsTV)
     private var _channelBannerUrl: String? = null
     private var _channelSubscribed: Boolean? = null
+    private var _channelHeader: ChannelHeader? = null
 
     private val titleItem by lazy { getTitleInt() }
     protected open val mediaItemList: List<MediaItem?>? by lazy { getItemWrappersInt()
@@ -123,6 +125,14 @@ internal abstract class BaseMediaGroup(private val options: MediaGroupOptions): 
 
     fun setChannelSubscribed(subscribed: Boolean?) {
         _channelSubscribed = subscribed
+    }
+
+    override fun getChannelHeader(): ChannelHeader? {
+        return _channelHeader
+    }
+
+    fun setChannelHeader(header: ChannelHeader?) {
+        _channelHeader = header
     }
 
     override fun isEmpty(): Boolean {
