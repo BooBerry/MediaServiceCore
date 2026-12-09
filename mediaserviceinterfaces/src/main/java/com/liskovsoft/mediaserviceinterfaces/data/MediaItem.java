@@ -2,6 +2,8 @@ package com.liskovsoft.mediaserviceinterfaces.data;
 
 import android.media.Rating;
 
+import java.util.List;
+
 public interface MediaItem {
     int TYPE_UNDEFINED = -1;
     int TYPE_VIDEO = 0;
@@ -118,6 +120,13 @@ public interface MediaItem {
      * Empty when the badge has no label, null for any other video.
      */
     default String getMembersLabel() {
+        return null;
+    }
+    /**
+     * The labels of the badges before the video's info, in their order, as YouTube shows them (e.g. <b>"New"</b>, <b>"4K"</b>,
+     * <b>"CC"</b>): its grey ones. Not the members' badge (see {@link #getMembersLabel()}). Null or empty without one.
+     */
+    default List<String> getDescBadges() {
         return null;
     }
     boolean hasUploads();

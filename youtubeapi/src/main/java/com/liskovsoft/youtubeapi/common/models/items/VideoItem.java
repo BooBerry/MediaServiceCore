@@ -185,6 +185,13 @@ public class VideoItem {
     }
 
     /**
+     * See MediaItem#getDescBadges
+     */
+    public List<String> getDescBadges() {
+        return MetadataBadge.findSimpleLabels(mBadges);
+    }
+
+    /**
      * Example: Premieres 10/8/20, 1:00 AM
      */
     public CharSequence getUpcomingEventText() {

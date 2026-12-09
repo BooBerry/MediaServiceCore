@@ -56,6 +56,13 @@ public class Metadata {
         return MetadataBadge.findMembersLabel(mBadges);
     }
 
+    /**
+     * See MediaItem#getDescBadges
+     */
+    public List<String> getDescBadges() {
+        return MetadataBadge.findSimpleLabels(mBadges);
+    }
+
     private CharSequence getViewCountText1() {
         return mViewsAndDateText1 != null ? ServiceHelper.combineItems(" ", mViewsAndDateText1.toArray(new Object[0])) : null;
     }

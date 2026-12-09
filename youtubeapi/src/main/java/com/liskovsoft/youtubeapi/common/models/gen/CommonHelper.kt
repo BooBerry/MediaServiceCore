@@ -27,6 +27,8 @@ private const val STATUS_STYLE_LIVE = "BADGE_STYLE_TYPE_LIVE_NOW"
 // translated), the style is the same and isn't translated (see MediaItem#getMembersLabel)
 private const val STATUS_STYLE_MEMBERS = MetadataBadge.STYLE_MEMBERS
 private const val LOCKUP_BADGE_STYLE_MEMBERS = "BADGE_MEMBERS_ONLY"
+// A grey badge before the info, e.g. "4K", "New" (see STATUS_STYLE_QUALITY)
+private const val LOCKUP_BADGE_STYLE_DEFAULT = "BADGE_DEFAULT"
 
 ///////////
 
@@ -121,6 +123,8 @@ internal fun VideoItem.getMovingThumbnails() = richThumbnail?.movingThumbnailRen
 // Not the members' badge: the card has its own label for it (see getMembersLabel)
 internal fun VideoItem.getSubTitle() = badges?.firstOrNull { it?.metadataBadgeRenderer?.style != STATUS_STYLE_MEMBERS }?.metadataBadgeRenderer?.label
 internal fun VideoItem.getMembersLabel() = badges?.firstNotNullOfOrNull { it?.metadataBadgeRenderer?.getMembersLabel() }
+// The grey badges before the info, in their order (see MediaItem#getDescBadges)
+internal fun VideoItem.getDescBadges() = badges?.mapNotNull { it?.metadataBadgeRenderer?.takeIf { it.style == STATUS_STYLE_QUALITY }?.label }
 internal fun VideoItem.getLengthText() = lengthText?.getText()
 internal fun VideoItem.getPercentWatched() = thumbnailOverlays?.firstNotNullOfOrNull { it?.thumbnailOverlayResumePlaybackRenderer?.percentDurationWatched }
 internal fun VideoItem.getStartTimeSeconds() = navigationEndpoint?.getStartTimeSeconds()
@@ -235,6 +239,13 @@ internal fun TileItem.getBadgeText() = header?.tileHeaderRenderer?.thumbnailOver
  */
 internal fun TileItem.getMembersLabel() = metadata?.tileMetadataRenderer?.lines?.firstNotNullOfOrNull { line ->
     line?.lineRenderer?.items?.firstNotNullOfOrNull { it?.lineItemRenderer?.badge?.metadataBadgeRenderer?.getMembersLabel() }
+}
+/**
+ * Of any item of any line: "4K" may follow "New" (see MediaItem#getDescBadges)
+ */
+internal fun TileItem.getDescBadges() = metadata?.tileMetadataRenderer?.lines?.flatMap { line ->
+    line?.lineRenderer?.items?.mapNotNull { it?.lineItemRenderer?.badge?.metadataBadgeRenderer?.takeIf { it.style == STATUS_STYLE_QUALITY }?.label }
+        ?: emptyList()
 }
 internal fun TileItem.getVideoId() = onSelectCommand?.getVideoId()
 internal fun TileItem.getPlaylistId() = onSelectCommand?.getPlaylistId() ?: getMenu()?.getPlaylistId()
@@ -354,6 +365,10 @@ internal fun LockupItem.isDateMissing() = getMetadataRows().isNullOrEmpty()
 internal fun LockupItem.getMembersLabel() = getMetadataRows()?.firstNotNullOfOrNull { row ->
     row?.badges?.firstNotNullOfOrNull { it?.badgeViewModel?.takeIf { it.badgeStyle == LOCKUP_BADGE_STYLE_MEMBERS }?.let { it.badgeText ?: "" } }
 }
+// See MediaItem#getDescBadges
+internal fun LockupItem.getDescBadges() = getMetadataRows()?.flatMap { row ->
+    row?.badges?.mapNotNull { it?.badgeViewModel?.takeIf { it.badgeStyle == LOCKUP_BADGE_STYLE_DEFAULT }?.badgeText } ?: emptyList()
+}
 internal fun LockupItem.isShow() = contentType == LOCKUP_CONTENT_TYPE_PODCAST || rendererContext?.getOnTapCommand()?.browseEndpoint?.isShowPage() == true
 // TV search gives mixes as lockups, with the same icon as the tiles of Home
 internal fun LockupItem.isMix() = BADGE_ICON_MIX == getBadge()?.icon?.sources?.firstNotNullOfOrNull { it?.clientResource?.imageName }
@@ -469,6 +484,7 @@ internal fun ItemWrapper.isUpcoming() = getVideoItem()?.isUpcoming() ?: getMusic
 internal fun ItemWrapper.isMovie() = getVideoItem()?.isMovie() ?: getTileItem()?.isMovie() ?: false
 internal fun ItemWrapper.isShow() = getTileItem()?.isShow() ?: getLockupItem()?.isShow() ?: false
 internal fun ItemWrapper.getMembersLabel() = getVideoItem()?.getMembersLabel() ?: getTileItem()?.getMembersLabel() ?: getLockupItem()?.getMembersLabel()
+internal fun ItemWrapper.getDescBadges() = getVideoItem()?.getDescBadges() ?: getTileItem()?.getDescBadges() ?: getLockupItem()?.getDescBadges()
 internal fun ItemWrapper.isMix() = getTileItem()?.isMix() ?: getLockupItem()?.isMix() ?: false
 internal fun ItemWrapper.getSourceId() = getTileItem()?.getSourceId()
 internal fun ItemWrapper.isShorts() = reelItemRenderer != null || shortsLockupViewModel != null || getVideoItem()?.isShorts() ?: getTileItem()?.isShorts()

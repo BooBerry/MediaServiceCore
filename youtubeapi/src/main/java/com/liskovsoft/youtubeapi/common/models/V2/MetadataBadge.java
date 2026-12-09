@@ -4,6 +4,7 @@ import androidx.annotation.Nullable;
 
 import com.liskovsoft.googlecommon.common.converters.jsonpath.JsonPath;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -15,6 +16,10 @@ public class MetadataBadge {
      * first", translated), the style is the same and isn't translated
      */
     public static final String STYLE_MEMBERS = "BADGE_STYLE_TYPE_MEMBERS_ONLY";
+    /**
+     * A grey badge before the info, e.g. "4K", "New", "CC", "360°"
+     */
+    public static final String STYLE_SIMPLE = "BADGE_STYLE_TYPE_SIMPLE";
 
     @JsonPath("$.style")
     private String mStyle;
@@ -46,5 +51,25 @@ public class MetadataBadge {
         }
 
         return null;
+    }
+
+    /**
+     * The labels of the grey badges among them, in their order (see MediaItem#getDescBadges)
+     */
+    @Nullable
+    public static List<String> findSimpleLabels(@Nullable List<MetadataBadge> badges) {
+        if (badges == null) {
+            return null;
+        }
+
+        List<String> result = new ArrayList<>();
+
+        for (MetadataBadge badge : badges) {
+            if (badge != null && STYLE_SIMPLE.equals(badge.mStyle) && badge.mLabel != null) {
+                result.add(badge.mLabel);
+            }
+        }
+
+        return result;
     }
 }

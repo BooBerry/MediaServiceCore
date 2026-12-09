@@ -116,6 +116,13 @@ public class TileItem {
         return mMetadata != null ? mMetadata.getMembersLabel() : null;
     }
 
+    /**
+     * See MediaItem#getDescBadges
+     */
+    public List<String> getDescBadges() {
+        return mMetadata != null ? mMetadata.getDescBadges() : null;
+    }
+
     public String getUserName() {
         return mMetadata != null ? mMetadata.getUserName() : null;
     }

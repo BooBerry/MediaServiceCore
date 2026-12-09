@@ -19,6 +19,8 @@ import com.liskovsoft.youtubeapi.next.v1.models.NextVideo;
 import com.liskovsoft.youtubeapi.common.models.V2.TileItem;
 import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper;
 
+import java.util.List;
+
 public class YouTubeMediaItem implements MediaItem {
     //private static int sId;
     private int mId;
@@ -58,6 +60,7 @@ public class YouTubeMediaItem implements MediaItem {
     private boolean mIsMovie;
     private boolean mIsShow;
     private String mMembersLabel;
+    private List<String> mDescBadges;
     private long mPublishedDate;
     private long mUpdatedDate;
     private String mDescription;
@@ -140,6 +143,7 @@ public class YouTubeMediaItem implements MediaItem {
         video.mIsMovie = item.isMovie();
         video.mIsShow = item.isShow();
         video.mMembersLabel = item.getMembersLabel();
+        video.mDescBadges = item.getDescBadges();
 
         addCommonProps(video);
 
@@ -177,6 +181,7 @@ public class YouTubeMediaItem implements MediaItem {
         video.mFeedbackToken = item.getFeedbackToken();
         video.mClickTrackingParams = item.getClickTrackingParams();
         video.mMembersLabel = item.getMembersLabel();
+        video.mDescBadges = item.getDescBadges();
 
         addCommonProps(video);
 
@@ -420,6 +425,11 @@ public class YouTubeMediaItem implements MediaItem {
     @Override
     public String getMembersLabel() {
         return mMembersLabel;
+    }
+
+    @Override
+    public List<String> getDescBadges() {
+        return mDescBadges;
     }
 
     @Override
