@@ -71,6 +71,10 @@ public class MediaServiceData {
      */
     public static final int CONTENT_SHORTS_HISTORY_ROW = 1 << 26;
     /**
+     * The stations of every section: the live streams YouTube marks "STATION" (see TileItem.isStation). Off by default.
+     */
+    public static final int CONTENT_STATIONS = 1 << 27;
+    /**
      * Hide shorts everywhere, before Gaming, Music, Sports, Live and My videos had their own options
      */
     private static final int CONTENT_SHORTS_ALL_OLD = CONTENT_SHORTS_HOME | CONTENT_SHORTS_SEARCH

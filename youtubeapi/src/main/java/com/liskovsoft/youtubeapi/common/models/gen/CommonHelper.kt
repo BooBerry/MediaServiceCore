@@ -347,6 +347,13 @@ internal fun TileItem.isShorts() = BADGE_STYLE_SHORTS == getBadgeStyle() || TILE
 internal fun TileItem.isShow() = onSelectCommand?.browseEndpoint?.isShowPage() == true || BADGE_ICON_SHOW == getBadgeIconType()
 internal fun TileItem.isMix() = BADGE_ICON_MIX == getBadgeIconType()
 /**
+ * A station: a live stream that plays one video after another without end (e.g. "Station SC", an artist's, or a "24/7" radio), whose
+ * badge is the translated "STATION". A live badge on a stack of thumbnails: a live stream has no stack, and a mix, a playlist or
+ * a show has one without the live badge.
+ */
+internal fun TileItem.isStation() = BADGE_STYLE_LIVE == getBadgeStyle()
+        && header?.tileHeaderRenderer?.thumbnailOverlays?.any { it?.thumbnailOverlayStackingEffectRenderer != null } == true
+/**
  * Where YouTube took the tile from: the same for each tile of a row of Home TV that's on every load (e.g. 198 for "Recently uploaded"),
  * in every language. Field 19, then 3 of the protobuf of its click tracking params.
  */
@@ -394,6 +401,7 @@ internal const val LOCKUP_BADGE_STYLE_LIVE = "THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE
 private const val LOCKUP_CONTENT_TYPE_CHANNEL = "LOCKUP_CONTENT_TYPE_CHANNEL"
 private const val LOCKUP_CONTENT_TYPE_PODCAST = "LOCKUP_CONTENT_TYPE_PODCAST"
 private const val LOCKUP_CONTENT_TYPE_SHORT = "LOCKUP_CONTENT_TYPE_SHORT"
+private const val LOCKUP_CONTENT_TYPE_STATION = "LOCKUP_CONTENT_TYPE_STATION"
 
 internal fun LockupItem.getTitle() = metadata?.lockupMetadataViewModel?.title?.getText()
 internal fun LockupItem.getSubTitle() = YouTubeHelper.createInfo(
@@ -436,6 +444,8 @@ internal fun LockupItem.getDescBadges() = getMetadataRows()?.flatMap { row ->
 internal fun LockupItem.isShow() = contentType == LOCKUP_CONTENT_TYPE_PODCAST || rendererContext?.getOnTapCommand()?.browseEndpoint?.isShowPage() == true
 // TV search gives mixes as lockups, with the same icon as the tiles of Home
 internal fun LockupItem.isMix() = BADGE_ICON_MIX == getBadge()?.icon?.sources?.firstNotNullOfOrNull { it?.clientResource?.imageName }
+// TV search gives stations as lockups of a type of their own (see TileItem.isStation)
+internal fun LockupItem.isStation() = contentType == LOCKUP_CONTENT_TYPE_STATION
 private fun LockupItem.getBadge() = getOverlays()?.firstNotNullOfOrNull { it?.thumbnailOverlayBadgeViewModel?.thumbnailBadges
     ?: it?.thumbnailBottomOverlayViewModel?.badges }?.firstNotNullOfOrNull { it?.thumbnailBadgeViewModel }
 private fun LockupItem.getOverlays() = getThumbnailView()?.overlays
@@ -550,6 +560,7 @@ internal fun ItemWrapper.isShow() = getTileItem()?.isShow() ?: getLockupItem()?.
 internal fun ItemWrapper.getMembersLabel() = getVideoItem()?.getMembersLabel() ?: getTileItem()?.getMembersLabel() ?: getLockupItem()?.getMembersLabel()
 internal fun ItemWrapper.getDescBadges() = getVideoItem()?.getDescBadges() ?: getTileItem()?.getDescBadges() ?: getLockupItem()?.getDescBadges()
 internal fun ItemWrapper.isMix() = getTileItem()?.isMix() ?: getLockupItem()?.isMix() ?: false
+internal fun ItemWrapper.isStation() = getTileItem()?.isStation() ?: getLockupItem()?.isStation() ?: false
 internal fun ItemWrapper.getSourceId() = getTileItem()?.getSourceId()
 internal fun ItemWrapper.isShorts() = reelItemRenderer != null || shortsLockupViewModel != null || getVideoItem()?.isShorts() ?: getTileItem()?.isShorts()
     ?: getLockupItem()?.isShorts() ?: false

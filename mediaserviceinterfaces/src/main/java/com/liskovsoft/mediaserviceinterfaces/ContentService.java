@@ -67,8 +67,8 @@ public interface ContentService {
      */
     Observable<List<String>> getChannelNamesObserve(String query);
     /**
-     * The channels a signed-out channel search for the name finds (the first page), as {@link #getChannelNamesObserve}.
-     * An error when the search failed.
+     * The channels a signed-out channel search for the name finds (the first page), each with its name, id and avatar. Kept out of
+     * every search history.
      */
     Observable<List<MediaItem>> getChannelsByNameObserve(String name);
     Observable<MediaGroup> getSubscriptionsObserve();
