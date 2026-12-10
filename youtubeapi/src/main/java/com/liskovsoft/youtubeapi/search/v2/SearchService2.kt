@@ -4,12 +4,15 @@ import android.net.Uri
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper
 import com.liskovsoft.googlecommon.common.locale.LocaleManager
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
+import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.mediaserviceinterfaces.data.SearchOptions
 import com.liskovsoft.sharedutils.mylogger.Log
 import com.liskovsoft.youtubeapi.app.AppService
+import com.liskovsoft.youtubeapi.common.models.gen.ItemWrapper
 import com.liskovsoft.youtubeapi.common.models.gen.getChannelName
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.SearchContinuationMediaGroup
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.SearchSectionMediaGroup
+import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.WrapperMediaItem
 import com.liskovsoft.youtubeapi.next.v2.gen.WatchNextResultContinuation
 import com.liskovsoft.youtubeapi.search.SearchApiHelper
 import com.liskovsoft.youtubeapi.search.v2.gen.SearchResult
@@ -54,6 +57,23 @@ internal open class SearchService2 {
      * @return null when the search failed
      */
     fun getChannelNames(query: String?): List<String>? {
+        return getChannelSearchItems(query)?.mapNotNull { it.getChannelName() }
+    }
+
+    /**
+     * The channels a channel search finds (the first page), each with its name, id and avatar.<br/>
+     * Signed out, as [getChannelNames].
+     * @return null when the search failed
+     */
+    fun getChannels(query: String?): List<MediaItem>? {
+        return getChannelSearchItems(query)?.filter { it.getChannelName() != null }?.map { WrapperMediaItem(it) }
+    }
+
+    /**
+     * The items of the first page of a signed-out channel search
+     * @return null when the search failed
+     */
+    private fun getChannelSearchItems(query: String?): List<ItemWrapper>? {
         val wrapper: Call<SearchResult?> =
             mSearchApi.getSearchResult(SearchApiHelper.getSearchQuery(query, SearchOptions.TYPE_CHANNEL), mAppService.visitorData)
         val searchResult = RetrofitHelper.get(wrapper, false)
@@ -63,7 +83,7 @@ internal open class SearchService2 {
             return null
         }
 
-        return searchResult.getSections()?.flatMap { it?.itemWrappers ?: emptyList() }?.mapNotNull { it?.getChannelName() } ?: emptyList()
+        return searchResult.getSections()?.flatMap { it?.itemWrappers ?: emptyList() }?.filterNotNull() ?: emptyList()
     }
 
     /**

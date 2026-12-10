@@ -66,6 +66,11 @@ public interface ContentService {
      * The names of the channels a signed-out channel search finds (the first page). Kept out of every search history.
      */
     Observable<List<String>> getChannelNamesObserve(String query);
+    /**
+     * The channels a signed-out channel search for the name finds (the first page), each with its name, id and avatar. Kept out of
+     * every search history.
+     */
+    Observable<List<MediaItem>> getChannelsByNameObserve(String name);
     Observable<MediaGroup> getSubscriptionsObserve();
     /**
      * See {@link #getChannelFeed(String...)}
