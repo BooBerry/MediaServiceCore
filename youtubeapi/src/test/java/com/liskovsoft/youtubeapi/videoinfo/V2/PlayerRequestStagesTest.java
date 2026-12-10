@@ -21,7 +21,6 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -75,9 +74,11 @@ public class PlayerRequestStagesTest {
         assertEquals("parse", parse.name);
         assertEquals(request.depth + 1, body.depth);
         assertEquals(request.depth + 1, parse.depth);
-        // The body's size, read before the parse, both within the request
+        // The body's size, read before the parse, both within the request. The parse says where its time went: its document's tree,
+        // the parts of it written out and parsed again for the classes of fields, and the fields' paths read (NBFFQG45: 100-110 KB
+        // took 0.8-1.0 s)
         assertEquals("3 KB", body.detail);
-        assertNull(parse.detail);
+        assertTrue(parse.detail, parse.detail.matches("document \\d+ ms, \\d+ parts \\d+ ms \\(\\d+ KB\\), \\d+ paths \\d+ ms \\(\\d+ missing\\)"));
         assertTrue(body.endMs <= parse.startMs);
         assertTrue(request.startMs < body.startMs);
         assertTrue(parse.endMs < request.endMs);

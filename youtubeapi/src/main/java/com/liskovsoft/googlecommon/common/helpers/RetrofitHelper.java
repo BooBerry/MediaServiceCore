@@ -165,9 +165,14 @@ public class RetrofitHelper {
         sConnectException.remove();
         sErrorCode.remove();
         sHost.remove();
+        // A /next it makes is recorded (see NextExchanges): its response, or why none came
+        Object outerExchange = NextExchanges.begin();
+        Response<T> answered = null;
+        Throwable failure = null;
 
         try {
             Response<T> response = wrapper.execute();
+            answered = response;
 
             if (response != null) {
                 // The one that answered, after any redirect
@@ -185,6 +190,7 @@ public class RetrofitHelper {
             sConnectException.set(e);
             HttpUrl url = urlOf(wrapper);
             sHost.set(url != null ? url.host() : null);
+            failure = url != null ? new IllegalStateException(e + ", request to " + url, e) : e;
         } catch (IOException e) {
             // SocketException - no internet
             // InterruptedIOException - Thread interrupted. Thread died!!
@@ -194,7 +200,14 @@ public class RetrofitHelper {
 
             // notify caller about network condition. With its URL, as OkHttpManager's: what the user is told names the host (see
             // ConnectionErrors#describeWithHost), e.g. "timed out (www.youtube.com)"
-            throw url != null ? new IllegalStateException(e + ", request to " + url, e) : new IllegalStateException(e);
+            IllegalStateException thrown = url != null ? new IllegalStateException(e + ", request to " + url, e) : new IllegalStateException(e);
+            failure = thrown;
+            throw thrown;
+        } catch (RuntimeException e) {
+            failure = e;
+            throw e;
+        } finally {
+            NextExchanges.end(outerExchange, answered, failure);
         }
 
         return null;

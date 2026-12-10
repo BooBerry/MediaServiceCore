@@ -1,5 +1,6 @@
 package com.liskovsoft.youtubeapi.next.v2
 
+import com.liskovsoft.googlecommon.common.helpers.NextExchanges
 import com.liskovsoft.mediaserviceinterfaces.data.DislikeData
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
@@ -40,7 +41,9 @@ internal open class WatchNextService {
     }
 
     open fun getMetadata(videoId: String?, playlistId: String?, playlistIndex: Int, playlistParams: String?): MediaItemMetadata? {
-        val watchNext = getWatchNext(videoId, playlistId, playlistIndex, playlistParams) ?: return null
+        val watchNext = NextExchanges.purpose(NextExchanges.PURPOSE_METADATA, videoId) {
+            getWatchNext(videoId, playlistId, playlistIndex, playlistParams)
+        } ?: return null
 
         if (videoId == null && watchNext.isEmpty()) {
             return null
@@ -71,10 +74,14 @@ internal open class WatchNextService {
     fun continueGroup(mediaGroup: MediaGroup?): MediaGroup? {
         val nextKey = YouTubeHelper.extractNextKey(mediaGroup) ?: return null
 
-        var continuation = continueWatchNext(BrowseApiHelper.getContinuationQuery(nextKey))
+        var continuation = NextExchanges.purpose(NextExchanges.PURPOSE_SUGGESTIONS) {
+            continueWatchNext(BrowseApiHelper.getContinuationQuery(nextKey))
+        }
 
         if (continuation == null || continuation.isEmpty()) {
-            continuation = continueWatchNext(BrowseApiHelper.getContinuationQuery(nextKey), false)
+            continuation = NextExchanges.purpose(NextExchanges.PURPOSE_SUGGESTIONS) {
+                continueWatchNext(BrowseApiHelper.getContinuationQuery(nextKey), false)
+            }
         }
 
         return SuggestionsGroup.from(continuation, mediaGroup)
@@ -112,7 +119,9 @@ internal open class WatchNextService {
             return null
         }
 
-        val watchNext = getWatchNext(videoId, null, 0, null) ?: return null
+        val watchNext = NextExchanges.purpose(NextExchanges.PURPOSE_CHANNEL_HANDLES, videoId) {
+            getWatchNext(videoId, null, 0, null)
+        } ?: return null
 
         return MediaItemMetadataImpl(watchNext).channelHandles.takeIf { it.isNotEmpty() }
     }

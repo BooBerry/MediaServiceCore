@@ -9,4 +9,13 @@ public interface CommentGroup {
     List<CommentItem> getComments();
     @Nullable
     String getNextCommentsKey();
+
+    /**
+     * Of an answer with no comment in it: what it lacked, e.g. "no itemSectionContinuation", "20 items, none a comment". Null when it has
+     * some, or when not known.
+     */
+    @Nullable
+    default String getEmptyReason() {
+        return null;
+    }
 }
