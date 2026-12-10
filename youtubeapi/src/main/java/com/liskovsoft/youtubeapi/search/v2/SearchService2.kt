@@ -4,6 +4,7 @@ import android.net.Uri
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper
 import com.liskovsoft.googlecommon.common.locale.LocaleManager
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
+import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.mediaserviceinterfaces.data.SearchOptions
 import com.liskovsoft.sharedutils.mylogger.Log
 import com.liskovsoft.youtubeapi.app.AppService
@@ -14,6 +15,7 @@ import com.liskovsoft.youtubeapi.next.v2.gen.WatchNextResultContinuation
 import com.liskovsoft.youtubeapi.search.SearchApiHelper
 import com.liskovsoft.youtubeapi.search.v2.gen.SearchResult
 import com.liskovsoft.youtubeapi.search.v2.gen.SearchTags
+import com.liskovsoft.youtubeapi.search.v2.gen.getChannels
 import com.liskovsoft.youtubeapi.search.v2.gen.getSections
 import retrofit2.Call
 import java.util.concurrent.ConcurrentHashMap
@@ -64,6 +66,23 @@ internal open class SearchService2 {
         }
 
         return searchResult.getSections()?.flatMap { it?.itemWrappers ?: emptyList() }?.mapNotNull { it?.getChannelName() } ?: emptyList()
+    }
+
+    /**
+     * The channels a channel search finds (the first page), signed out as [getChannelNames]
+     * @return null when the search failed
+     */
+    fun getChannelsByName(name: String?): List<MediaItem>? {
+        val wrapper: Call<SearchResult?> =
+            mSearchApi.getSearchResult(SearchApiHelper.getSearchQuery(name, SearchOptions.TYPE_CHANNEL), mAppService.visitorData)
+        val searchResult = RetrofitHelper.get(wrapper, false)
+
+        if (searchResult == null) {
+            Log.e(TAG, "Empty channel search result for text %s", name)
+            return null
+        }
+
+        return searchResult.getChannels()
     }
 
     /**

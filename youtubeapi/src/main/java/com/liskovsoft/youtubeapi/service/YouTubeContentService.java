@@ -102,6 +102,11 @@ class YouTubeContentService implements ContentService {
     }
 
     @Override
+    public Observable<List<MediaItem>> getChannelsByNameObserve(String name) {
+        return RxHelper.fromCallable(() -> getSearchService2().getChannelsByName(name));
+    }
+
+    @Override
     public MediaGroup getSubscriptions() {
         Log.d(TAG, "Getting subscriptions...");
 
