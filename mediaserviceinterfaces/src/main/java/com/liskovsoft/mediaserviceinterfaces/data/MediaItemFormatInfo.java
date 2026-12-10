@@ -8,7 +8,16 @@ import java.util.List;
 public interface MediaItemFormatInfo extends FormatInfoProvision {
     List<MediaFormat> getAdaptiveFormats();
     List<MediaFormat> getUrlFormats();
+    /**
+     * Null when the client's answer had no captions at all (e.g. TV's for a video with styled captions, see
+     * MediaItemService#getSubtitlesObserve)
+     */
     List<MediaSubtitle> getSubtitles();
+    /**
+     * Ones asked of another client (see MediaItemService#getSubtitlesObserve) in place of the client's, which had none: the player
+     * opens them as it does the client's own. Null for the client's again.
+     */
+    void setSubtitles(List<MediaSubtitle> subtitles);
     String getHlsManifestUrl();
     String getDashManifestUrl();
     // video metadata

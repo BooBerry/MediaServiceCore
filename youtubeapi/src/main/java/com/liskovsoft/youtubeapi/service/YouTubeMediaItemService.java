@@ -18,6 +18,7 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaItem;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemStoryboard;
+import com.liskovsoft.mediaserviceinterfaces.data.MediaSubtitle;
 import com.liskovsoft.mediaserviceinterfaces.data.PlaylistInfo;
 import com.liskovsoft.mediaserviceinterfaces.data.SponsorSegment;
 import com.liskovsoft.mediaserviceinterfaces.data.VideoCategory;
@@ -47,11 +48,13 @@ import com.liskovsoft.youtubeapi.playlist.PlaylistServiceWrapper;
 import com.liskovsoft.youtubeapi.playlistgroups.PlaylistFile;
 import com.liskovsoft.youtubeapi.playlistgroups.PlaylistGroupServiceImpl;
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItem;
+import com.liskovsoft.youtubeapi.service.data.YouTubeMediaSubtitle;
 import com.liskovsoft.youtubeapi.service.data.YouTubeSponsorSegment;
 import com.liskovsoft.youtubeapi.service.internal.FormatInfoWrapper;
 import com.liskovsoft.youtubeapi.track.TrackingService;
 import com.liskovsoft.youtubeapi.utils.UtilsService;
 import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService;
+import com.liskovsoft.youtubeapi.videoinfo.models.CaptionTrack;
 
 import io.reactivex.Observable;
 
@@ -645,6 +648,20 @@ public class YouTubeMediaItemService implements MediaItemService {
     @Override
     public Observable<List<EndScreenItem>> getEndScreenObserve(String videoId) {
         return RxHelper.fromCallable(() -> new ArrayList<>(getVideoInfoService().getEndScreen(videoId)));
+    }
+
+    @Override
+    public Observable<List<MediaSubtitle>> getSubtitlesObserve(String videoId) {
+        return RxHelper.fromCallable(() -> {
+            List<MediaSubtitle> subtitles = new ArrayList<>();
+
+            // Fails when it isn't known whether there are any (see VideoInfoService#getCaptionTracks): not taken for none
+            for (CaptionTrack track : getVideoInfoService().getCaptionTracks(videoId)) {
+                subtitles.add(YouTubeMediaSubtitle.from(track));
+            }
+
+            return subtitles;
+        });
     }
 
     @Override

@@ -12,6 +12,7 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaItem;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemStoryboard;
+import com.liskovsoft.mediaserviceinterfaces.data.MediaSubtitle;
 import com.liskovsoft.mediaserviceinterfaces.data.SponsorSegment;
 import com.liskovsoft.mediaserviceinterfaces.data.VideoCategory;
 import com.liskovsoft.mediaserviceinterfaces.data.VideoChannel;
@@ -118,6 +119,12 @@ public interface MediaItemService {
      * it. Empty when the video has none.
      */
     Observable<List<EndScreenItem>> getEndScreenObserve(String videoId);
+    /**
+     * The subtitles of a video whose format info had none at all (see MediaItemFormatInfo#getSubtitles), asked of another client:
+     * TV's answer leaves them out for some videos (e.g. ones with styled captions). Empty when that client has none either. Fails
+     * when that isn't known (its request failed, or its answer was unplayable).
+     */
+    Observable<List<MediaSubtitle>> getSubtitlesObserve(String videoId);
     /**
      * The cards the creator put partway through the video (see InfoCardItem), in no particular order. Empty when it has none.
      */

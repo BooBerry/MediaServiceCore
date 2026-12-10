@@ -219,6 +219,12 @@ private const val TAB_ICON_PLAYLISTS = "PLAYLISTS"
 private const val TAB_ICON_RELEASES = "ALBUM"
 private const val TAB_ICON_COURSES = "COURSE"
 
+// The icon before a card's views or viewers ("182K", "7.2K watching"), since Dec 2026 (see getViewCountText)
+private const val ICON_VIEWS = "PLAY_ARROW_OUTLINED"
+// An item between the parts of a card's line before Dec 2026. Since then it's a blank one.
+private const val LINE_BULLET = "•"
+private val WHITESPACE = Regex("[\\s\\u00A0]+")
+
 internal fun TileItem.getTitle() = metadata?.tileMetadataRenderer?.title?.getText()
     ?: header?.tileHeaderRenderer?.thumbnailOverlays?.firstNotNullOfOrNull { it?.tileMetadataRenderer?.title?.getText() }
     ?: header?.trackTileHeaderRenderer?.title?.getText()
@@ -243,10 +249,68 @@ internal fun TileItem.getPercentWatched() = header?.tileHeaderRenderer?.thumbnai
 internal fun TileItem.getStartTimeSeconds() = onSelectCommand?.getStartTimeSeconds()
 internal fun TileItem.getUserName() = null
 internal fun TileItem.getPublishedTime() = null
+/**
+ * The parts of the card's lines between bullets, as YouTube had them until Dec 2026: "FORMULA 1 • 182K views • 6 hours ago".<br/>
+ * Now a card has one line, its parts between blank items, and the words are only in the labels: "FORMULA 1", the views' icon,
+ * "182K" ("182 thousand views"), "6h ago" ("6 hours ago"; "4y ago" is "Streamed 4 years ago"). The app reads the parts (the
+ * channel before the first bullet, the age for the Hide content setting, "Streamed"), so the words come back from the labels.
+ * The lines before it (the channel, then "286K views", "•", "6 months ago") stay as they are.
+ */
 internal fun TileItem.getViewCountText() =
-    YouTubeHelper.createInfo(*metadata?.tileMetadataRenderer?.lines?.map {
-        ServiceHelper.combineItems(" ", *it?.lineRenderer?.items?.map { it?.lineItemRenderer?.text }?.toTypedArray() ?: emptyArray())
-    }?.toTypedArray() ?: emptyArray())
+    YouTubeHelper.createInfo(*metadata?.tileMetadataRenderer?.lines?.flatMap { it?.getParts().orEmpty() }?.toTypedArray() ?: emptyArray())
+
+private fun TileMetadataRenderer.Line.getParts(): List<CharSequence> {
+    val items = lineRenderer?.items?.mapNotNull { it?.lineItemRenderer } ?: return emptyList()
+    // Blank items between the parts: the texts are short, the labels have the words
+    val isCompact = items.any { it.text?.getText()?.let { text -> text.isNotEmpty() && text.isBlank() } == true }
+    val parts = mutableListOf<CharSequence>()
+    val words = mutableListOf<CharSequence>()
+    var isViews = false
+
+    fun endPart() {
+        ServiceHelper.combineItems(" ", *words.toTypedArray())?.let { parts.add(it) }
+        words.clear()
+    }
+
+    for (item in items) {
+        item.icon?.let { isViews = it.iconType == ICON_VIEWS }
+        val text = item.text ?: continue // a badge (e.g. "New") or an icon alone
+        val value = text.getText()?.takeIf { it.isNotEmpty() } ?: continue // e.g. no runs
+
+        if (value.isBlank() || value.trim() == LINE_BULLET) {
+            endPart()
+        } else {
+            words.add(text.getFullText(isViews, isCompact))
+            isViews = false
+        }
+    }
+
+    endPart()
+
+    return parts
+}
+
+/**
+ * The views keep their number as shown with the word of the label ("182K" and "182 thousand views" are "182K views"). In the compact
+ * line the other texts are their labels ("6h ago" is "6 hours ago").
+ */
+private fun TextItem.getFullText(isViews: Boolean, isCompact: Boolean): CharSequence {
+    val text = getText() ?: ""
+    val label = getAccessibilityLabel()?.trim()?.takeIf { it.isNotEmpty() && it != text } ?: return text
+
+    if (!isViews) {
+        return if (isCompact) label else text
+    }
+
+    val word = label.split(WHITESPACE).last()
+
+    return when {
+        word == label || word.any { it.isDigit() } -> label // no word after the number (e.g. "18万次观看", "조회수 18만회")
+        text.endsWith(word) -> text // "96K views", "7.2K watching"
+        else -> "$text $word"
+    }
+}
+
 internal fun TileItem.getUpcomingEventText() = null
 internal fun TileItem.getThumbnails() = header?.tileHeaderRenderer?.thumbnail ?: header?.trackTileHeaderRenderer?.thumbnail
 internal fun TileItem.getMovingThumbnails() = header?.tileHeaderRenderer?.let { it.movingThumbnail ?: it.onFocusThumbnail }

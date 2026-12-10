@@ -45,6 +45,10 @@ import retrofit2.Response;
 public class VideoInfoService extends VideoInfoServiceBase {
     private static final String TAG = VideoInfoService.class.getSimpleName();
     private static final AppClient IOS_CLIENT = AppClient.VISIONOS;
+    /**
+     * Asked for the subtitles of a video whose client's answer had none (see getCaptionTracks)
+     */
+    public static final AppClient SUBTITLES_CLIENT = AppClient.VISIONOS;
     private static final AppClient TV_CLIENT = AppClient.TV_DOWNGRADED;
     private static final AppClient WEB_CLIENT = AppClient.WEB_EMBED;
     private static VideoInfoService sInstance;
@@ -917,6 +921,39 @@ public class VideoInfoService extends VideoInfoServiceBase {
     }
 
     /**
+     * The subtitles of a video whose client's answer had no captions at all, asked of VISIONOS without the account. TV leaves them
+     * out for some videos: UyZ2OXwtpI0's English and Japanese styled captions (#174), which WEB, MWEB, ANDROID, iOS and VISIONOS
+     * listed, were in neither TV's answer, signed in, nor TVHTML5_SIMPLY's or ANDROID_VR's, while each of them listed dQw4w9WgXcQ's
+     * (2026-12-09). VISIONOS needs no poToken and no player script, which WEB's answer did. Its caption URLs are signed apart from
+     * the streams: TV's streams play with them.
+     *
+     * @return with the translations to the full list of languages (see applyTranslationLanguagesFix), empty when VISIONOS has none
+     * either
+     * @throws IllegalStateException when VISIONOS didn't answer, e.g. "fromNullable result is null: HTTP 429 (www.youtube.com)", or
+     * its answer was unplayable (e.g. its bot check): whether the video has any isn't known, it's asked again on its next load
+     */
+    public List<CaptionTrack> getCaptionTracks(String videoId) {
+        VideoInfo info = getVideoInfo(SUBTITLES_CLIENT, videoId, null);
+
+        if (info == null) {
+            throw new IllegalStateException(RxHelper.NULL_RESULT + ": " + RetrofitHelper.takeNoAnswerReason());
+        }
+
+        if (info.isUnplayable()) {
+            throw new IllegalStateException(RxHelper.NULL_RESULT + ": " + SUBTITLES_CLIENT + " " + info.getPlayabilityStatusName() + " "
+                    + info.getPlayabilityStatus());
+        }
+
+        if (!info.hasSubtitles()) {
+            return new ArrayList<>();
+        }
+
+        applyTranslationLanguagesFix(info, videoId);
+
+        return info.getCaptionTracks();
+    }
+
+    /**
      * @return whether the video's request got them
      */
     private boolean fetchTranslationLanguages(String videoId) {
@@ -1178,36 +1215,44 @@ public class VideoInfoService extends VideoInfoServiceBase {
             }
         }
 
-        // TV and others has a limited number of auto generated subtitles
-        if (needMoreSubtitles(result)) {
-            Log.d(TAG, "Enable full list of auto generated subtitles...");
+        applyTranslationLanguagesFix(result, videoId);
 
-            if (!hasTranslationLanguages()) {
-                // None kept (e.g. the first run): this run's check is waited for, started now when the fetch didn't start it ahead, for
-                // TRANSLATION_LANGUAGES_WAIT_MS at most. Whether the user has subtitles on isn't known here.
-                FutureTask<Void> check = checkTranslationLanguages(videoId, null);
-                // "warm-up" while the warm-up runs the check: the stage waits for it, its stages are shown under it (see FetchStages)
-                String warmUp = FormatInfoWrapper.warmUpDetail(FormatInfoWrapper.WARM_UP_LANGUAGES, null);
-                FetchStages.Span span = FetchStages.begin("subtitles");
-                boolean isDone = true;
+        mUseAuth = oldUseAuth;
+    }
 
-                try {
-                    isDone = awaitCheck(check, TRANSLATION_LANGUAGES_WAIT_MS);
-                } finally {
-                    String detail = isDone ? AppClient.WEB_DUMMY.name()
-                            : AppClient.WEB_DUMMY.name() + ", " + NOT_WAITED_FOR + " past " + TRANSLATION_LANGUAGES_WAIT_MS + " ms";
-                    span.end(warmUp != null ? detail + ", " + warmUp : detail);
-                }
-            }
+    /**
+     * TV and others have a limited number of languages to translate the subtitles to: the full list (see checkTranslationLanguages)
+     */
+    private void applyTranslationLanguagesFix(VideoInfo result, String videoId) {
+        if (!needMoreSubtitles(result)) {
+            return;
+        }
 
-            List<TranslationLanguage> languages = mCachedTranslationLanguages;
+        Log.d(TAG, "Enable full list of auto generated subtitles...");
 
-            if (languages != null) {
-                result.setTranslationLanguages(languages);
+        if (!hasTranslationLanguages()) {
+            // None kept (e.g. the first run): this run's check is waited for, started now when the fetch didn't start it ahead, for
+            // TRANSLATION_LANGUAGES_WAIT_MS at most. Whether the user has subtitles on isn't known here.
+            FutureTask<Void> check = checkTranslationLanguages(videoId, null);
+            // "warm-up" while the warm-up runs the check: the stage waits for it, its stages are shown under it (see FetchStages)
+            String warmUp = FormatInfoWrapper.warmUpDetail(FormatInfoWrapper.WARM_UP_LANGUAGES, null);
+            FetchStages.Span span = FetchStages.begin("subtitles");
+            boolean isDone = true;
+
+            try {
+                isDone = awaitCheck(check, TRANSLATION_LANGUAGES_WAIT_MS);
+            } finally {
+                String detail = isDone ? AppClient.WEB_DUMMY.name()
+                        : AppClient.WEB_DUMMY.name() + ", " + NOT_WAITED_FOR + " past " + TRANSLATION_LANGUAGES_WAIT_MS + " ms";
+                span.end(warmUp != null ? detail + ", " + warmUp : detail);
             }
         }
 
-        mUseAuth = oldUseAuth;
+        List<TranslationLanguage> languages = mCachedTranslationLanguages;
+
+        if (languages != null) {
+            result.setTranslationLanguages(languages);
+        }
     }
 
     /**
