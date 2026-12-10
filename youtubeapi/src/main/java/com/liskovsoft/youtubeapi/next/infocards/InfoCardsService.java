@@ -1,5 +1,6 @@
 package com.liskovsoft.youtubeapi.next.infocards;
 
+import com.liskovsoft.googlecommon.common.helpers.NextExchanges;
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
 import com.liskovsoft.youtubeapi.common.helpers.AppClient;
 import com.liskovsoft.youtubeapi.common.helpers.PostDataType;
@@ -41,7 +42,15 @@ public class InfoCardsService {
                 .build();
         Call<InfoCardsResult> wrapper = mInfoCardsApi.getInfoCards(query, CLIENT.getUserAgent(), CLIENT.getInnerTubeName(),
                 CLIENT.getClientVersion());
-        InfoCardsResult result = RetrofitHelper.get(wrapper, false);
+        InfoCardsResult result;
+
+        try {
+            result = NextExchanges.withPurpose(NextExchanges.PURPOSE_INFO_CARDS, videoId, () -> RetrofitHelper.get(wrapper, false));
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
 
         return result != null ? result.getCards() : new ArrayList<>();
     }

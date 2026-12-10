@@ -1,5 +1,7 @@
 package com.liskovsoft.googlecommon.common.converters.jsonpath.typeadapter;
 
+import androidx.annotation.Nullable;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
@@ -74,8 +76,15 @@ public class JsonPathTypeAdapter<T> {
             }
         }
 
-        final String content = jsonContent;
-        T result = FetchStages.time(STAGE_PARSE, null, () -> (T) readType(getGenericType(), content));
+        ParseCost cost = new ParseCost();
+        FetchStages.Span parseSpan = FetchStages.begin(STAGE_PARSE);
+        T result = null;
+
+        try {
+            result = (T) readType(getGenericType(), jsonContent, cost);
+        } finally {
+            parseSpan.end(cost.describe());
+        }
 
         //if (result == null) {
         //    // Dump root object
@@ -96,7 +105,75 @@ public class JsonPathTypeAdapter<T> {
         return mType;
     }
 
-    private Object readType(Class<?> type, String jsonContent) {
+    /**
+     * Where a parse's time went (see read): its document's tree made, and the parts of it each written out again and parsed again for
+     * the class of a field (see processField). The rest is the fields' paths read and set. A TV player answer of 100-110 KB took
+     * 0.8-1.0 s to parse on an Amlogic box, 20-33 KB 0.1-0.3 s (NBFFQG45).
+     */
+    private static final class ParseCost {
+        long documentNs = -1;
+        int parts;
+        long partChars;
+        long partsNs;
+        /**
+         * The fields' paths read, the ones not there (each a PathNotFoundException thrown), and the time the reads took
+         */
+        int paths;
+        int missing;
+        long pathsNs;
+
+        void onParsed(long tookNs) {
+            if (documentNs < 0) {
+                documentNs = tookNs;
+            } else {
+                partsNs += tookNs;
+            }
+        }
+
+        /**
+         * E.g. "document 120 ms, 230 parts 410 ms (310 KB), 900 paths 300 ms (520 missing)": the rest of the parse's time is the
+         * fields' classes made and set. Null for nothing parsed.
+         */
+        @Nullable
+        String describe() {
+            if (documentNs < 0) {
+                return null;
+            }
+
+            StringBuilder result = new StringBuilder("document ").append(toMs(documentNs)).append(" ms");
+
+            if (parts > 0) {
+                result.append(", ").append(parts).append(" parts ").append(toMs(partsNs)).append(" ms (")
+                        .append(FetchStages.formatBytes(partChars)).append(")");
+            }
+
+            if (paths > 0) {
+                result.append(", ").append(paths).append(" paths ").append(toMs(pathsNs)).append(" ms (").append(missing)
+                        .append(" missing)");
+            }
+
+            return result.toString();
+        }
+
+        private static long toMs(long ns) {
+            return Math.round(ns / 1_000_000.0);
+        }
+    }
+
+    /**
+     * A part of the document, written out again to be parsed as the class of a field (see readType)
+     */
+    private static String writeOut(Object jsonVal, ParseCost cost) {
+        long startNs = System.nanoTime();
+        String part = jsonVal.toString();
+        cost.parts++;
+        cost.partChars += part.length();
+        cost.partsNs += System.nanoTime() - startNs;
+
+        return part;
+    }
+
+    private Object readType(Class<?> type, String jsonContent, ParseCost cost) {
         if (type == null || jsonContent == null) {
             return null;
         }
@@ -108,12 +185,14 @@ public class JsonPathTypeAdapter<T> {
             Constructor<?> constructor = type.getConstructor();
             obj = constructor.newInstance();
 
+            long parseStartNs = System.nanoTime();
             DocumentContext parser = mParser.parse(jsonContent);
+            cost.onParsed(System.nanoTime() - parseStartNs);
 
             List<Field> fields = ReflectionHelper.getAllFields(type);
 
             for (Field field : fields) {
-                boolean result = processField(field, obj, type, parser);
+                boolean result = processField(field, obj, type, parser, cost);
 
                 // At least one field is set
                 if (result) {
@@ -127,7 +206,7 @@ public class JsonPathTypeAdapter<T> {
         return done ? obj : null;
     }
 
-    private boolean processField(Field field, Object obj, Class<?> type, DocumentContext parser) {
+    private boolean processField(Field field, Object obj, Class<?> type, DocumentContext parser, ParseCost cost) {
         //Log.d(TAG, "Processing on thread: %s", Thread.currentThread().getName());
 
         boolean done = false;
@@ -141,10 +220,16 @@ public class JsonPathTypeAdapter<T> {
         Object jsonVal = null;
 
         for (String path : jsonPath) {
+            long readStartNs = System.nanoTime();
+            cost.paths++;
+
             try {
                 jsonVal = parser.read(path);
+                cost.pathsNs += System.nanoTime() - readStartNs;
                 break;
             } catch (PathNotFoundException e) {
+                cost.pathsNs += System.nanoTime() - readStartNs;
+                cost.missing++;
                 Log.d(TAG, type.getSimpleName() + ": Path not found: " + path);
             }
         }
@@ -155,7 +240,7 @@ public class JsonPathTypeAdapter<T> {
 
         try {
             if (JsonPathObj.class.isAssignableFrom(field.getType())) {
-                Object val = readType(field.getType(), jsonVal.toString());
+                Object val = readType(field.getType(), writeOut(jsonVal, cost), cost);
                 field.set(obj, val);
             } else if (jsonVal instanceof JsonArray) {
                 List<Object> list = null;
@@ -172,7 +257,7 @@ public class JsonPathTypeAdapter<T> {
                     if (jsonObj instanceof JsonPrimitive) {
                         item = parsePrimitive((JsonPrimitive) jsonObj);
                     } else {
-                        item = readType(myType, jsonObj.toString());
+                        item = readType(myType, writeOut(jsonObj, cost), cost);
                     }
 
                     if (item != null) {
@@ -190,7 +275,7 @@ public class JsonPathTypeAdapter<T> {
 
                 field.set(obj, val);
             } else if (jsonVal instanceof JsonObject) {
-                Object val = readType(field.getType(), jsonVal.toString());
+                Object val = readType(field.getType(), writeOut(jsonVal, cost), cost);
                 field.set(obj, val);
             }
 

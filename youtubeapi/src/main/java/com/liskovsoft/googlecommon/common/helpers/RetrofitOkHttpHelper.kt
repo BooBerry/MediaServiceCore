@@ -1,5 +1,6 @@
 package com.liskovsoft.googlecommon.common.helpers
 
+import android.os.SystemClock
 import com.google.net.cronet.okhttptransport.CronetInterceptor
 import com.liskovsoft.sharedutils.cronet.CronetManager
 import com.liskovsoft.sharedutils.mylogger.Log
@@ -122,7 +123,10 @@ internal object RetrofitOkHttpHelper {
     private val tParamSuffixes = listOf("/browse", "/next", "/reel", "/playlist")
 
     private fun createClient(): OkHttpClient {
-        val builder = OkHttpManager.instance().client.newBuilder()
+        val base = OkHttpManager.instance().client
+        val builder = base.newBuilder()
+        // Each /next as it went (see NextExchanges)
+        builder.eventListenerFactory(NextExchanges.eventListenerFactory(base.eventListenerFactory))
         addCommonHeaders(builder)
         //addCronetInterceptor(builder)
         return builder.build()
@@ -168,7 +172,15 @@ internal object RetrofitOkHttpHelper {
             }
 
             // Retried once, with the header made again
-            val newHeader = getNewHeader(header) ?: return@addInterceptor response
+            NextExchanges.onUnauthorized()
+            val tokenStartMs = SystemClock.elapsedRealtime()
+            val newHeader = getNewHeader(header)
+            NextExchanges.onToken(newHeader != null, SystemClock.elapsedRealtime() - tokenStartMs)
+
+            if (newHeader == null) {
+                return@addInterceptor response
+            }
+
             response.close()
             chain.proceed(authRequest.newBuilder().header("Authorization", newHeader).build())
         }

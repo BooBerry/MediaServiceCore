@@ -207,6 +207,9 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
 
     override fun isLiveContent() = _isLiveContent
 
+    // Only when the answer says so (see MediaItemFormatInfo#isLiveDvrDisabled)
+    override fun isLiveDvrDisabled() = _isLive && videoDetails?.isLiveDvrEnabled == false
+
     override fun containsMedia() = containsDashUrl() || containsHlsUrl() || containsAdaptiveVideoFormats() || containsUrlFormats()
 
     override fun containsSabrFormats() = containsAdaptiveVideoFormats()

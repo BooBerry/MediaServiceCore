@@ -73,6 +73,15 @@ public interface MediaItemFormatInfo extends FormatInfoProvision {
     String getChannelId();
     boolean isLive();
     boolean isLiveContent();
+    /**
+     * A live stream with its DVR turned off (YouTube's "Station" is one). Over SABR, YouTube plays it at one position only, 10 s
+     * behind its head, and answers a request for any other time with that one: eight rewinds of 10 s held the picture for 3.8 s and
+     * played on from the live edge (upstream SmartTube #6597, 2026-12-09). Its format URLs gave every segment asked for, back to 24 h.
+     * False when the answer doesn't say.
+     */
+    default boolean isLiveDvrDisabled() {
+        return false;
+    }
     boolean containsMedia();
     boolean containsSabrFormats();
     boolean containsDashFormats();
