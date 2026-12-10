@@ -659,6 +659,7 @@ internal data class ThumbnailOverlayItem(
     val thumbnailOverlayTimeStatusRenderer: ThumbnailOverlayTimeStatusRenderer?,
     val thumbnailOverlayResumePlaybackRenderer: ThumbnailOverlayResumePlaybackRenderer?,
     val tileMetadataRenderer: TileMetadataRenderer?,
+    val thumbnailOverlayStackingEffectRenderer: ThumbnailOverlayStackingEffectRenderer? = null, // a mix, a playlist, a show, a station
 ) {
     data class ThumbnailOverlayTimeStatusRenderer(
         val text: TextItem?,
@@ -669,6 +670,12 @@ internal data class ThumbnailOverlayItem(
     data class ThumbnailOverlayResumePlaybackRenderer(
         val percentDurationWatched: Int?
     )
+
+    /**
+     * The thumbnails drawn behind the tile's own, as a stack: the tile is more than one video (see TileItem.isStation).
+     * Only whether it's there is read. Its colors aren't fields here: a color YouTube changed from a number would fail the whole response.
+     */
+    class ThumbnailOverlayStackingEffectRenderer
 }
 
 internal data class NotificationPreferenceButton(

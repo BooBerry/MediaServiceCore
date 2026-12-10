@@ -14,7 +14,8 @@ internal abstract class BaseMediaGroup(private val options: MediaGroupOptions): 
         (options.removeLive && it.isLive()) ||
         (options.removeUpcoming && it.isUpcoming()) ||
         (options.removeWatched && (it.getPercentWatched() ?: 0) > 80 && !it.isLive()) ||
-        (options.removeMixes && it.isMix())
+        (options.removeMixes && it.isMix()) ||
+        (options.removeStations && it.isStation())
     }
     // TODO: remove the filter when yt will able to mark shorts longer than one minute
     private val legacyFilter: ((WrapperMediaItem) -> Boolean) = {

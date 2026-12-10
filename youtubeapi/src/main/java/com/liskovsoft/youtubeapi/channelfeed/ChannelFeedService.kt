@@ -6,7 +6,9 @@ import com.liskovsoft.sharedutils.mylogger.Log
 import com.liskovsoft.youtubeapi.browse.v2.BrowseService2
 import com.liskovsoft.youtubeapi.browse.v2.BrowseService2Wrapper
 import com.liskovsoft.youtubeapi.common.models.gen.ItemWrapper
+import com.liskovsoft.youtubeapi.common.models.gen.isStation
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaGroup
+import com.liskovsoft.youtubeapi.service.internal.MediaServiceData
 import com.liskovsoft.youtubeapi.videocategory.PublishedDates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -104,8 +106,15 @@ internal object ChannelFeedService {
 
     private fun <T> readTwice(read: () -> T?): T? = read() ?: read()
 
+    /**
+     * Without the stations when they're hidden (see MediaServiceData.CONTENT_STATIONS): the playlists come as they are, not as a
+     * group that leaves them out (see MediaGroupOptions.removeStations)
+     */
     private fun toItems(items: List<ItemWrapper?>, channelId: String): List<MediaItem> {
-        return items.mapNotNull { if (it != null) ChannelFeedMediaItem(it, channelId) else null }.filter { it.videoId != null && !it.isShorts }
+        val removeStations = MediaServiceData.instance().isContentHidden(MediaServiceData.CONTENT_STATIONS)
+
+        return items.mapNotNull { if (it != null && !(removeStations && it.isStation())) ChannelFeedMediaItem(it, channelId) else null }
+            .filter { it.videoId != null && !it.isShorts }
     }
 
     /**
