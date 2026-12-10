@@ -4,6 +4,7 @@ import com.liskovsoft.googlecommon.common.helpers.ServiceHelper
 import com.liskovsoft.mediaserviceinterfaces.data.MediaFormat
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemStoryboard
+import com.liskovsoft.mediaserviceinterfaces.data.MediaSubtitle
 import com.liskovsoft.sharedutils.helpers.Helpers
 import com.liskovsoft.sharedutils.mylogger.Log
 import com.liskovsoft.sharedutils.querystringparser.UrlQueryString
@@ -169,7 +170,17 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
 
     override fun getUrlFormats() = _legacyFormats
 
-    override fun getSubtitles() = _subtitles
+    /**
+     * Asked of another client (see setSubtitles): null for none
+     */
+    @Volatile
+    private var _setSubtitles: List<MediaSubtitle>? = null
+
+    override fun getSubtitles() = _setSubtitles ?: _subtitles
+
+    override fun setSubtitles(subtitles: List<MediaSubtitle>?) {
+        _setSubtitles = subtitles
+    }
 
     override fun getHlsManifestUrl() = _hlsManifestUrl
 
