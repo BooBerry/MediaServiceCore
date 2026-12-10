@@ -30,6 +30,11 @@ public class VideoDetails {
     private List<Thumbnail> mThumbnails;
     @JsonPath("$.isLowLatencyLiveStream")
     private boolean mIsLowLatencyLiveStream;
+    /**
+     * Of a live stream. Null when the answer doesn't say (e.g. a video's).
+     */
+    @JsonPath("$.isLiveDvrEnabled")
+    private Boolean mIsLiveDvrEnabled;
 
     public String getLengthSeconds() {
         return mLengthSeconds;
@@ -86,5 +91,14 @@ public class VideoDetails {
 
     public boolean isLowLatencyLiveStream() {
         return mIsLowLatencyLiveStream;
+    }
+
+    /**
+     * A live stream with its DVR turned off (YouTube's "Station" is one): YouTube plays it at one position only, behind its head, and
+     * answers a request for any other time with that one, so it can't be rewound (see MediaItemFormatInfo#isLiveDvrDisabled). Only
+     * when the answer says so: one that doesn't say is taken for a stream that can be.
+     */
+    public boolean isLiveDvrDisabled() {
+        return mIsLive && Boolean.FALSE.equals(mIsLiveDvrEnabled);
     }
 }
