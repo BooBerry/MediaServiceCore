@@ -14,6 +14,7 @@ import com.liskovsoft.youtubeapi.playlistgroups.PlaylistItemInfo
 import com.liskovsoft.youtubeapi.service.YouTubeSignInService
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaGroup
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItem
+import java.text.Collator
 
 internal object BrowseService2Wrapper: BrowseService2() {
     override fun getSubscriptions(): MediaGroup? {
@@ -51,7 +52,7 @@ internal object BrowseService2Wrapper: BrowseService2() {
     override fun getSubscribedChannelsByName(): MediaGroup? {
         // Backup channels ones
         // Add each channel on subscribe
-        return getCachedChannels(super.getSubscribedChannelsByName())
+        return getCachedChannels(super.getSubscribedChannelsByName(), byName = true)
     }
 
     override fun getSubscribedChannelsWithIds(): MediaGroup? {
@@ -65,13 +66,21 @@ internal object BrowseService2Wrapper: BrowseService2() {
         return getCachedChannels(super.getSubscribedChannelsByNewContent())
     }
 
-    private fun getCachedChannels(subscribedChannels: MediaGroup?): MediaGroup? {
+    /**
+     * YouTube's channels, or the ones kept on this device when it gives none (e.g. signed out), in the order they were subscribed to,
+     * or by name, as YouTube gives its own for Alphabetically
+     */
+    internal fun getCachedChannels(subscribedChannels: MediaGroup?, byName: Boolean = false): MediaGroup? {
         if (subscribedChannels == null || subscribedChannels.isEmpty) {
             val channelGroup = ChannelGroupServiceImpl.getSubscribedChannelGroup()
 
             return if (channelGroup.isEmpty) null else channelGroup.let {
+                val items = if (byName) Collator.getInstance().let { collator ->
+                    it.items?.sortedWith(Comparator<ItemGroup.Item> { first, second -> collator.compare(first.title ?: "", second.title ?: "") })
+                } else it.items
+
                 YouTubeMediaGroup(MediaGroup.TYPE_CHANNEL_UPLOADS).apply {
-                    mediaItems = it.items?.map {
+                    mediaItems = items?.map {
                         YouTubeMediaItem().apply {
                             title = it.title
                             secondTitle = it.subtitle
