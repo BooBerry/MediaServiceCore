@@ -13,6 +13,10 @@ internal object PlaylistGroupServiceImpl : MediaServicePrefs.ProfileChangeListen
     const val PLAYLIST_GROUP_DATA = "playlist_group_data"
     private lateinit var mPlaylists: MutableList<ItemGroup>
     private var mPersistAction: Disposable? = null
+    /**
+     * One write of the playlists at a time (see persistDataReal), apart from the lock of the playlists
+     */
+    private val mWriteLock = Any()
     @JvmField
     var cachedItem: MediaItem? = null
     /**
@@ -31,21 +35,33 @@ internal object PlaylistGroupServiceImpl : MediaServicePrefs.ProfileChangeListen
         restoreData()
     }
 
+    /**
+     * Each read and edit of the playlists holds the lock of this object, as restoreData and persistDataReal's read do: they're read on
+     * background threads (the playlists' list, a video's playlists, their titles) while a video added to one moves it to the top, and
+     * the list changed under a reader that went through it (see ChannelGroupServiceImpl.getChannelGroups). A block on the object, not
+     * the Synchronized annotation: a JvmStatic function of an object is a static method, and the annotation would lock the class.
+     */
     @JvmStatic
     fun addPlaylistGroup(group: ItemGroup?) {
         if (group == null)
             return
 
-        // Move to the top
-        (group as ItemGroupImpl).onChange = { persistData() }
-        mPlaylists.remove(group)
-        mPlaylists.add(0, group)
+        synchronized(PlaylistGroupServiceImpl) {
+            // Move to the top
+            (group as ItemGroupImpl).onChange = { persistData() }
+            mPlaylists.remove(group)
+            mPlaylists.add(0, group)
+        }
+
         persistData()
     }
 
     @JvmStatic
     fun removePlaylistGroup(group: ItemGroup) {
-        mPlaylists.remove(group)
+        synchronized(PlaylistGroupServiceImpl) {
+            mPlaylists.remove(group)
+        }
+
         persistData()
     }
 
@@ -54,7 +70,7 @@ internal object PlaylistGroupServiceImpl : MediaServicePrefs.ProfileChangeListen
         if (id == null)
             return
 
-        val result = Helpers.removeIf(mPlaylists) { ItemGroupImpl.hasId(it, id) }
+        val result = synchronized(PlaylistGroupServiceImpl) { Helpers.removeIf(mPlaylists) { ItemGroupImpl.hasId(it, id) } }
         if (!result.isNullOrEmpty()) {
             persistData()
         }
@@ -75,9 +91,12 @@ internal object PlaylistGroupServiceImpl : MediaServicePrefs.ProfileChangeListen
             items = items.toMutableList())
     }
 
+    /**
+     * A copy (see addPlaylistGroup)
+     */
     @JvmStatic
     fun getPlaylistGroups(): List<ItemGroup> {
-        return mPlaylists
+        return synchronized(PlaylistGroupServiceImpl) { ArrayList(mPlaylists) }
     }
 
     @JvmStatic
@@ -86,7 +105,9 @@ internal object PlaylistGroupServiceImpl : MediaServicePrefs.ProfileChangeListen
             return null
 
         // Else by an id the playlist had before its id came from its title: a reference made before, here or on another device
-        return mPlaylists.firstOrNull { it.id == id } ?: mPlaylists.firstOrNull { ItemGroupImpl.hasId(it, id) }
+        return synchronized(PlaylistGroupServiceImpl) {
+            mPlaylists.firstOrNull { it.id == id } ?: mPlaylists.firstOrNull { ItemGroupImpl.hasId(it, id) }
+        }
     }
 
     private fun restoreData() {
@@ -99,6 +120,7 @@ internal object PlaylistGroupServiceImpl : MediaServicePrefs.ProfileChangeListen
      * devices of an account has one id, so what refers to it, synced from the other device, finds it. A copy of a YouTube
      * playlist, kept by its YouTube id before, is a playlist of this device (see separated).
      */
+    @Synchronized
     private fun restoreData(data: String?) {
         val split = Helpers.splitData(data)
         val (groups, separated) = separated(Helpers.parseList(split, 0, ItemGroupImpl::fromString))
@@ -154,9 +176,12 @@ internal object PlaylistGroupServiceImpl : MediaServicePrefs.ProfileChangeListen
         mPersistAction = RxHelper.runAsync(::persistDataReal)
     }
 
-    // One write at a time, each taking the groups as they are when it starts: the one that runs last writes the newest
-    @Synchronized
+    // One write at a time, each taking the groups as they are when it starts: the one that runs last writes the newest. The file is
+    // written outside the lock of the playlists (see addPlaylistGroup): a lookup on the main thread doesn't wait for the disk.
     private fun persistDataReal() {
-        MediaServicePrefs.setProfileData(PLAYLIST_GROUP_DATA, Helpers.mergeData(mPlaylists))
+        synchronized(mWriteLock) {
+            val data = synchronized(PlaylistGroupServiceImpl) { Helpers.mergeData(mPlaylists) }
+            MediaServicePrefs.setProfileData(PLAYLIST_GROUP_DATA, data)
+        }
     }
 }
