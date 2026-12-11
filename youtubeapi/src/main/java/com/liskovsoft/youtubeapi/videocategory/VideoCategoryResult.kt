@@ -1,7 +1,8 @@
 package com.liskovsoft.youtubeapi.videocategory
 
 /**
- * The part of the player response that holds the category, the publish date and whether the video is a live stream
+ * The part of the player response that holds the category, the publish date, whether the video is a live stream, its channel's
+ * name and its view count
  */
 internal data class VideoCategoryResult(
     val microformat: Microformat?,
@@ -24,6 +25,8 @@ internal data class VideoCategoryResult(
 
     data class VideoDetails(
         val isLiveContent: Boolean?, // a live stream, live or ended. A premiere isn't one.
-        val isUpcoming: Boolean?
+        val isUpcoming: Boolean?,
+        val author: String? = null, // the channel's name
+        val viewCount: String? = null // a number in a string, e.g. "1234567"
     )
 }

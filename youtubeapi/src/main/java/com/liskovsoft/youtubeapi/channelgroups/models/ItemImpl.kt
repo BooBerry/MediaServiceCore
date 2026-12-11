@@ -6,10 +6,11 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.sharedutils.helpers.DateHelper
 import com.liskovsoft.sharedutils.helpers.Helpers
 import com.liskovsoft.googlecommon.common.helpers.ServiceHelper
+import com.liskovsoft.youtubeapi.videocategory.VideoCategoryService
 
 private const val ITEM_DELIM = "&ci;"
 
-internal data class ItemImpl(
+internal data class ItemImpl @JvmOverloads constructor(
     private val channelId: String? = null,
     private val title: String? = null,
     private val iconUrl: String? = null,
@@ -17,6 +18,15 @@ internal data class ItemImpl(
     private val subtitle: CharSequence? = null,
     private val badge: String? = null,
     private val likeCount: Int = -1,
+    /**
+     * The publish time (ms) of the video, -1 when it isn't known. The age on its card comes from it, not from [subtitle], whose
+     * age (e.g. "2 minutes ago") and view count are the ones of the time it was saved (see PlaylistItemInfo).
+     */
+    val publishedMs: Long = -1,
+    /**
+     * The channel's name, for the card along with the age. Null when it isn't known: the card shows [subtitle] then.
+     */
+    val author: String? = null,
 ): Item {
     override fun getTitle(): String? {
         return title
@@ -47,7 +57,7 @@ internal data class ItemImpl(
     }
 
     override fun toString(): String {
-        return Helpers.merge(ITEM_DELIM, title, iconUrl, channelId, videoId, subtitle, badge, likeCount)
+        return Helpers.merge(ITEM_DELIM, title, iconUrl, channelId, videoId, subtitle, badge, likeCount, publishedMs, author)
     }
 
     override fun equals(other: Any?): Boolean {
@@ -77,24 +87,29 @@ internal data class ItemImpl(
             val subtitle = Helpers.parseStr(split, 4)
             val badge = Helpers.parseStr(split, 5)
             val likeCount = Helpers.parseInt(split, 6, -1)
+            // Saved before they were kept: not there
+            val publishedMs = Helpers.parseLong(split, 7, -1)
+            val author = Helpers.parseStr(split, 8)
 
             if (channelId == null && videoId == null) {
                 return null
             }
 
-            return ItemImpl(channelId, title, groupIconUrl, videoId, subtitle, badge, likeCount)
+            return ItemImpl(channelId, title, groupIconUrl, videoId, subtitle, badge, likeCount, publishedMs, author)
         }
 
         @JvmStatic
         fun fromMetadata(metadata: ItemMetadata): Item {
             val secondTitle = ServiceHelper.createInfo(metadata.channelTitle, DateHelper.toShortDate(metadata.publishedAt, true, true, false))
             val badge = ServiceHelper.convertIsoDurationToHHMMSS(metadata.durationIso)
-            return ItemImpl(metadata.channelId, metadata.title, metadata.cardImageUrl, metadata.videoId, secondTitle, badge)
+            return ItemImpl(metadata.channelId, metadata.title, metadata.cardImageUrl, metadata.videoId, secondTitle, badge,
+                publishedMs = metadata.publishedAt?.let { VideoCategoryService.parseDateMs(it) } ?: -1, author = metadata.channelTitle)
         }
 
         @JvmStatic
         fun fromMediaItem(mediaItem: MediaItem): Item {
-            return ItemImpl(mediaItem.channelId, mediaItem.title, mediaItem.cardImageUrl, mediaItem.videoId, mediaItem.secondTitle, mediaItem.badgeText)
+            return ItemImpl(mediaItem.channelId, mediaItem.title, mediaItem.cardImageUrl, mediaItem.videoId, mediaItem.secondTitle, mediaItem.badgeText,
+                author = mediaItem.author)
         }
     }
 }

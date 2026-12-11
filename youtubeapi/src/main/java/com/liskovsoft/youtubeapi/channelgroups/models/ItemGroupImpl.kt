@@ -64,6 +64,33 @@ internal data class ItemGroupImpl(
         onChange.invoke(this)
     }
 
+    /**
+     * Puts the item the [transform] gives in the place of the one it's given, the order kept (e.g. once the publish dates are
+     * known, see PlaylistItemInfo). Null leaves the item as it is.
+     * By position, not with an iterator, so an edit made meanwhile on another thread doesn't fail it: an item that isn't in its
+     * place anymore is left as it is.
+     */
+    fun update(transform: (Item) -> Item?) {
+        var isChanged = false
+        var index = 0
+
+        while (index < items.size) {
+            val old = items.getOrNull(index) ?: break
+            val new = transform(old)
+
+            if (new != null && items.getOrNull(index) === old) {
+                items[index] = new
+                isChanged = true
+            }
+
+            index++
+        }
+
+        if (isChanged) {
+            onChange.invoke(this)
+        }
+    }
+
     override fun remove(channelOrVideoId: String) {
         val removed = Helpers.removeIf(items) { mediaItem -> mediaItem.channelId == channelOrVideoId || mediaItem.videoId == channelOrVideoId }
         if (!removed.isNullOrEmpty()) {

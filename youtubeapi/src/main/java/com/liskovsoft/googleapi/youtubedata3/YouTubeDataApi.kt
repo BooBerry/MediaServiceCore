@@ -31,6 +31,12 @@ internal interface YouTubeDataApi {
     fun getVideoPublishedDates(@Query("id") ids: String, @Query("key") key: String): Call<SnippetResponse?>
 
     /**
+     * What a card tells of the videos only: the channel's name, the publish date and the view count
+     */
+    @GET("https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&fields=items(id,snippet/channelTitle,snippet/publishedAt,statistics/viewCount)")
+    fun getVideoCardDetails(@Query("id") ids: String, @Query("key") key: String): Call<SnippetResponse?>
+
+    /**
      * The channel of the videos only
      */
     @GET("https://www.googleapis.com/youtube/v3/videos?part=snippet&fields=items(id,snippet/channelId)")

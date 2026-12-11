@@ -10,6 +10,7 @@ import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.BaseMediaGroup
 import com.liskovsoft.youtubeapi.playlist.PlaylistOrder
 import com.liskovsoft.youtubeapi.playlist.PlaylistServiceWrapper
 import com.liskovsoft.youtubeapi.playlistgroups.PlaylistGroupServiceImpl
+import com.liskovsoft.youtubeapi.playlistgroups.PlaylistItemInfo
 import com.liskovsoft.youtubeapi.service.YouTubeSignInService
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaGroup
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItem
@@ -164,13 +165,17 @@ internal object BrowseService2Wrapper: BrowseService2() {
         val group = PlaylistGroupServiceImpl.findPlaylistGroup(reloadPageKey)
             ?: reloadPageKey?.let { PlaylistGroupServiceImpl.findPlaylistGroup(ItemGroupImpl.playlistCopyId(it)) }
         if (group != null && !group.isEmpty) {
+            // The view counts and the ages as they are now, not as they were when the videos were saved
+            val details = PlaylistItemInfo.refresh(group)
+            val nowMs = System.currentTimeMillis()
+
             return YouTubeMediaGroup(type).apply {
                 title = group.title
                 isKeptOnDevice = true
                 mediaItems = group.items?.map {
                     YouTubeMediaItem().apply {
                         title = it.title
-                        secondTitle = it.subtitle
+                        secondTitle = PlaylistItemInfo.getSecondTitle(it, it.videoId?.let { id -> details[id] }, nowMs)
                         cardImageUrl = it.iconUrl
                         videoId = it.videoId
                         channelId = it.channelId

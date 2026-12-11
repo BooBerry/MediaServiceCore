@@ -1,4 +1,10 @@
 <resources>
     <string name="dump_debug_info">Виникла помилка. Будь ласка, відішліть цей файл у службу підтримки: %s</string>
     <string name="section_trending">Популярне</string>
+    <plurals name="view_count">
+        <item quantity="one">%s перегляд</item>
+        <item quantity="few">%s перегляди</item>
+        <item quantity="many">%s переглядів</item>
+        <item quantity="other">%s перегляду</item>
+    </plurals>
 </resources>
