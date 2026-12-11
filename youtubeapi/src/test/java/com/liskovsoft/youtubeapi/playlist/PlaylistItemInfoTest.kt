@@ -120,6 +120,53 @@ class PlaylistItemInfoTest {
         assertEquals(listOf("Chef", null, "Cook"), items.map { it.author })
     }
 
+    /**
+     * The card's channel is the channel by itself, also where the second line is the text the video was saved with: a search inside
+     * the playlist (see getPlaylistVideos) and the channel's name on the card read it, not the first part of that text ("260 views").
+     */
+    @Test
+    fun cardsHaveTheirChannel() {
+        restore(group(climbing, "Climbing",
+            ItemImpl(videoId = "video1", title = "Pasta", subtitle = "260 views • 2 minutes ago"),
+            ItemImpl(videoId = "video2", title = "Bread", subtitle = "9 views • 1 minute ago"),
+            ItemImpl(videoId = "video3", title = "Soup", subtitle = "5 views • 3 minutes ago", publishedMs = nowMs - 5 * DAY_MS,
+                author = "Cook")))
+        found["video1"] = VideoCardDetails("Chef", 1_234_567, nowMs - 10 * DAY_MS)
+
+        val row = BrowseService2Wrapper.getCachedGroup(climbing, MediaGroup.TYPE_CHANNEL_UPLOADS)
+
+        assertEquals(listOf("Chef", null, "Cook"), row?.mediaItems?.map { it.author })
+    }
+
+    /**
+     * A search reads the videos as they were kept when the playlist was opened: no lookup again, which waits for the requests
+     */
+    @Test
+    fun searchReadsTheKeptVideosWithoutLookingThemUp() {
+        restore(group(climbing, "Climbing",
+            ItemImpl(videoId = "video1", title = "Pasta", subtitle = "Chef • 260 views • 2 minutes ago"),
+            ItemImpl(videoId = "video2", title = "Soup", subtitle = "Cook • 5 views • 3 minutes ago", publishedMs = nowMs - 5 * DAY_MS,
+                author = "Cook")))
+        found["video1"] = VideoCardDetails("Chef", 1_234_567, nowMs - 10 * DAY_MS)
+
+        val videos = BrowseService2Wrapper.getPlaylistVideos(climbing)
+
+        assertEquals(listOf("Pasta", "Soup"), videos?.mediaItems?.map { it.title })
+        assertEquals(listOf(null, "Cook"), videos?.mediaItems?.map { it.author })
+        assertEquals(listOf(climbing, climbing), videos?.mediaItems?.map { it.playlistId })
+        assertEquals(emptyList<Pair<List<String>, Collection<String>>>(), lookups)
+    }
+
+    /**
+     * Nothing to find, not a failure: a failure has no group (see ContentService.getPlaylistVideosObserve)
+     */
+    @Test
+    fun searchOfAnEmptyPlaylistHasNoVideos() {
+        restore(group(climbing, "Climbing"))
+
+        assertEquals(emptyList<Any>(), BrowseService2Wrapper.getPlaylistVideos(climbing)?.mediaItems)
+    }
+
     @Test
     fun savedVideoKeepsItsDate() {
         restore(group(climbing, "Climbing"))

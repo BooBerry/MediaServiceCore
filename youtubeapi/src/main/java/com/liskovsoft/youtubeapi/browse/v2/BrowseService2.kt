@@ -19,6 +19,7 @@ import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.WrapperMediaItem
 import com.liskovsoft.youtubeapi.next.v2.gen.getItems
 import com.liskovsoft.youtubeapi.next.v2.gen.getContinuationToken
 import com.liskovsoft.youtubeapi.next.v2.gen.getShelves
+import com.liskovsoft.youtubeapi.service.data.YouTubeMediaGroup
 import com.liskovsoft.sharedutils.mylogger.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -628,6 +629,17 @@ internal open class BrowseService2 {
      */
     fun getPlaylistVideoIds(channelId: String): List<String>? {
         return getPlaylistItems(channelId)?.mapNotNull { it.videoId }
+    }
+
+    /**
+     * Every video of a playlist in one group, for a search inside it (see ContentService.getPlaylistVideosObserve)
+     * @param playlistId the playlist's id, not "VL" + it
+     * @return null when a page failed, as [getPlaylistItems]
+     */
+    open fun getPlaylistVideos(playlistId: String): MediaGroup? {
+        return getPlaylistItems("VL$playlistId")?.let { items ->
+            YouTubeMediaGroup(MediaGroup.TYPE_CHANNEL_UPLOADS).apply { mediaItems = items }
+        }
     }
 
     /**

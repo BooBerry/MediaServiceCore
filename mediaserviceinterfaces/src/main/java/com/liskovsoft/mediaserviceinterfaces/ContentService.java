@@ -108,6 +108,13 @@ public interface ContentService {
     Observable<List<MediaGroup>> getChannelSortingOptionsObserve(MediaItem item);
     Observable<MediaGroup> getChannelSearchObserve(String channelId, String query);
     /**
+     * Every video of a playlist, in its order, for a search inside it: YouTube has none, the app matches the videos itself.
+     * YouTube's playlist is read page after page, one kept on this device as its cards show it.
+     * @param playlistId the playlist's id (not "VL" + it)
+     * @return fails, with why and the host, when a page failed: a part of the playlist is never taken for the whole
+     */
+    Observable<MediaGroup> getPlaylistVideosObserve(String playlistId);
+    /**
      * The Playlists section as rows, Watch later and Liked videos on top, then by title (see {@link #getPlaylistsObserve})
      */
     Observable<List<MediaGroup>> getPlaylistRowsObserve();

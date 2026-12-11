@@ -167,24 +167,44 @@ internal object BrowseService2Wrapper: BrowseService2() {
     }
 
     /**
+     * One kept on this device as its cards show it, without looking its videos up again: opening it did (see getCachedGroup).
+     * YouTube's, else a copy kept here of one from before, as getChannel opens it.
+     */
+    override fun getPlaylistVideos(playlistId: String): MediaGroup? {
+        if (PlaylistServiceWrapper.isCachedPlaylist(playlistId)) {
+            // An empty one has no group (see getCachedGroup): it has nothing to find, it didn't fail
+            return getCachedGroup(playlistId, MediaGroup.TYPE_CHANNEL_UPLOADS, isRefreshed = false)
+                ?: YouTubeMediaGroup(MediaGroup.TYPE_CHANNEL_UPLOADS).apply { mediaItems = emptyList() }
+        }
+
+        return super.getPlaylistVideos(playlistId) ?: getCachedGroup(playlistId, MediaGroup.TYPE_CHANNEL_UPLOADS, isRefreshed = false)
+    }
+
+    /**
      * A playlist kept on this device, by an id YouTube can't open. The entry of a copy of a YouTube playlist from before (e.g. pinned)
      * has its YouTube id: the copy is found by the id of its own now (see PlaylistGroupServiceImpl.separated).
+     * @param isRefreshed its videos looked up as they are now (see PlaylistItemInfo.refresh), else as they were kept
      */
-    internal fun getCachedGroup(reloadPageKey: String?, type: Int): MediaGroup? {
+    internal fun getCachedGroup(reloadPageKey: String?, type: Int, isRefreshed: Boolean = true): MediaGroup? {
         val group = PlaylistGroupServiceImpl.findPlaylistGroup(reloadPageKey)
             ?: reloadPageKey?.let { PlaylistGroupServiceImpl.findPlaylistGroup(ItemGroupImpl.playlistCopyId(it)) }
         if (group != null && !group.isEmpty) {
             // The view counts and the ages as they are now, not as they were when the videos were saved
-            val details = PlaylistItemInfo.refresh(group)
+            val details = if (isRefreshed) PlaylistItemInfo.refresh(group) else emptyMap()
             val nowMs = System.currentTimeMillis()
 
             return YouTubeMediaGroup(type).apply {
                 title = group.title
                 isKeptOnDevice = true
                 mediaItems = group.items?.map {
+                    val itemDetails = it.videoId?.let { id -> details[id] }
+
                     YouTubeMediaItem().apply {
                         title = it.title
-                        secondTitle = PlaylistItemInfo.getSecondTitle(it, it.videoId?.let { id -> details[id] }, nowMs)
+                        secondTitle = PlaylistItemInfo.getSecondTitle(it, itemDetails, nowMs)
+                        // The channel by itself, not read from the second line: that one may be the text it was saved with
+                        // (e.g. "260 views • 2 minutes ago"), without it
+                        author = PlaylistItemInfo.getAuthor(it, itemDetails)
                         cardImageUrl = it.iconUrl
                         videoId = it.videoId
                         channelId = it.channelId

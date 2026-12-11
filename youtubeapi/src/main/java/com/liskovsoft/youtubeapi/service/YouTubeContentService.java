@@ -486,6 +486,24 @@ class YouTubeContentService implements ContentService {
         return RxHelper.fromCallable(() -> getChannelSearch(channelId, query));
     }
 
+    @Override
+    public Observable<MediaGroup> getPlaylistVideosObserve(String playlistId) {
+        return RxHelper.fromCallable(() -> getPlaylistVideos(playlistId));
+    }
+
+    private MediaGroup getPlaylistVideos(String playlistId) {
+        checkSigned();
+
+        MediaGroup videos = getBrowseService2().getPlaylistVideos(playlistId);
+
+        // Says why, with the host (see RetrofitHelper.takeNoAnswerReason): a page that failed isn't an empty playlist
+        if (videos == null) {
+            throw new IllegalStateException(RxHelper.NULL_RESULT + ": " + RetrofitHelper.takeNoAnswerReason());
+        }
+
+        return videos;
+    }
+
     private void emitGroups(ObservableEmitter<List<MediaGroup>> emitter, kotlin.Pair<List<MediaGroup>, String> groupsAndKey) {
         if ((groupsAndKey == null || groupsAndKey.getFirst() == null || groupsAndKey.getFirst().isEmpty()) && failNoAnswer(emitter)) {
             return;

@@ -90,13 +90,21 @@ internal object PlaylistItemInfo {
      */
     fun getSecondTitle(item: Item, details: VideoCardDetails?, nowMs: Long): CharSequence? {
         val publishedMs = details?.publishedMs ?: getPublishedMs(item)
-        val author = details?.channelName ?: (item as? ItemImpl)?.author
+        val author = getAuthor(item, details)
 
         if (publishedMs == null || author == null) {
             return item.subtitle
         }
 
         return ServiceHelper.createInfo(author, details?.viewCount?.let { formatViews(it) }, formatAge(publishedMs, nowMs))
+    }
+
+    /**
+     * The channel of the video: the one looked up, else the one kept with it. Null when neither is known, e.g. a video saved before the
+     * channel was kept and not looked up yet: the text it was saved with may still name it.
+     */
+    fun getAuthor(item: Item, details: VideoCardDetails?): String? {
+        return details?.channelName ?: (item as? ItemImpl)?.author
     }
 
     /**
