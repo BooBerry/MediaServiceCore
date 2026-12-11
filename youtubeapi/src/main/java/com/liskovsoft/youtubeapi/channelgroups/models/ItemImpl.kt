@@ -8,6 +8,7 @@ import com.liskovsoft.sharedutils.helpers.Helpers
 import com.liskovsoft.googlecommon.common.helpers.ServiceHelper
 
 private const val ITEM_DELIM = "&ci;"
+private const val VIDEO_THUMBNAIL_URL = "https://i.ytimg.com/vi/%s/hqdefault.jpg"
 
 internal data class ItemImpl(
     private val channelId: String? = null,
@@ -22,8 +23,14 @@ internal data class ItemImpl(
         return title
     }
 
+    /**
+     * A video kept without an image (e.g. added to a playlist of this device from the player, or a link of a playlists file) has the
+     * thumbnail it has now, there as long as the video is (as the app's cards fall back to, see CardImageUrls). Its playlist's card in
+     * the Playlists section, which has no video of its own, takes its first video's (see BrowseService2Wrapper.getCachedPlaylists).
+     * The item is saved as it came, without it (see toString).
+     */
     override fun getIconUrl(): String? {
-        return iconUrl
+        return iconUrl ?: videoId?.let { String.format(VIDEO_THUMBNAIL_URL, it) }
     }
 
     override fun getChannelId(): String? {

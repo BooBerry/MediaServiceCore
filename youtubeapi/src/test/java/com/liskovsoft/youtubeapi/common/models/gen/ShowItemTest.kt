@@ -7,7 +7,9 @@ import com.liskovsoft.sharedutils.TestHelpers
 import com.liskovsoft.youtubeapi.common.models.V2.TileItem as LegacyTileItem
 import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.WrapperMediaItem
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItem
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,6 +69,24 @@ class ShowItemTest {
     fun podcastLockupIsAShowInEveryLanguage() {
         assertTrue(item(PODCAST_LOCKUP_EN).isShow())
         assertTrue(item(PODCAST_LOCKUP_DE).isShow())
+    }
+
+    /**
+     * A playlist shown as a show (a podcast, or one its channel orders from the oldest) opened with the params of its tile has only the
+     * "Top episodes for you" shelf: it's opened without them, as a playlist, with all its videos
+     */
+    @Test
+    fun playlistShownAsAShowOpensWithoutItsParams() {
+        assertNull(item(SHOW_TILE_EN).getParams())
+        assertNull(item(HOME_SHOW_TILE).getParams())
+        assertNull(item(HOME_SHOW_TILE_WITH_ICON).getParams())
+    }
+
+    @Test
+    fun otherPlaylistKeepsItsParams() {
+        val json = readItems()[SHOW_TILE_EN].toString().replace("GHOST_STATE_EPISODIC_SHOW_PAGE", "GHOST_STATE_OTHER")
+
+        assertEquals("kgYPKgtpWUZTTWkzM1FDc0AB", WrapperMediaItem(Gson().fromJson(json, ItemWrapper::class.java)).getParams())
     }
 
     @Test

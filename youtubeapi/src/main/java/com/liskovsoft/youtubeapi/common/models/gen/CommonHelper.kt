@@ -62,12 +62,19 @@ private const val GHOST_STATE_SHOW_PAGE = "GHOST_STATE_EPISODIC_SHOW_PAGE" // th
 private const val BADGE_ICON_SHOW = "BROADCAST" // the icon of the episode count of some (a playlist has PLAYLISTS, a live LIVE)
 // A mix (a playlist YouTube makes from a video or an artist), whose badge is the translated "Mix"
 private const val BADGE_ICON_MIX = "MIX"
+// A playlist opened as a channel: "VL" + the playlist's id
+private const val PLAYLIST_BROWSE_PREFIX = "VL"
 
 internal fun BrowseEndpoint.isShowPage() = pageAnimation?.preloadPageConfig?.ghostState == GHOST_STATE_SHOW_PAGE
 
 internal fun NavigationEndpointItem.getBrowseId() = browseEndpoint?.browseId
 internal fun NavigationEndpointItem.getChannelHandle() = browseEndpoint?.canonicalBaseUrl?.let { ServiceHelper.extractChannelHandle(it) }
-internal fun NavigationEndpointItem.getParams() = browseEndpoint?.params ?: watchEndpoint?.params
+internal fun NavigationEndpointItem.getParams() = browseEndpoint?.getParams() ?: watchEndpoint?.params
+/**
+ * Without them for a playlist shown as a show (e.g. one its channel orders from the oldest, or a podcast): opened with them, its page
+ * has only the "Top episodes for you" shelf, not the playlist's videos
+ */
+private fun BrowseEndpoint.getParams() = if (browseId?.startsWith(PLAYLIST_BROWSE_PREFIX) == true && isShowPage()) null else params
 internal fun NavigationEndpointItem.getOverlayToggleButton() = getOverlayItems()?.firstNotNullOfOrNull { it?.toggleButtonRenderer }
 internal fun NavigationEndpointItem.getOverlaySubscribeButton() = getOverlayItems()?.firstNotNullOfOrNull { it?.subscribeButtonRenderer }
 internal fun NavigationEndpointItem.isSubscribed() = getOverlaySubscribeButton()?.subscribed
