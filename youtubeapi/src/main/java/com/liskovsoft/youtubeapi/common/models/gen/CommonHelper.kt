@@ -47,6 +47,16 @@ internal fun LiveChatEmoji.getText() = if (isCustomEmoji == true) "" else emojiI
  */
 internal fun ThumbnailItem.getOptimalResThumbnailUrl() = (thumbnails ?: sources)?.getOrElse(YouTubeHelper.OPTIMAL_RES_THUMBNAIL_INDEX) { (thumbnails ?: sources)?.lastOrNull() } ?.getUrl()
 internal fun ThumbnailItem.getHighResThumbnailUrl() = (thumbnails ?: sources)?.lastOrNull()?.getUrl()
+/**
+ * Taller than wide, as the thumbnails of shorts are (e.g. 405x720): the first thumbnail with its size. Null when none has it.<br/>
+ * For Java counterpart see: YouTubeHelper.isPortrait
+ */
+internal fun ThumbnailItem.isPortrait(): Boolean? = (thumbnails ?: sources)?.firstNotNullOfOrNull { thumbnail ->
+    val width = thumbnail?.width?.toIntOrNull() ?: 0
+    val height = thumbnail?.height?.toIntOrNull() ?: 0
+
+    if (width > 0 && height > 0) height > width else null
+}
 internal fun ThumbnailItem.Thumbnail.getUrl(): String? {
     var newUrl = if (url?.startsWith("//") == true) "https:$url" else url
 
