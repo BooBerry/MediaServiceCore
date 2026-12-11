@@ -33,6 +33,7 @@ public class YouTubeMediaItem implements MediaItem {
     private String mContentType;
     private boolean mIsLive;
     private boolean mIsShorts;
+    private boolean mHasPortraitThumbnail;
     private boolean mIsUpcoming;
     private String mLengthText;
     private String mBadgeText;
@@ -134,6 +135,7 @@ public class YouTubeMediaItem implements MediaItem {
         video.mVideoPreviewUrl = item.getRichThumbnailUrl();
         video.mIsLive = item.isLive();
         video.mIsShorts = item.isShorts();
+        video.mHasPortraitThumbnail = YouTubeHelper.isPortrait(item.getThumbnails());
         video.mIsUpcoming = item.isUpcoming();
         video.mFeedbackToken = item.getFeedbackToken();
         video.mClickTrackingParams = item.getClickTrackingParams();
@@ -173,6 +175,7 @@ public class YouTubeMediaItem implements MediaItem {
         video.mAuthor = Helpers.toString(item.getUserName());
         video.mVideoPreviewUrl = item.getRichThumbnailUrl();
         video.mIsLive = item.isLive();
+        video.mHasPortraitThumbnail = YouTubeHelper.isPortrait(item.getThumbnails());
         video.mIsUpcoming = item.isUpcoming();
         video.mFeedbackToken = item.getFeedbackToken();
         video.mClickTrackingParams = item.getClickTrackingParams();
@@ -400,6 +403,11 @@ public class YouTubeMediaItem implements MediaItem {
     @Override
     public boolean isShorts() {
         return mIsShorts;
+    }
+
+    @Override
+    public boolean hasPortraitThumbnail() {
+        return mHasPortraitThumbnail;
     }
 
     @Override
