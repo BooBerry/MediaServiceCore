@@ -99,6 +99,11 @@ public class YouTubeMediaItemService implements MediaItemService {
     }
 
     @Override
+    public MediaItemFormatInfo peekFormatInfo(String videoId) {
+        return FormatInfoWrapper.peekFormatInfo(videoId);
+    }
+
+    @Override
     public Observable<MediaItemFormatInfo> getFormatInfoObserve(MediaItem item) {
         return RxHelper.fromCallable(() -> getFormatInfo(item));
     }

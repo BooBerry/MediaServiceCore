@@ -251,6 +251,12 @@ internal object FormatInfoWrapper {
     }
 
     /**
+     * The video's formats, cached or fetched ahead, with no request and no lock: null when neither (see FormatInfoCache)
+     */
+    @JvmStatic
+    fun peekFormatInfo(videoId: String?): MediaItemFormatInfo? = mCache.peekPrefetched(videoId) ?: mCache.get(videoId)
+
+    /**
      * The name of the server the video fetched ahead streams from (see prefetchFormatInfo) is looked up now, through the player's
      * resolver: its start then finds it cached. An Android TV's lookups took 200-520 ms on 11 of 17 autoplay starts, 955 ms on another,
      * where a name looked up minutes before took 0-30 ms; the formats had been fetched 19 s before each (electriceel 0HCC641V). Not

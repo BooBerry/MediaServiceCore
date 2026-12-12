@@ -34,6 +34,12 @@ public interface MediaItemService {
     MediaItemFormatInfo getFormatInfo(MediaItem item);
     MediaItemFormatInfo getFormatInfo(String videoId);
     MediaItemFormatInfo getFormatInfo(String videoId, String clickTrackingParams);
+    /**
+     * The video's formats when they're cached or fetched ahead already (e.g. its card was focused), without a request: null otherwise
+     */
+    default MediaItemFormatInfo peekFormatInfo(String videoId) {
+        return null;
+    }
     MediaItemStoryboard getStoryboard(MediaItem item);
     MediaItemStoryboard getStoryboard(String videoId);
     MediaItemMetadata getMetadata(MediaItem item);
