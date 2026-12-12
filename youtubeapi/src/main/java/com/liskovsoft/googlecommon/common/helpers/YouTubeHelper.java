@@ -69,6 +69,24 @@ public final class YouTubeHelper {
     }
 
     /**
+     * Taller than wide, as the thumbnails of shorts are (e.g. 405x720): the first thumbnail with its size. False when none has it.<br/>
+     * For Kotlin counterpart see: {@link com.liskovsoft.youtubeapi.common.models.gen.CommonHelperKt#isPortrait(ThumbnailItem)}
+     */
+    public static boolean isPortrait(List<Thumbnail> thumbnails) {
+        if (thumbnails == null) {
+            return false;
+        }
+
+        for (Thumbnail thumbnail : thumbnails) {
+            if (thumbnail != null && thumbnail.getWidth() > 0 && thumbnail.getHeight() > 0) {
+                return thumbnail.getHeight() > thumbnail.getWidth();
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Additional video info such as user, published etc.
      */
     public static @Nullable CharSequence createInfo(Object... items) {
@@ -153,7 +171,9 @@ public final class YouTubeHelper {
 
         boolean isShortsLength = lengthMs > 0 && lengthMs <= SHORTS_LEN_MS;
 
-        if (isShortsLength) {
+        // Over a minute it takes a portrait thumbnail as well: a video of that length isn't a short (e.g. a trailer of 1:12). Not with
+        // the legacy UI, which marks no short: its thumbnails of shorts haven't been seen.
+        if (isShortsLength && (isLegacyUiEnabled || mediaItem.hasPortraitThumbnail())) {
             return true;
         }
 

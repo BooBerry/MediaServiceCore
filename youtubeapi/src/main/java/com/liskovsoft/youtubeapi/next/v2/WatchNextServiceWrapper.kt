@@ -4,6 +4,7 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata
 import com.liskovsoft.mediaserviceinterfaces.data.PlaylistInfo
 import com.liskovsoft.youtubeapi.playlistgroups.PlaylistGroupServiceImpl
+import com.liskovsoft.youtubeapi.playlistgroups.PlaylistItemInfo
 import com.liskovsoft.youtubeapi.service.YouTubeSignInService
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaGroup
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItem
@@ -67,12 +68,15 @@ internal object WatchNextServiceWrapper: WatchNextService() {
     private fun getCachedGroup(playlistId: String?): MediaGroup? {
         val group = PlaylistGroupServiceImpl.findPlaylistGroup(playlistId)
         if (group != null && !group.isEmpty) {
+            // The ages from the dates kept, no lookup: it would hold the video up
+            val nowMs = System.currentTimeMillis()
+
             return YouTubeMediaGroup(MediaGroup.TYPE_SUGGESTIONS).apply {
                 title = group.title
                 mediaItems = group.items?.map {
                     YouTubeMediaItem().apply {
                         title = it.title
-                        secondTitle = it.subtitle
+                        secondTitle = PlaylistItemInfo.getSecondTitle(it, null, nowMs)
                         cardImageUrl = it.iconUrl
                         this.videoId = it.videoId
                         channelId = it.channelId

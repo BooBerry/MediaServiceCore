@@ -44,6 +44,16 @@ public abstract class VideoInfoServiceBase {
      */
     private static final long SABR_HEAD_FIRST_TRY_MS = 2_500;
     private static final long SABR_HEAD_TRY_MS = 5_000;
+    /**
+     * A media server whose SABR live head timed out on both tries isn't asked for it again this long: the fetch goes on without the
+     * head at once, as it did after the 7.5 s of the two tries (see getDashInfoSabr). electriceel VE0X8AY2, XFJS9T69, XG5MGK7R: one
+     * live stream opened three times in twenty minutes paid the 7.5 s each time, on a server that answered none of them.
+     */
+    private static final long SABR_HEAD_SKIP_MS = 5 * 60_000;
+    /**
+     * By media server (the SABR URL's host): when its live head last timed out on both tries, elapsed realtime. Guarded by itself.
+     */
+    private static final java.util.Map<String, Long> sSabrHeadTimeouts = new java.util.HashMap<>();
     private static final int HTTP_FORBIDDEN = 403;
     private final DashInfoApi mDashInfoApi;
     private final FileApi mFileApi;
@@ -255,6 +265,58 @@ public abstract class VideoInfoServiceBase {
     }
 
     /**
+     * How long ago the server's SABR live head timed out on both tries, within SABR_HEAD_SKIP_MS: -1 for not within it, or no server
+     */
+    private static long getSabrHeadTimedOutAgoMs(@Nullable String host) {
+        if (host == null) {
+            return -1;
+        }
+
+        synchronized (sSabrHeadTimeouts) {
+            Long atMs = sSabrHeadTimeouts.get(host);
+            long agoMs = atMs != null ? android.os.SystemClock.elapsedRealtime() - atMs : -1;
+
+            if (agoMs >= SABR_HEAD_SKIP_MS) {
+                sSabrHeadTimeouts.remove(host);
+                return -1;
+            }
+
+            return agoMs;
+        }
+    }
+
+    private static void noteSabrHeadTimedOut(@Nullable String host) {
+        if (host == null) {
+            return;
+        }
+
+        synchronized (sSabrHeadTimeouts) {
+            // A few servers a run: the ones before were of streams long gone
+            if (sSabrHeadTimeouts.size() >= 16) {
+                sSabrHeadTimeouts.clear();
+            }
+
+            sSabrHeadTimeouts.put(host, android.os.SystemClock.elapsedRealtime());
+        }
+    }
+
+    /**
+     * The URL's host, null when it has none or can't be read
+     */
+    @Nullable
+    private static String getHost(@Nullable String url) {
+        if (url == null) {
+            return null;
+        }
+
+        try {
+            return new java.net.URI(url).getHost();
+        } catch (java.net.URISyntaxException e) {
+            return null;
+        }
+    }
+
+    /**
      * The format URLs are refused (see FormatUrlRefusedException): the SABR URL's head, and the answer is played from it alone. Before,
      * the head was asked again (the same 403), the answer was taken for one with nothing to play, and the next client's was fetched
      * (VISIONOS, 3-6 s more to start, a message, and 2 of 4 such streams not started in 15 s).
@@ -294,6 +356,15 @@ public abstract class VideoInfoServiceBase {
         }
 
         AdaptiveVideoFormat video = getSmallestVideo(videoInfo);
+        String host = getHost(sabrUrl);
+        long timedOutAgoMs = getSabrHeadTimedOutAgoMs(host);
+
+        // Its server answered neither try a moment ago (see SABR_HEAD_SKIP_MS): without the head, as after they timed out
+        if (timedOutAgoMs >= 0) {
+            FetchStages.mark("sabr head", "not asked: timed out " + timedOutAgoMs / 1_000 + " s ago");
+            probe.isTimedOut = true;
+            return null;
+        }
 
         for (int i = 0; i < 2 && !Thread.currentThread().isInterrupted(); i++) {
             long timeoutMs = i == 0 ? SABR_HEAD_FIRST_TRY_MS : SABR_HEAD_TRY_MS;
@@ -312,6 +383,11 @@ public abstract class VideoInfoServiceBase {
                 Log.e(TAG, "SABR live head timed out after %s ms: %s", timeoutMs, e.getMessage());
                 ending = "timed out " + timeoutMs + " ms";
                 probe.isTimedOut = true;
+
+                // Not a try the fetch's cancel cut short (its thread interrupted, as the loop reads it): the server wasn't waited out
+                if (i == 1 && !Thread.currentThread().isInterrupted()) {
+                    noteSabrHeadTimedOut(host);
+                }
             } catch (IOException | RuntimeException e) {
                 Log.e(TAG, "SABR live head: %s", e.getMessage());
                 ending = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();

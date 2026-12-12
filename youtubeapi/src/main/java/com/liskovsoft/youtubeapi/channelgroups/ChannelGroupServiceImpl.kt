@@ -27,6 +27,10 @@ internal object ChannelGroupServiceImpl: MediaServicePrefs.ProfileChangeListener
     private val mImportServices = listOf(PocketTubeService, GrayJayService, NewPipeService)
     private lateinit var mChannelGroups: MutableList<ItemGroup>
     private var mPersistAction: Disposable? = null
+    /**
+     * One write of the groups at a time (see persistDataReal), apart from the lock of the groups
+     */
+    private val mWriteLock = Any()
     var cachedChannel: Item? = null
 
     init {
@@ -38,10 +42,17 @@ internal object ChannelGroupServiceImpl: MediaServicePrefs.ProfileChangeListener
         restoreData()
     }
 
+    /**
+     * Each read and edit of the groups holds the lock of this object (persistDataReal's read too, not its write): they're read and
+     * edited on several threads (a video's metadata, the Notifications' sync, the subscribe and bell buttons, an import), and two edits
+     * of the list at once could leave a null in it, as one of a group's items did (see ItemGroupImpl.getItems). A copy.
+     */
+    @Synchronized
     override fun getChannelGroups(): List<ItemGroup> {
         return mChannelGroups.filter { it.id != SUBSCRIPTIONS_GROUP_ID && it.id != NOTIFICATIONS_GROUP_ID }
     }
 
+    @Synchronized
     override fun addChannelGroup(group: ItemGroup) {
         // Move to the top
         mChannelGroups.remove(group)
@@ -49,6 +60,7 @@ internal object ChannelGroupServiceImpl: MediaServicePrefs.ProfileChangeListener
         persistData()
     }
 
+    @Synchronized
     override fun removeChannelGroup(group: ItemGroup?) {
         if (mChannelGroups.contains(group)) {
             mChannelGroups.remove(group)
@@ -56,6 +68,7 @@ internal object ChannelGroupServiceImpl: MediaServicePrefs.ProfileChangeListener
         }
     }
 
+    @Synchronized
     override fun findChannelGroupById(channelGroupId: String?): ItemGroup? {
         if (channelGroupId == null) {
             return null
@@ -65,6 +78,7 @@ internal object ChannelGroupServiceImpl: MediaServicePrefs.ProfileChangeListener
         return mChannelGroups.firstOrNull { it.id == channelGroupId } ?: mChannelGroups.firstOrNull { ItemGroupImpl.hasId(it, channelGroupId) }
     }
 
+    @Synchronized
     override fun findChannelGroupByTitle(title: String): ItemGroup? {
         for (group in mChannelGroups) {
             if (group.title == title) {
@@ -115,6 +129,7 @@ internal object ChannelGroupServiceImpl: MediaServicePrefs.ProfileChangeListener
         return result.toTypedArray().ifEmpty { null }
     }
 
+    @Synchronized
     override fun isEmpty(): Boolean {
         return mChannelGroups.isEmpty()
     }
@@ -175,6 +190,7 @@ internal object ChannelGroupServiceImpl: MediaServicePrefs.ProfileChangeListener
         return persistGroups(groups)
     }
 
+    @Synchronized
     private fun persistGroups(groups: List<ItemGroup>): List<ItemGroup> {
         val result = mutableListOf<ItemGroup>()
 
@@ -239,6 +255,7 @@ internal object ChannelGroupServiceImpl: MediaServicePrefs.ProfileChangeListener
         restoreData(data)
     }
 
+    @Synchronized
     private fun restoreData(data: String?) {
         val split = Helpers.splitData(data)
         val (groups, changed) = normalized(Helpers.parseList(split, 0, ItemGroupImpl::fromString))
@@ -255,12 +272,21 @@ internal object ChannelGroupServiceImpl: MediaServicePrefs.ProfileChangeListener
         mPersistAction = RxHelper.runAsync(::persistDataReal)
     }
 
-    // One write at a time, each taking the groups as they are when it starts: the one that runs last writes the newest
-    @Synchronized
+    // One write at a time, each taking the groups as they are when it starts: the one that runs last writes the newest. The file is
+    // written outside the lock of the groups (see getChannelGroups): a lookup on the main thread (Home's rows, the menus) doesn't wait
+    // for the disk.
     private fun persistDataReal() {
-        MediaServicePrefs.setProfileData(CHANNEL_GROUP_DATA, Helpers.mergeData(mChannelGroups))
+        synchronized(mWriteLock) {
+            val data = synchronized(this) { Helpers.mergeData(mChannelGroups) }
+            MediaServicePrefs.setProfileData(CHANNEL_GROUP_DATA, data)
+        }
     }
 
+    /**
+     * Found and made at once: two threads asking for a group not made yet (e.g. a video's metadata and the Notifications' sync) got
+     * one each, and the edits of the one added first were lost
+     */
+    @Synchronized
     private fun findOrInitGroup(id: String, title: String): ItemGroup {
         return findChannelGroupById(id) ?: initGroup(id, title)
     }

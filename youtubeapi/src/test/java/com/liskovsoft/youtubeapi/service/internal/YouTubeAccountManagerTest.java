@@ -111,6 +111,46 @@ public class YouTubeAccountManagerTest {
         assertEquals(YouTubeAccount.ANONYMOUS_PROFILE_NAME, stored(null, "first@example.com").getProfileName());
     }
 
+    /**
+     * The profiles of the sign-in are read again on every start: one the user removed stays removed
+     */
+    @Test
+    public void removedProfileNotReadAgain() {
+        List<Account> stored = listOf(profile("Nathan Grennan", "first@example.com", null, "token"));
+
+        assertNull(YouTubeAccountManager.readAgain(stored, profile("Brand channel", "first@example.com", "page-2", null), "token"));
+    }
+
+    @Test
+    public void keptProfileReadAgain() {
+        List<Account> stored = listOf(profile("Nathan Grennan", "first@example.com", null, "token"),
+                profile("Brand channel", "first@example.com", "page-2", "token"));
+        YouTubeAccount readAgain = profile("Brand channel", "first@example.com", "page-2", null);
+
+        assertEquals(readAgain, YouTubeAccountManager.readAgain(stored, readAgain, "token"));
+        assertEquals("token", readAgain.getRefreshToken());
+    }
+
+    /**
+     * Renamed on YouTube since (e.g. a channel was made): still the stored one, by the sign-in's token
+     */
+    @Test
+    public void renamedProfileReadAgain() {
+        List<Account> stored = listOf(profile("Nathan", "first@example.com", null, "token"));
+        YouTubeAccount renamed = profile("Nathan Grennan", "first@example.com", null, null);
+
+        assertEquals(renamed, YouTubeAccountManager.readAgain(stored, renamed, "token"));
+    }
+
+    /**
+     * As YouTube gives it: without the token, which is the sign-in's (null)
+     */
+    private static YouTubeAccount profile(String name, String email, String pageIdToken, String refreshToken) {
+        YouTubeAccount account = YouTubeAccount.from(Helpers.mergeData(0, name, null, false, "-", email, true, pageIdToken, name));
+        account.setRefreshToken(refreshToken);
+        return account;
+    }
+
     private static List<Account> listOf(Account... accounts) {
         return new ArrayList<>(Arrays.asList(accounts));
     }

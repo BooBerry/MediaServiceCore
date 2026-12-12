@@ -29,8 +29,11 @@ public class ActionsService {
         rate(mActionsApi.setDislike(ActionsApiHelper.getLikeActionQuery(videoId)));
     }
 
+    /**
+     * With like/removelike, which clears either rating: YouTube has no like/removedislike (HTTP 404), and the dislike stayed
+     */
     public void removeDislike(String videoId) {
-        rate(mActionsApi.removeDislike(ActionsApiHelper.getLikeActionQuery(videoId)));
+        rate(mActionsApi.removeLike(ActionsApiHelper.getLikeActionQuery(videoId)));
     }
 
     /**

@@ -60,6 +60,7 @@ open class BaseMediaItem : MediaItem {
     protected open val isLiveItem: Boolean? = null
     protected open val isUpcomingItem: Boolean? = null
     protected open val isShortsItem: Boolean? = null
+    protected open val hasPortraitThumbnailItem: Boolean? = null
     protected open val isDateMissingItem: Boolean? = null
     protected open val isMovieItem: Boolean? = null
     protected open val isShowItem: Boolean? = null
@@ -200,6 +201,10 @@ open class BaseMediaItem : MediaItem {
 
     fun setShorts(isShorts: Boolean) {
         _isShortsItem = isShorts
+    }
+
+    override fun hasPortraitThumbnail(): Boolean {
+        return hasPortraitThumbnailItem ?: false
     }
 
     override fun isDateMissing(): Boolean {

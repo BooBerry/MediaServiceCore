@@ -39,6 +39,12 @@ public interface MediaItem {
      * A short that comes without its date: the second title has the channel or the views only (e.g. a shelf of shorts)
      */
     boolean isDateMissing();
+    /**
+     * Its thumbnail is taller than it's wide, as the ones of shorts are (e.g. 405x720). False when its size isn't known.
+     */
+    default boolean hasPortraitThumbnail() {
+        return false;
+    }
     int getPercentWatched();
     int getStartTimeSeconds();
     String getAuthor();

@@ -21,6 +21,7 @@ import com.liskovsoft.youtubeapi.next.v2.WatchNextServiceWrapper;
 import com.liskovsoft.youtubeapi.playlist.impl.YouTubePlaylistInfo;
 import com.liskovsoft.youtubeapi.playlistgroups.PlaylistFile;
 import com.liskovsoft.youtubeapi.playlistgroups.PlaylistGroupServiceImpl;
+import com.liskovsoft.youtubeapi.playlistgroups.PlaylistItemInfo;
 import com.liskovsoft.youtubeapi.service.YouTubeSignInService;
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaGroup;
 import com.liskovsoft.youtubeapi.service.internal.MediaServicePrefs;
@@ -114,7 +115,7 @@ public class PlaylistServiceWrapper extends PlaylistService implements MediaServ
             PlaylistGroupServiceImpl.addPlaylistGroup(playlist);
         } else if (cachedVideo != null && Helpers.equals(cachedVideo.getVideoId(), videoId)) {
             ItemGroup playlist = PlaylistGroupServiceImpl.createPlaylistGroup(playlistName, cachedVideo.getCardImageUrl(),
-                    Collections.singletonList(ItemImpl.fromMediaItem(cachedVideo)));
+                    Collections.singletonList(PlaylistItemInfo.withPublishDate(ItemImpl.fromMediaItem(cachedVideo))));
             PlaylistGroupServiceImpl.addPlaylistGroup(playlist);
         } else {
             MediaItemMetadata ytMetadata = getWatchNextService().getMetadata(videoId);
@@ -122,8 +123,10 @@ public class PlaylistServiceWrapper extends PlaylistService implements MediaServ
             CharSequence subtitle = ytMetadata != null ? ytMetadata.getSecondTitle() : null;
             String badgeText = ytMetadata != null ? ytMetadata.getBadgeText() : null;
             String channelId = ytMetadata != null ? ytMetadata.getChannelId() : null;
+            String author = ytMetadata != null ? ytMetadata.getAuthor() : null;
             ItemGroup playlist = PlaylistGroupServiceImpl.createPlaylistGroup(playlistName, null,
-                    Collections.singletonList(new ItemImpl(channelId, title, null, videoId, subtitle, badgeText, -1)));
+                    Collections.singletonList(PlaylistItemInfo.withPublishDate(
+                            new ItemImpl(channelId, title, null, videoId, subtitle, badgeText, -1, -1, author))));
             PlaylistGroupServiceImpl.addPlaylistGroup(playlist);
         }
     }
@@ -159,6 +162,135 @@ public class PlaylistServiceWrapper extends PlaylistService implements MediaServ
         }
 
         super.createPlaylist(playlist.getTitle(), videoIds);
+    }
+
+    /**
+     * Adds the videos of a playlist kept on this device to a playlist on YouTube, the ones it hasn't yet. Nothing is removed from
+     * either, and the one here stays: they're separate playlists still (see copyCachedPlaylist). Merged again, only the videos added
+     * here since go.
+     * The oldest first (see getMergeOrder): YouTube dates each video with the time it's added, so the newest one here is the newest
+     * there too.
+     * A video YouTube refuses (e.g. deleted since) doesn't stop the others. Throws when none could be added for that, or when the
+     * playlist on YouTube can't be read: its videos tell which ones it has.
+     * One merge at a time: another one started meanwhile (e.g. picked again while this one runs) waits, then finds the videos this
+     * one added (see getVideosToMerge) instead of adding them twice.
+     */
+    public synchronized PlaylistMergeResult mergeCachedPlaylist(String playlistId, String youTubePlaylistId) {
+        ItemGroup playlist = PlaylistGroupServiceImpl.findPlaylistGroup(playlistId);
+
+        if (playlist == null) {
+            throw new IllegalStateException("Playlist not found: " + playlistId);
+        }
+
+        if (youTubePlaylistId == null || isCachedPlaylist(youTubePlaylistId)) {
+            throw new IllegalStateException("Not a playlist on YouTube: " + youTubePlaylistId);
+        }
+
+        // Opened as a channel, all of it (see getPlaylistItems)
+        List<MediaItem> youTubeVideos = BrowseService2Wrapper.INSTANCE.getPlaylistItems("VL" + youTubePlaylistId);
+
+        if (youTubeVideos == null) {
+            throw new IllegalStateException("Can't read the playlist on YouTube: " + youTubePlaylistId);
+        }
+
+        List<ItemGroup.Item> items = playlist.getItems();
+        Map<String, Boolean> recentEdits = new HashMap<>();
+
+        for (ItemGroup.Item item : items) {
+            Boolean edit = item.getVideoId() != null ? mRecentEdits.get(youTubePlaylistId, item.getVideoId()) : null;
+
+            if (edit != null) {
+                recentEdits.put(item.getVideoId(), edit);
+            }
+        }
+
+        List<String> videoIds = getVideosToMerge(items, youTubeVideos, recentEdits);
+        int existingCount = countVideos(items) - videoIds.size();
+        List<String> addedVideoIds = new ArrayList<>();
+        RuntimeException firstError = null;
+
+        for (String videoId : getMergeOrder(videoIds)) {
+            try {
+                // Marks the edit, which YouTube tells about only a while after (see getRecentEdit)
+                addToPlaylist(youTubePlaylistId, videoId);
+                addedVideoIds.add(videoId);
+            } catch (RuntimeException e) {
+                Log.e(TAG, "Can't add video %s to playlist %s: %s", videoId, youTubePlaylistId, e.getMessage());
+
+                if (firstError == null) {
+                    firstError = e;
+                }
+            }
+        }
+
+        if (firstError != null && addedVideoIds.isEmpty()) {
+            throw firstError;
+        }
+
+        return new PlaylistMergeResult(addedVideoIds, existingCount, videoIds.size() - addedVideoIds.size());
+    }
+
+    /**
+     * The videos of a playlist kept here that the one on YouTube hasn't, each once, in their order. An edit of the one on YouTube
+     * made in the app comes before its videos, which YouTube tells about late (see getRecentEdit): a video added in the app is in
+     * it, one removed in the app isn't.
+     *
+     * @param recentEdits by video id, added (true) or removed (false) in the app
+     */
+    static List<String> getVideosToMerge(List<ItemGroup.Item> items, List<MediaItem> youTubeVideos, Map<String, Boolean> recentEdits) {
+        Set<String> skipped = new HashSet<>();
+
+        for (MediaItem video : youTubeVideos) {
+            if (video.getVideoId() != null) {
+                skipped.add(video.getVideoId());
+            }
+        }
+
+        for (Map.Entry<String, Boolean> edit : recentEdits.entrySet()) {
+            if (edit.getValue()) {
+                skipped.add(edit.getKey());
+            } else {
+                skipped.remove(edit.getKey());
+            }
+        }
+
+        List<String> result = new ArrayList<>();
+
+        for (ItemGroup.Item item : items) {
+            String videoId = item.getVideoId();
+
+            if (videoId != null && skipped.add(videoId)) {
+                result.add(videoId);
+            }
+        }
+
+        return result;
+    }
+
+    /**
+     * The order to add the videos in: the reverse of the playlist kept here, whose newest is first (see ItemGroupImpl.add).
+     * YouTube dates each video with the time it's added: added in the playlist's order, its oldest had the latest date, and a
+     * playlist that shows the newest first (e.g. Watch later) put the merged ones on top, the oldest of them first.
+     */
+    static List<String> getMergeOrder(List<String> videoIds) {
+        List<String> result = new ArrayList<>(videoIds);
+        Collections.reverse(result);
+        return result;
+    }
+
+    /**
+     * The different videos of the playlist kept here
+     */
+    private static int countVideos(List<ItemGroup.Item> items) {
+        Set<String> result = new HashSet<>();
+
+        for (ItemGroup.Item item : items) {
+            if (item.getVideoId() != null) {
+                result.add(item.getVideoId());
+            }
+        }
+
+        return result.size();
     }
 
     /**
@@ -407,8 +539,9 @@ public class PlaylistServiceWrapper extends PlaylistService implements MediaServ
 
         MediaItem cachedVideo = PlaylistGroupServiceImpl.cachedItem;
 
+        // With its publish date: the age on its card comes from it (see PlaylistItemInfo)
         if (cachedVideo != null && Helpers.equals(cachedVideo.getVideoId(), videoId)) {
-            playlistGroup.add(ItemImpl.fromMediaItem(cachedVideo));
+            playlistGroup.add(PlaylistItemInfo.withPublishDate(ItemImpl.fromMediaItem(cachedVideo)));
             PlaylistGroupServiceImpl.addPlaylistGroup(playlistGroup); // move to the top
         } else { // Google api quota exceeded
             MediaItemMetadata ytMetadata = getWatchNextService().getMetadata(videoId);
@@ -416,7 +549,8 @@ public class PlaylistServiceWrapper extends PlaylistService implements MediaServ
             CharSequence subtitle = ytMetadata != null ? ytMetadata.getSecondTitle() : null;
             String badgeText = ytMetadata != null ? ytMetadata.getBadgeText() : null;
             String channelId = ytMetadata != null ? ytMetadata.getChannelId() : null;
-            playlistGroup.add(new ItemImpl(channelId, title, null, videoId, subtitle, badgeText, -1));
+            String author = ytMetadata != null ? ytMetadata.getAuthor() : null;
+            playlistGroup.add(PlaylistItemInfo.withPublishDate(new ItemImpl(channelId, title, null, videoId, subtitle, badgeText, -1, -1, author)));
             PlaylistGroupServiceImpl.addPlaylistGroup(playlistGroup); // move to the top
         }
     }
