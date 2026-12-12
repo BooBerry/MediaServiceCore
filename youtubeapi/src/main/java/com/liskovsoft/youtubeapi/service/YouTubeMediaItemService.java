@@ -43,6 +43,7 @@ import com.liskovsoft.youtubeapi.next.infocards.InfoCardsService;
 import com.liskovsoft.youtubeapi.next.v2.WatchNextService;
 import com.liskovsoft.youtubeapi.next.v2.WatchNextServiceWrapper;
 import com.liskovsoft.youtubeapi.panel.PanelService;
+import com.liskovsoft.youtubeapi.playlist.PlaylistMergeResult;
 import com.liskovsoft.youtubeapi.playlist.PlaylistService;
 import com.liskovsoft.youtubeapi.playlist.PlaylistServiceWrapper;
 import com.liskovsoft.youtubeapi.playlistgroups.PlaylistFile;
@@ -584,6 +585,19 @@ public class YouTubeMediaItemService implements MediaItemService {
         return RxHelper.fromRunnable(() -> {
             checkSigned();
             PlaylistServiceWrapper.instance().copyCachedPlaylist(playlistId);
+        });
+    }
+
+    /**
+     * Adds the videos of a playlist kept on this device to a playlist on YouTube, the ones it hasn't yet. Both stay.
+     * On a thread of its own: one request a video, so a big playlist would hold one of the pool's few threads for long
+     * (see RxHelper.fromCallableNow).
+     */
+    public Observable<PlaylistMergeResult> mergePlaylistToYouTubeObserve(String playlistId, String youTubePlaylistId) {
+        return RxHelper.createLong(emitter -> {
+            checkSigned();
+            emitter.onNext(PlaylistServiceWrapper.instance().mergeCachedPlaylist(playlistId, youTubePlaylistId));
+            emitter.onComplete();
         });
     }
 

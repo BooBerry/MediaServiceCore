@@ -4,6 +4,7 @@ import android.net.Uri
 import android.os.SystemClock
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo
+import com.liskovsoft.sharedutils.cronet.CronetHostWarmUp
 import com.liskovsoft.sharedutils.mylogger.Log
 import com.liskovsoft.sharedutils.okhttp.OkHttpManager
 import com.liskovsoft.sharedutils.okhttp.RequestScope
@@ -290,13 +291,17 @@ internal object FormatInfoWrapper {
         formatInfo.serverAbrStreamingUrl ?: formatInfo.adaptiveFormats?.firstOrNull { it.url != null }?.url
 
     /**
-     * Through the player's resolver (see resolvePrefetchedHost). Throws nothing: a lookup that fails is the start's to make again.
+     * Through the player's resolvers (see resolvePrefetchedHost): OkHttp's, and Cronet's own when its engine is made. Throws nothing: a
+     * lookup that fails is the start's to make again.
      */
     private fun lookUpHost(url: String) {
         var host: String? = null
 
         try {
             host = Uri.parse(url).host ?: return
+            // On Cronet's engine too, when the player has made one: it looks names up itself and keeps its own cache, so the lookup
+            // below left its first request to look the name up again (see CronetHostWarmUp). Its connection is made with it.
+            CronetHostWarmUp.warmUp(host)
             OkHttpManager.instance().client.dns.lookup(host)
         } catch (e: Exception) {
             Log.d(TAG, "Can't look up %s ahead: %s", host, e.message)

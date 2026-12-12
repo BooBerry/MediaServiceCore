@@ -12,9 +12,11 @@ import com.liskovsoft.youtubeapi.channelgroups.models.ItemGroupImpl
 import com.liskovsoft.youtubeapi.channelgroups.models.ItemImpl
 import com.liskovsoft.youtubeapi.next.v2.WatchNextServiceWrapper
 import com.liskovsoft.youtubeapi.playlistgroups.PlaylistGroupServiceImpl
+import com.liskovsoft.youtubeapi.playlistgroups.PlaylistItemInfo
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaGroup
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItem
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItemMetadata
+import com.liskovsoft.youtubeapi.videocategory.VideoCategoryService
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,12 +51,15 @@ class PlaylistCopyTest {
     fun setUp() {
         GlobalPreferences.instance(RuntimeEnvironment.getApplication())
         PlaylistGroupServiceImpl.onDataSynced("")
+        // No network: the videos have no publish date to find (see PlaylistItemInfoTest)
+        PlaylistItemInfo.resetForTesting { _, _ -> emptyMap() }
     }
 
     @After
     fun tearDown() {
         PlaylistGroupServiceImpl.onDataSynced("")
         PlaylistGroupServiceImpl.cachedItem = null
+        PlaylistItemInfo.resetForTesting(VideoCategoryService::getVideoCardDetails)
     }
 
     @Test

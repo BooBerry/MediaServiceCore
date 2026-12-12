@@ -40,8 +40,16 @@ internal data class ItemGroupImpl(
         return iconUrl
     }
 
+    /**
+     * A copy, taken under the lock of the items: a group is edited on several threads (a video's metadata syncs the Subscriptions and
+     * the Notifications, the Notifications' sync runs on its own, the subscribe and bell buttons), and the list itself would change
+     * under a reader. Each edit and read here holds the lock. Two edits of the ArrayList at once could leave a null in it, kept for
+     * the rest of the run: ZKVH81BK's /next metadata failed on it from 07:44 to the end of its run, 22 of 22, "Attempt to invoke
+     * interface method 'ItemGroup$Item.getChannelId()' on a null object reference" (no suggestions, no next video), where it worked
+     * till 06:34. A list of its own the caller may change (e.g. the one of a renamed group, see renameChannelGroup).
+     */
     override fun getItems(): List<Item> {
-        return items
+        return synchronized(items) { ArrayList(items) }
     }
 
     override fun getBadge(): String? {
@@ -49,23 +57,58 @@ internal data class ItemGroupImpl(
     }
 
     override fun findItem(channelOrVideoId: String): Item? {
-        return Helpers.findFirst(items) { mediaItem -> mediaItem.channelId == channelOrVideoId || mediaItem.videoId == channelOrVideoId }
+        return synchronized(items) {
+            Helpers.findFirst(items) { mediaItem -> mediaItem.channelId == channelOrVideoId || mediaItem.videoId == channelOrVideoId }
+        }
     }
 
     override fun add(item: Item) {
-        items.remove(item)
-        items.add(0, item)
+        synchronized(items) {
+            items.remove(item)
+            items.add(0, item)
+        }
+
         onChange.invoke(this)
     }
 
     override fun addAll(newItems: List<Item>) {
-        items.removeAll(newItems)
-        items.addAll(newItems)
+        synchronized(items) {
+            items.removeAll(newItems)
+            items.addAll(newItems)
+        }
+
         onChange.invoke(this)
     }
 
+    /**
+     * Puts the item the [transform] gives in the place of the one it's given, the order kept (e.g. once the publish dates are
+     * known, see PlaylistItemInfo). Null leaves the item as it is.
+     * Under the lock of the items: no edit of another thread comes between (see getItems). The transform is only a lookup.
+     */
+    fun update(transform: (Item) -> Item?) {
+        var isChanged = false
+
+        synchronized(items) {
+            for (index in items.indices) {
+                val new = transform(items[index])
+
+                if (new != null) {
+                    items[index] = new
+                    isChanged = true
+                }
+            }
+        }
+
+        if (isChanged) {
+            onChange.invoke(this)
+        }
+    }
+
     override fun remove(channelOrVideoId: String) {
-        val removed = Helpers.removeIf(items) { mediaItem -> mediaItem.channelId == channelOrVideoId || mediaItem.videoId == channelOrVideoId }
+        val removed = synchronized(items) {
+            Helpers.removeIf(items) { mediaItem -> mediaItem.channelId == channelOrVideoId || mediaItem.videoId == channelOrVideoId }
+        }
+
         if (!removed.isNullOrEmpty()) {
             onChange.invoke(this)
         }
@@ -79,17 +122,21 @@ internal data class ItemGroupImpl(
             return false
         }
 
-        return Helpers.containsIf(items) { mediaItem -> mediaItem.channelId == channelOrVideoId || mediaItem.videoId == channelOrVideoId }
+        return synchronized(items) {
+            Helpers.containsIf(items) { mediaItem -> mediaItem.channelId == channelOrVideoId || mediaItem.videoId == channelOrVideoId }
+        }
     }
 
     override fun isEmpty(): Boolean {
-        return items.isEmpty()
+        return synchronized(items) { items.isEmpty() }
     }
 
     override fun toString(): String {
+        val mergedItems = synchronized(items) { Helpers.mergeList(LIST_DELIM, items) }
+
         // Without aliases, as before them: an older version reads it the same
-        return if (aliases.isEmpty()) Helpers.merge(ITEM_DELIM, id, title, iconUrl, Helpers.mergeList(LIST_DELIM, items), badge)
-            else Helpers.merge(ITEM_DELIM, id, title, iconUrl, Helpers.mergeList(LIST_DELIM, items), badge, aliases.joinToString(ALIAS_DELIM))
+        return if (aliases.isEmpty()) Helpers.merge(ITEM_DELIM, id, title, iconUrl, mergedItems, badge)
+            else Helpers.merge(ITEM_DELIM, id, title, iconUrl, mergedItems, badge, aliases.joinToString(ALIAS_DELIM))
     }
 
     override fun equals(other: Any?): Boolean {

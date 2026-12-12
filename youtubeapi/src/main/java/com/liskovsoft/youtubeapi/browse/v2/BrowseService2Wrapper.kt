@@ -10,9 +10,11 @@ import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.BaseMediaGroup
 import com.liskovsoft.youtubeapi.playlist.PlaylistOrder
 import com.liskovsoft.youtubeapi.playlist.PlaylistServiceWrapper
 import com.liskovsoft.youtubeapi.playlistgroups.PlaylistGroupServiceImpl
+import com.liskovsoft.youtubeapi.playlistgroups.PlaylistItemInfo
 import com.liskovsoft.youtubeapi.service.YouTubeSignInService
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaGroup
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItem
+import java.text.Collator
 
 internal object BrowseService2Wrapper: BrowseService2() {
     override fun getSubscriptions(): MediaGroup? {
@@ -50,7 +52,7 @@ internal object BrowseService2Wrapper: BrowseService2() {
     override fun getSubscribedChannelsByName(): MediaGroup? {
         // Backup channels ones
         // Add each channel on subscribe
-        return getCachedChannels(super.getSubscribedChannelsByName())
+        return getCachedChannels(super.getSubscribedChannelsByName(), byName = true)
     }
 
     override fun getSubscribedChannelsWithIds(): MediaGroup? {
@@ -64,13 +66,21 @@ internal object BrowseService2Wrapper: BrowseService2() {
         return getCachedChannels(super.getSubscribedChannelsByNewContent())
     }
 
-    private fun getCachedChannels(subscribedChannels: MediaGroup?): MediaGroup? {
+    /**
+     * YouTube's channels, or the ones kept on this device when it gives none (e.g. signed out), in the order they were subscribed to,
+     * or by name, as YouTube gives its own for Alphabetically
+     */
+    internal fun getCachedChannels(subscribedChannels: MediaGroup?, byName: Boolean = false): MediaGroup? {
         if (subscribedChannels == null || subscribedChannels.isEmpty) {
             val channelGroup = ChannelGroupServiceImpl.getSubscribedChannelGroup()
 
             return if (channelGroup.isEmpty) null else channelGroup.let {
+                val items = if (byName) Collator.getInstance().let { collator ->
+                    it.items?.sortedWith(Comparator<ItemGroup.Item> { first, second -> collator.compare(first.title ?: "", second.title ?: "") })
+                } else it.items
+
                 YouTubeMediaGroup(MediaGroup.TYPE_CHANNEL_UPLOADS).apply {
-                    mediaItems = it.items?.map {
+                    mediaItems = items?.map {
                         YouTubeMediaItem().apply {
                             title = it.title
                             secondTitle = it.subtitle
@@ -157,20 +167,44 @@ internal object BrowseService2Wrapper: BrowseService2() {
     }
 
     /**
+     * One kept on this device as its cards show it, without looking its videos up again: opening it did (see getCachedGroup).
+     * YouTube's, else a copy kept here of one from before, as getChannel opens it.
+     */
+    override fun getPlaylistVideos(playlistId: String): MediaGroup? {
+        if (PlaylistServiceWrapper.isCachedPlaylist(playlistId)) {
+            // An empty one has no group (see getCachedGroup): it has nothing to find, it didn't fail
+            return getCachedGroup(playlistId, MediaGroup.TYPE_CHANNEL_UPLOADS, isRefreshed = false)
+                ?: YouTubeMediaGroup(MediaGroup.TYPE_CHANNEL_UPLOADS).apply { mediaItems = emptyList() }
+        }
+
+        return super.getPlaylistVideos(playlistId) ?: getCachedGroup(playlistId, MediaGroup.TYPE_CHANNEL_UPLOADS, isRefreshed = false)
+    }
+
+    /**
      * A playlist kept on this device, by an id YouTube can't open. The entry of a copy of a YouTube playlist from before (e.g. pinned)
      * has its YouTube id: the copy is found by the id of its own now (see PlaylistGroupServiceImpl.separated).
+     * @param isRefreshed its videos looked up as they are now (see PlaylistItemInfo.refresh), else as they were kept
      */
-    internal fun getCachedGroup(reloadPageKey: String?, type: Int): MediaGroup? {
+    internal fun getCachedGroup(reloadPageKey: String?, type: Int, isRefreshed: Boolean = true): MediaGroup? {
         val group = PlaylistGroupServiceImpl.findPlaylistGroup(reloadPageKey)
             ?: reloadPageKey?.let { PlaylistGroupServiceImpl.findPlaylistGroup(ItemGroupImpl.playlistCopyId(it)) }
         if (group != null && !group.isEmpty) {
+            // The view counts and the ages as they are now, not as they were when the videos were saved
+            val details = if (isRefreshed) PlaylistItemInfo.refresh(group) else emptyMap()
+            val nowMs = System.currentTimeMillis()
+
             return YouTubeMediaGroup(type).apply {
                 title = group.title
                 isKeptOnDevice = true
                 mediaItems = group.items?.map {
+                    val itemDetails = it.videoId?.let { id -> details[id] }
+
                     YouTubeMediaItem().apply {
                         title = it.title
-                        secondTitle = it.subtitle
+                        secondTitle = PlaylistItemInfo.getSecondTitle(it, itemDetails, nowMs)
+                        // The channel by itself, not read from the second line: that one may be the text it was saved with
+                        // (e.g. "260 views • 2 minutes ago"), without it
+                        author = PlaylistItemInfo.getAuthor(it, itemDetails)
                         cardImageUrl = it.iconUrl
                         videoId = it.videoId
                         channelId = it.channelId

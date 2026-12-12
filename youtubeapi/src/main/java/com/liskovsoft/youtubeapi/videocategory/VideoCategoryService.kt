@@ -5,10 +5,12 @@ import com.liskovsoft.googleapi.youtubedata3.YouTubeDataApi
 import com.liskovsoft.googleapi.youtubedata3.data.SnippetResponse
 import com.liskovsoft.googleapi.youtubedata3.data.SnippetWrapper
 import com.liskovsoft.googleapi.youtubedata3.data.getCategoryId
+import com.liskovsoft.googleapi.youtubedata3.data.getChannelTitle
 import com.liskovsoft.googleapi.youtubedata3.data.getChannelUrl
 import com.liskovsoft.googleapi.youtubedata3.data.getTitle
 import com.liskovsoft.googleapi.youtubedata3.data.getPublishedAt
 import com.liskovsoft.googleapi.youtubedata3.data.getTopics
+import com.liskovsoft.googleapi.youtubedata3.data.getViewCount
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper
 import com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper
 import com.liskovsoft.mediaserviceinterfaces.data.VideoCategory
@@ -142,6 +144,33 @@ internal object VideoCategoryService {
     }
 
     /**
+     * The channel's name, the view count and the publish date of the videos, as they are now (e.g. for a playlist kept on this
+     * device, whose cards were saved with the texts of then). The Data API with the user's own key, then the player for the ones of
+     * [playerVideoIds] it didn't give: one request per video.
+     * @return video id -> details. Failed videos are left out. One the player told nothing of (e.g. deleted) has its details null.
+     */
+    @JvmStatic
+    fun getVideoCardDetails(videoIds: List<String>, playerVideoIds: Collection<String>): Map<String, VideoCardDetails> {
+        val ids = videoIds.distinct()
+
+        if (ids.isEmpty()) {
+            return emptyMap()
+        }
+
+        val result = mutableMapOf<String, VideoCardDetails>()
+
+        getDataApiKey()?.let { result.putAll(getDataApiCardDetails(ids, it)) }
+
+        val dataApiCount = result.size
+
+        result.putAll(getPlayerValues(ids.filter { it in playerVideoIds && !result.containsKey(it) }, ::getCardDetails))
+
+        Log.d(TAG, "Card details of %s videos: %s from the Data API, %s from the player", ids.size, dataApiCount, result.size - dataApiCount)
+
+        return result
+    }
+
+    /**
      * The Data API only, two requests per 50 videos (the channels, then their handles and names): the player has no handle,
      * the caller looks up the rest its own way
      * @return video id -> the channel that uploaded it, empty without a usable key.
@@ -263,6 +292,20 @@ internal object VideoCategoryService {
         getDataApiItems(videoIds, key) { requestDataApi(mYouTubeDataApi.getVideoPublishedDates(it.joinToString(","), key)) }.forEach { item ->
             val videoId = item.id ?: return@forEach
             parseDateMs(item.getPublishedAt())?.let { result[videoId] = it }
+        }
+
+        return result
+    }
+
+    /**
+     * @return the videos found. The ones missing are left to the player lookup (e.g. private).
+     */
+    private fun getDataApiCardDetails(videoIds: List<String>, key: String): Map<String, VideoCardDetails> {
+        val result = mutableMapOf<String, VideoCardDetails>()
+
+        getDataApiItems(videoIds, key) { requestDataApi(mYouTubeDataApi.getVideoCardDetails(it.joinToString(","), key)) }.forEach { item ->
+            val videoId = item.id ?: return@forEach
+            result[videoId] = VideoCardDetails(item.getChannelTitle(), item.getViewCount(), parseDateMs(item.getPublishedAt()))
         }
 
         return result
@@ -395,6 +438,18 @@ internal object VideoCategoryService {
      */
     private fun getPublishedDate(videoId: String): Long? {
         return getMicroformat(videoId)?.let { parseDateMs(it.publishDate ?: it.uploadDate) ?: NO_DATE }
+    }
+
+    /**
+     * @return null when every request failed. What the response doesn't tell is null, all of it when it tells nothing (e.g. a
+     * deleted video, or a bot check).
+     */
+    private fun getCardDetails(videoId: String): VideoCardDetails? {
+        val result = getPlayerResult(videoId) ?: return null
+        val microformat = result.microformat?.playerMicroformatRenderer
+
+        return VideoCardDetails(result.videoDetails?.author, result.videoDetails?.viewCount?.toLongOrNull(),
+            parseDateMs(microformat?.publishDate ?: microformat?.uploadDate))
     }
 
     /**

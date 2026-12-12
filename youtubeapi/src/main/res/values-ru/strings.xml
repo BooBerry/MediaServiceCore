@@ -1,4 +1,10 @@
 <resources>
     <string name="dump_debug_info">Произошла ошибка. Пожалуйста, отошлите этот файл в службу поддержки: %s</string>
     <string name="section_trending">В тренде</string>
+    <plurals name="view_count">
+        <item quantity="one">%s просмотр</item>
+        <item quantity="few">%s просмотра</item>
+        <item quantity="many">%s просмотров</item>
+        <item quantity="other">%s просмотра</item>
+    </plurals>
 </resources>

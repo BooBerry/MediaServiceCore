@@ -346,10 +346,12 @@ public class YouTubeAccountManager {
             String refreshToken = selectedAccount != null ? ((YouTubeAccount) selectedAccount).getRefreshToken() : null;
 
             for (AccountInt newAccount : newAccounts) {
-                YouTubeAccount account = YouTubeAccount.from(newAccount);
-                if (refreshToken != null) {
-                    account.setRefreshToken(refreshToken);
+                YouTubeAccount account = readAgain(mAccounts, YouTubeAccount.from(newAccount), refreshToken);
+
+                if (account == null) {
+                    continue;
                 }
+
                 account.setSelected(account.equals(selectedAccount));
                 addAccount(account);
             }
@@ -357,6 +359,21 @@ public class YouTubeAccountManager {
         }
 
         mStorageSynced = true;
+    }
+
+    /**
+     * The account of the sign-in as YouTube has it now, with the sign-in's token (see syncStorage). Null when it isn't stored: the
+     * user removed it, and adding it again brought it back on every start. A profile made on YouTube since comes with the next
+     * sign-in (see persistRefreshToken).
+     */
+    @Nullable
+    static YouTubeAccount readAgain(List<Account> storedAccounts, YouTubeAccount account, @Nullable String refreshToken) {
+        // Before the match: by the token, the account renamed since is still the stored one
+        if (refreshToken != null) {
+            account.setRefreshToken(refreshToken);
+        }
+
+        return storedAccounts.contains(account) ? account : null;
     }
 
     private void notifyListeners() {

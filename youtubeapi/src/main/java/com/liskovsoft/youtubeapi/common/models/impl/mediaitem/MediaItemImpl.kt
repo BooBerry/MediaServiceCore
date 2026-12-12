@@ -42,6 +42,7 @@ internal open class WrapperMediaItem(internal val itemWrapper: ItemWrapper): Bas
     override val isLiveItem by lazy { itemWrapper.isLive() }
     override val isUpcomingItem by lazy { itemWrapper.isUpcoming() }
     override val isShortsItem by lazy { itemWrapper.isShorts() }
+    override val hasPortraitThumbnailItem by lazy { itemWrapper.getThumbnails()?.isPortrait() }
     override val isDateMissingItem by lazy { itemWrapper.isDateMissing() }
     override val isMovieItem by lazy { itemWrapper.isMovie() }
     override val isShowItem by lazy { itemWrapper.isShow() }

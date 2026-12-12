@@ -3,4 +3,9 @@
     <!-- Debug info has been dumped to: %s -->
     <string name="dump_debug_info">Error occurred. Please, send this file to the support team: %s</string>
     <string name="section_trending">Trending</string>
+    <!-- The view count of a video on its card, e.g. "1.2M views" -->
+    <plurals name="view_count">
+        <item quantity="one">%s view</item>
+        <item quantity="other">%s views</item>
+    </plurals>
 </resources>
