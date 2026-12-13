@@ -154,7 +154,15 @@ public final class ClientAttempts {
         }
 
         public static Attempt http(String client, int code) {
-            return new Attempt(client, RESULT_HTTP_PREFIX + code, null, null, null);
+            return http(client, code, null);
+        }
+
+        /**
+         * @param answer how the server answered, in its error (see VideoInfoService#describeErrorAnswer), e.g. "server 9480 ms,
+         *               text/html: Sorry... automated queries", null when not known
+         */
+        public static Attempt http(String client, int code, @Nullable String answer) {
+            return new Attempt(client, RESULT_HTTP_PREFIX + code, null, null, answer);
         }
 
         public static Attempt unplayable(String client, @Nullable String status, @Nullable String reason) {

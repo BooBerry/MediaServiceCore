@@ -155,6 +155,11 @@ internal object FormatInfoWrapper {
      */
     private const val OTHER_FETCH_WAIT_MS = 1_500L
     /**
+     * The video's own prefetch running this long is stuck: its fetch has it cancelled, and gets the formats itself (see yieldLock). A
+     * fetch takes 0.5-5 s; one waited for that much longer is given up anyway.
+     */
+    private const val OWN_PREFETCH_STUCK_MS = 10_000L
+    /**
      * Of a video start the app tells is running (see setStartInProgress), when it began, in the time of SystemClock#elapsedRealtime;
      * -1 for none. Under mStartLock.
      */
@@ -189,9 +194,12 @@ internal object FormatInfoWrapper {
             // Told before the wait too: a start left inside it says what it waited for (97Z1YWD3 start 42 and WVE7ZKDD's two at
             // 22:18:28/33 gave up in a "lock wait, still going" that named nothing)
             lockWait.describe(holder)
-            // Another video's prefetch goes at once, another video's fetch from before the start after a while (see yieldLock)
+            // A prefetch's: what it's at, for a start given up while it waits (see FetchStages#peek)
+            lockWait.waitsForPrefetch(getPrefetchVideoId())
+            // Another video's prefetch goes at once, another video's fetch from before the start after a while, the video's own prefetch
+            // once it's stuck (see yieldLock)
             yieldLock(videoId)
-            yieldLater = RxHelper.runAsync({ yieldLock(videoId, true) }, OTHER_FETCH_WAIT_MS)
+            yieldLater = RxHelper.runAsync({ yieldLock(videoId, true) }, getYieldDelayMs(videoId))
 
             return withLock("$LOCK_FETCH $videoId") {
                 yieldLater?.dispose()
@@ -319,7 +327,9 @@ internal object FormatInfoWrapper {
      * the next video's prefetch of another video, which nobody waits for yet, or, once the fetch has waited OTHER_FETCH_WAIT_MS, another
      * video's fetch that took the lock before the start running now began (see setStartInProgress): the video the user left, or a
      * check of one. Clicks waited 2.2-13.9 s on 6 devices: MRPMC1GV 11.2 s behind "next video's prefetch L138_RI3FEc", N8TJN6Y6 6.8 s
-     * behind "fetch etqtsqIHSrU". The video's own fetch or prefetch is waited for: its formats are the ones it gets.
+     * behind "fetch etqtsqIHSrU". The video's own fetch is waited for: its formats are the ones it gets. So is its own prefetch, till
+     * it has run OWN_PREFETCH_STUCK_MS: then it's cancelled, and the fetch gets them itself. B9H4GFHJ 01:25:08: an autoplay gave up
+     * after 60 s behind its own video's prefetch, still going 80 s in.
      *
      * @param isLate the fetch has waited OTHER_FETCH_WAIT_MS
      */
@@ -327,22 +337,49 @@ internal object FormatInfoWrapper {
         // Read together: another fetch's scope isn't cancelled for this holder's name
         val (holder, takenMs, scope) = synchronized(mHolderLock) { Triple(mLockHolder, mLockTakenMs, mLockHolderScope) }
 
-        if (holder == null || scope == null) {
+        if (holder == null || scope == null || scope.isCancelled()) {
             return
         }
 
-        if (holder.endsWith(" $videoId") || scope.isCancelled()) {
+        val isPrefetch = holder.startsWith("$LOCK_PREFETCH ") || holder.startsWith("$LOCK_FOCUS_PREFETCH ")
+        val isOwn = holder.endsWith(" $videoId")
+
+        if (isOwn && !(isLate && isPrefetch)) {
             return
         }
 
         val startBeganMs = synchronized(mStartLock) { mStartBeganMs }
-        val isOtherPrefetch = holder.startsWith("$LOCK_PREFETCH ") || holder.startsWith("$LOCK_FOCUS_PREFETCH ")
+        val isOtherPrefetch = isPrefetch && !isOwn
+        val isOwnPrefetchLate = isPrefetch && isOwn && isLate && takenMs >= 0 && SystemClock.elapsedRealtime() - takenMs >= OWN_PREFETCH_STUCK_MS
         val isOtherFetchBeforeStart = isLate && holder.startsWith("$LOCK_FETCH ") && startBeganMs >= 0 && takenMs in 0 until startBeganMs
 
-        if (isOtherPrefetch || isOtherFetchBeforeStart) {
+        if (isOtherPrefetch || isOwnPrefetchLate || isOtherFetchBeforeStart) {
             Log.d(TAG, "The fetch of %s doesn't wait for %s: cancelled", videoId, holder)
             scope.cancel()
         }
+    }
+
+    /**
+     * The video whose prefetch holds the lock, null for none (another fetch, nothing)
+     */
+    private fun getPrefetchVideoId(): String? {
+        val holder = synchronized(mHolderLock) { mLockHolder } ?: return null
+
+        return if (holder.startsWith("$LOCK_PREFETCH ") || holder.startsWith("$LOCK_FOCUS_PREFETCH ")) holder.substringAfterLast(' ') else null
+    }
+
+    /**
+     * When a fetch looks at the lock's holder again (see yieldLock): OTHER_FETCH_WAIT_MS on, or once its own video's prefetch holding it
+     * has run OWN_PREFETCH_STUCK_MS, whichever is later
+     */
+    private fun getYieldDelayMs(videoId: String): Long {
+        val (holder, takenMs) = synchronized(mHolderLock) { Pair(mLockHolder, mLockTakenMs) }
+
+        if (holder == null || takenMs < 0 || !isPrefetchOf(holder, videoId)) {
+            return OTHER_FETCH_WAIT_MS
+        }
+
+        return maxOf(OTHER_FETCH_WAIT_MS, takenMs + OWN_PREFETCH_STUCK_MS - SystemClock.elapsedRealtime())
     }
 
     /**

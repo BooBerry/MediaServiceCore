@@ -124,6 +124,11 @@ public final class FetchStages {
          */
         @Nullable
         private volatile String mOpenDetail;
+        /**
+         * The video whose prefetch it waits for (see {@link #waitsForPrefetch}), null for none
+         */
+        @Nullable
+        private volatile String mPrefetchVideoId;
 
         private Span(@Nullable Trace trace, String name, int depth, long startMs) {
             mTrace = trace;
@@ -138,6 +143,15 @@ public final class FetchStages {
          */
         public void describe(@Nullable String detail) {
             mOpenDetail = detail;
+        }
+
+        /**
+         * It waits for the video's prefetch (see {@link #runPrefetch}): a fetch that hangs in it shows what the prefetch is at, under it
+         * (see {@link #peek}). B9H4GFHJ 01:25:08: an autoplay given up after 60 s in a lock wait on its own video's prefetch, 80 s in,
+         * and nothing told what the prefetch ran.
+         */
+        public void waitsForPrefetch(@Nullable String videoId) {
+            mPrefetchVideoId = videoId;
         }
 
         /**
@@ -466,6 +480,36 @@ public final class FetchStages {
         }
     }
 
+    /**
+     * The stages of the prefetch the span waits for (see Span#waitsForPrefetch) since it began, ended or not, nested under it, its outer
+     * "prefetch" stage left out: the ones still going end {@link Stage#OPEN}
+     */
+    private static void addOpenPrefetchStages(List<Stage> result, Span wait) {
+        String key = PREFETCH_KEY + wait.mPrefetchVideoId;
+        List<Stage> stages = new ArrayList<>();
+        List<Stage> ended = sStages.get(key);
+
+        if (ended != null) {
+            stages.addAll(ended);
+        }
+
+        for (Span span : sOpenSpans) {
+            if (span.mTrace != null && span.mTrace.videoId.equals(key)) {
+                stages.add(new Stage(span.mName, span.mTrace.withMark(span.mOpenDetail), span.mDepth, span.mStartMs, Stage.OPEN));
+            }
+        }
+
+        for (Stage stage : stages) {
+            if (stage.depth == 0 || !stage.isOpen() && stage.endMs < wait.mStartMs) {
+                continue;
+            }
+
+            String detail = stage.detail == null ? PREFETCH : stage.detail + ", " + PREFETCH;
+            result.add(new Stage(stage.name, wait.mTrace.withMark(detail), wait.mDepth + stage.depth, Math.max(stage.startMs, wait.mStartMs),
+                    stage.endMs));
+        }
+    }
+
     private static synchronized void addOpenSpan(Span span) {
         sOpenSpans.add(span);
     }
@@ -578,6 +622,7 @@ public final class FetchStages {
         }
 
         List<Stage> warmUpStages = new ArrayList<>();
+        List<Stage> prefetchStages = new ArrayList<>();
 
         for (Span span : sOpenSpans) {
             if (span.mTrace != null && span.mTrace.videoId.equals(videoId)) {
@@ -589,10 +634,16 @@ public final class FetchStages {
                 if (isWarmUpWait(detail) && !WARM_UP_KEY.equals(videoId)) {
                     addOpenWarmUpStages(warmUpStages, span);
                 }
+
+                // Waits for a prefetch still: what it's at, under it (see Span#waitsForPrefetch)
+                if (span.mPrefetchVideoId != null) {
+                    addOpenPrefetchStages(prefetchStages, span);
+                }
             }
         }
 
         result.addAll(warmUpStages);
+        result.addAll(prefetchStages);
 
         Collections.sort(result, (a, b) -> a.startMs != b.startMs ? Long.compare(a.startMs, b.startMs) : Integer.compare(a.depth, b.depth));
 

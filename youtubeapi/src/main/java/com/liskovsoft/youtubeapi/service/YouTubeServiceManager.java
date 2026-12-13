@@ -164,13 +164,49 @@ public class YouTubeServiceManager implements ServiceManager {
     @Override
     public String switchNextClientOrPoToken() {
         FormatInfoWrapper.invalidateCache();
-        return FormatInfoWrapper.switchNextFormat(false);
+        String next = FormatInfoWrapper.switchNextFormat(false);
+
+        if (next != null) {
+            onRunClientChanged(next, "switch_next_client");
+        }
+
+        return next;
     }
 
     @Override
     public void switchNextClientNow() {
         FormatInfoWrapper.invalidateCache();
-        FormatInfoWrapper.switchNextFormat(true);
+        onRunClientChanged(FormatInfoWrapper.switchNextFormat(true), "switch_next_client_now");
+    }
+
+    /**
+     * Told when the run's client changes (see #setRunClientListener)
+     */
+    public interface RunClientListener {
+        /**
+         * @param client the one the run's videos are fetched with now, e.g. VISIONOS, INNERTUBE; null when not known
+         * @param how what changed it: switch_next_client, switch_next_client_now or reset_client
+         */
+        void onRunClientChanged(@Nullable String client, String how);
+    }
+
+    @Nullable
+    private static volatile RunClientListener sRunClientListener;
+
+    /**
+     * The diagnostics' (see the app's RunClient): a start fetched with the run's client says since when and how it is that one.
+     * 5YFMM1P1: two starts on VISIONOS as "the run's client", the settings saying TV, and nothing told what had switched it.
+     */
+    public static void setRunClientListener(@Nullable RunClientListener listener) {
+        sRunClientListener = listener;
+    }
+
+    private static void onRunClientChanged(@Nullable String client, String how) {
+        RunClientListener listener = sRunClientListener;
+
+        if (listener != null) {
+            listener.onRunClientChanged(client, how);
+        }
     }
 
     @Override
@@ -208,6 +244,7 @@ public class YouTubeServiceManager implements ServiceManager {
     @Override
     public void resetClient() {
         FormatInfoWrapper.resetClient();
+        onRunClientChanged(FormatInfoWrapper.getClientName(), "reset_client");
     }
 
     @Override

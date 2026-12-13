@@ -34,6 +34,10 @@ object NextExchanges {
      */
     const val PURPOSE_METADATA = "metadata"
     /**
+     * A video's metadata asked again without the account, its /next refused as automated queries (see WatchNextService#getWatchNext)
+     */
+    const val PURPOSE_METADATA_SIGNED_OUT = "metadata_signed_out"
+    /**
      * A video's owners' channels (see WatchNextService#getChannelHandles)
      */
     const val PURPOSE_CHANNEL_HANDLES = "channel_handles"
@@ -51,14 +55,27 @@ object NextExchanges {
      */
     const val PURPOSE_COMMENT_LIKE = "comment_like"
     /**
+     * A video's /next refused as automated queries, asked again unchanged: the control of the two below, asked at the same time
+     * (see NextRefusalProbes)
+     */
+    const val PURPOSE_PROBE_SAME = "probe_same"
+    /**
+     * The refused one asked again with the client's name and version in headers, as the TV /player is
+     */
+    const val PURPOSE_PROBE_CLIENT_HEADERS = "probe_client_headers"
+    /**
+     * The refused one asked again without the account
+     */
+    const val PURPOSE_PROBE_SIGNED_OUT = "probe_signed_out"
+    /**
      * Made with no purpose told
      */
     const val PURPOSE_OTHER = "other"
     private const val PATH = "/youtubei/v1/next"
     /**
-     * Of a failed answer's body, at most: an HTML page's text may come after its head
+     * Of a failed answer's body, at most: an HTML page's text may come after its head, and the app keeps a page's whole text
      */
-    private const val MAX_BODY_CHARS = 4_096L
+    private const val MAX_BODY_CHARS = 16_384L
     private val TAG = NextExchanges::class.java.simpleName
 
     fun interface Listener {
@@ -145,7 +162,7 @@ object NextExchanges {
         var isTokenMade = false
             internal set
         /**
-         * The start of a failed answer's body (up to 4 KB), as it came: e.g. the server's error, or a page in place of the answer.
+         * The start of a failed answer's body (up to 16 KB), as it came: e.g. the server's error, or a page in place of the answer.
          * Null for none.
          */
         var errorBody: String? = null
