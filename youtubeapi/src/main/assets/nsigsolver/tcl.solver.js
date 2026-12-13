@@ -888,7 +888,10 @@ var tclSolver = (function (meriyah, astring) {
   }
 
   function preprocessPlayer(baseJsData) {
+    // Timed, for the preprocess's row to say where its time went (NP7D1G20: 18.4 s on a first run, nothing told of it)
+    const parseStart = Date.now();
     let parsedBaseJs = meriyah.parse(baseJsData);
+    const parseMs = Date.now() - parseStart;
 
     let globalArray = findGlobalArray(parsedBaseJs);
 
@@ -948,28 +951,43 @@ var tclSolver = (function (meriyah, astring) {
       );
     }
 
+    const full = render(null);
+
     // A player that has the mark itself can't be pruned: the skeletons' marks wouldn't be told from its own
-    return { full: render(null), render, bodies, canPrune: baseJsData.indexOf(BODY_MARK) === -1 };
+    return {
+      full, render, bodies, canPrune: baseJsData.indexOf(BODY_MARK) === -1,
+      parseMs, extractMs: Date.now() - parseStart - parseMs
+    };
   }
 
   // Entry point matching the calling convention used by TclChallengeProvider:
   // input = { type: "player", player: "<base.js source>", challenges: [...], output_preprocessed: true, prune?: false }
   //       | { type: "preprocessed", preprocessed_player: "<cached script from a prior result>", challenges: [...] }
-  // output = { type: "result", results: { "<challenge>": "<decoded n>" }, preprocessed_player?: "..." }
+  // output = { type: "result", results: { "<challenge>": "<decoded n>" }, preprocessed_player?: "...", timings?: {...} }
   //        | { type: "error", error: "..." }
+  // A player's preprocess says how long its steps took, in ms: timings = { parse, extract, compile, prune } (prune null when not pruned)
   // The preprocessed player given is pruned (see pruneExtract), unless prune is false.
   function main(input) {
     try {
       const extract = input.type === "preprocessed" ? null : preprocessPlayer(input.player);
       const preprocessedPlayer = extract ? extract.full : input.preprocessed_player;
+      const compileStart = Date.now();
       const nFunction = new Function(preprocessedPlayer)();
+      const compileMs = Date.now() - compileStart;
       const results = {};
       for (const challenge of input.challenges) {
         results[challenge] = nFunction(challenge);
       }
       const output = { type: "result", results: results };
       if (input.type === "player" && input.output_preprocessed) {
+        const pruneStart = Date.now();
         output.preprocessed_player = input.prune === false ? preprocessedPlayer : pruneExtract(extract, nFunction);
+        output.timings = {
+          parse: extract.parseMs,
+          extract: extract.extractMs,
+          compile: compileMs,
+          prune: input.prune === false ? null : Date.now() - pruneStart
+        };
       }
       return output;
     } catch (error) {
