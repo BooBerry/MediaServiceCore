@@ -18,8 +18,23 @@ public interface MediaItem {
     int CHANNEL_TAB_PLAYLISTS = 6;
     int CHANNEL_TAB_RELEASES = 7;
     int CHANNEL_TAB_COURSES = 8;
+    // What the service's Hide content filters found the item to be (see getContentFlags)
+    int CONTENT_FLAG_SHORTS = 1;
+    int CONTENT_FLAG_LIVE = 1 << 1;
+    int CONTENT_FLAG_UPCOMING = 1 << 2;
+    int CONTENT_FLAG_WATCHED = 1 << 3;
+    int CONTENT_FLAG_MIX = 1 << 4;
+    int CONTENT_FLAG_STATION = 1 << 5;
 
     int getType();
+    /**
+     * What the service's Hide content filters found the item to be when its row was made, CONTENT_FLAG_* bits: only the ones the
+     * filters of that row look at, so the item is hidden by the filters on now exactly as the row would hide it if it were made again
+     * (see ContentFilter of youtubeapi). 0 for an item no filter looked at.
+     */
+    default int getContentFlags() {
+        return 0;
+    }
     /**
      * The tab of a channel's page the item opens (e.g. <b>"Videos"</b>, <b>"Shorts"</b> at the end of the page), one of CHANNEL_TAB_*: a
      * tile with the icon of the tab and no image. Found by the style of the tile and the name of its icon, which aren't translated.<br/>

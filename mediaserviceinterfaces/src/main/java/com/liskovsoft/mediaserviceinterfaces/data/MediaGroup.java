@@ -50,6 +50,15 @@ public interface MediaGroup {
     int getType();
     @Nullable
     List<MediaItem> getMediaItems();
+    /**
+     * Every item of the row in its order: the ones of getMediaItems() and the ones the service's Hide content filters left out of
+     * them (see MediaItem.getContentFlags), so a change of the filters can show them without loading the row again.<br/>
+     * Null when the filters left none out: getMediaItems() is all of it then.
+     */
+    @Nullable
+    default List<MediaItem> getAllMediaItems() {
+        return null;
+    }
     String getTitle();
     // Below settings for Channel section group
     String getChannelId();

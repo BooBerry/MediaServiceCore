@@ -7,8 +7,9 @@ import com.liskovsoft.youtubeapi.browse.v2.BrowseService2
 import com.liskovsoft.youtubeapi.browse.v2.BrowseService2Wrapper
 import com.liskovsoft.youtubeapi.common.models.gen.ItemWrapper
 import com.liskovsoft.youtubeapi.common.models.gen.isStation
+import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.BaseMediaItem
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaGroup
-import com.liskovsoft.youtubeapi.service.internal.MediaServiceData
+import com.liskovsoft.youtubeapi.service.internal.ContentFilter
 import com.liskovsoft.youtubeapi.videocategory.PublishedDates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -57,8 +58,17 @@ internal object ChannelFeedService {
                 return null
             }
 
+            val all = order(channels, System.currentTimeMillis())
+            // Only the stations are hidden in the feed: not what else a channel's page found its items to be (see readChannel)
+            all.forEach { (it as? BaseMediaItem)?.setContentFlags(it.getContentFlags() and MediaItem.CONTENT_FLAG_STATION) }
+            // The stations when they're hidden (see MediaServiceData.CONTENT_STATIONS), kept so they can show without a reload
+            val hiddenFlags = ContentFilter.getHiddenFlags(type)
+            val shown = all.filter { (it.getContentFlags() and hiddenFlags) == 0 }
+
             YouTubeMediaGroup(type).apply {
-                mediaItems = order(channels, System.currentTimeMillis())
+                mediaItems = shown
+
+                if (shown.size != all.size) setAllMediaItems(all)
             }
         } catch (e: InterruptedException) {
             // Left, e.g. another section was opened
@@ -107,14 +117,13 @@ internal object ChannelFeedService {
     private fun <T> readTwice(read: () -> T?): T? = read() ?: read()
 
     /**
-     * Without the stations when they're hidden (see MediaServiceData.CONTENT_STATIONS): the playlists come as they are, not as a
-     * group that leaves them out (see MediaGroupOptions.removeStations)
+     * The stations marked as such (see MediaItem.CONTENT_FLAG_STATION): the playlists come as they are, not as a group that leaves
+     * them out (see MediaGroupOptions.removeStations), so the feed hides them while they're hidden (see getFeed)
      */
     private fun toItems(items: List<ItemWrapper?>, channelId: String): List<MediaItem> {
-        val removeStations = MediaServiceData.instance().isContentHidden(MediaServiceData.CONTENT_STATIONS)
-
-        return items.mapNotNull { if (it != null && !(removeStations && it.isStation())) ChannelFeedMediaItem(it, channelId) else null }
-            .filter { it.videoId != null && !it.isShorts }
+        return items.mapNotNull { wrapper ->
+            wrapper?.let { ChannelFeedMediaItem(it, channelId).apply { if (it.isStation()) setContentFlags(MediaItem.CONTENT_FLAG_STATION) } }
+        }.filter { it.videoId != null && !it.isShorts }
     }
 
     /**
@@ -138,11 +147,15 @@ internal object ChannelFeedService {
 
         val newest = channels.flatMap { channel ->
             val (onAir, others) = (channel.videos + channel.liveStreams).partition { it.isLive }
-            onAir + others.sortedWith(newestFirst).take(MAX_CHANNEL_VIDEOS)
+            // A station doesn't take a video's place: the videos are the same whether the stations are hidden or not
+            val (stations, videos) = others.partition { (it.getContentFlags() and MediaItem.CONTENT_FLAG_STATION) != 0 }
+            onAir + stations + videos.sortedWith(newestFirst).take(MAX_CHANNEL_VIDEOS)
         }
 
-        // A video of another channel can come from a channel's page
-        return newest.distinctBy { it.videoId }.sortedWith(compareByDescending<MediaItem> { it.isLive }.then(newestFirst))
+        // A video of another channel can come from a channel's page. A video is kept over a station of the same id (e.g. its live
+        // stream): the station may be hidden (see getFeed), as it was left out before
+        return newest.sortedBy { (it.getContentFlags() and MediaItem.CONTENT_FLAG_STATION) != 0 }.distinctBy { it.videoId }
+            .sortedWith(compareByDescending<MediaItem> { it.isLive }.then(newestFirst))
     }
 
     /**

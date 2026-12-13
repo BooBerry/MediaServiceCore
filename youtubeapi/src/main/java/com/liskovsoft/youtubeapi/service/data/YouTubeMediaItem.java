@@ -58,6 +58,7 @@ public class YouTubeMediaItem implements MediaItem {
     private String mClickTrackingParams;
     private boolean mIsMovie;
     private boolean mIsShow;
+    private int mContentFlags;
     private String mMembersLabel;
     private long mPublishedDate;
     private long mUpdatedDate;
@@ -403,6 +404,18 @@ public class YouTubeMediaItem implements MediaItem {
     @Override
     public boolean isShorts() {
         return mIsShorts;
+    }
+
+    @Override
+    public int getContentFlags() {
+        return mContentFlags;
+    }
+
+    /**
+     * What the Hide content filters of its row found it to be (see YouTubeHelper.filterIfNeeded)
+     */
+    public void setContentFlags(int flags) {
+        mContentFlags = flags;
     }
 
     @Override
