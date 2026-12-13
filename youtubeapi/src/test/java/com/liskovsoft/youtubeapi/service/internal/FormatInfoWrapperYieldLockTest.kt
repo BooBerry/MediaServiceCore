@@ -41,6 +41,31 @@ class FormatInfoWrapperYieldLockTest {
         assertFalse(holderScope.isCancelled())
     }
 
+    /**
+     * B9H4GFHJ 01:25:08: an autoplay gave up after 60 s behind its own video's prefetch, still going 80 s in. Its own prefetch stuck
+     * (running 10 s or more) is cancelled: the fetch gets the formats itself.
+     */
+    @Test
+    fun theVideosOwnStuckPrefetchIsCancelledLate() {
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(30))
+        val holderScope = holdAndFetch("${FormatInfoWrapper.LOCK_PREFETCH} $VIDEO_ID", SystemClock.elapsedRealtime() - 12_000,
+            waitMs = 3_000)
+
+        assertTrue(holderScope.isCancelled())
+    }
+
+    /**
+     * Its own prefetch running 2 s: about to bring its formats, waited for
+     */
+    @Test
+    fun theVideosOwnRecentPrefetchIsWaitedFor() {
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(30))
+        val holderScope = holdAndFetch("${FormatInfoWrapper.LOCK_PREFETCH} $VIDEO_ID", SystemClock.elapsedRealtime() - 2_000,
+            waitMs = 2_500)
+
+        assertFalse(holderScope.isCancelled())
+    }
+
     @Test
     fun anotherVideosFetchFromBeforeTheStartIsCancelledLate() {
         // The holder took the lock a second before the start began: the clock past its first second

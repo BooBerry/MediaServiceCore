@@ -57,6 +57,10 @@ public class RetrofitHelper {
      * Of the last request on each thread: the host that answered it, or that it couldn't connect to (see takeNoAnswerReason)
      */
     private static final ThreadLocal<String> sHost = new ThreadLocal<>();
+    /**
+     * Why the last request on this thread gave nothing, as its caller told it (see #setFailureReason): null for none
+     */
+    private static final ThreadLocal<String> sToldReason = new ThreadLocal<>();
 
     private static final String TAG = RetrofitHelper.class.getSimpleName();
 
@@ -165,6 +169,7 @@ public class RetrofitHelper {
         sConnectException.remove();
         sErrorCode.remove();
         sHost.remove();
+        sToldReason.remove();
         // A /next it makes is recorded (see NextExchanges): its response, or why none came
         Object outerExchange = NextExchanges.begin();
         Response<T> answered = null;
@@ -264,6 +269,13 @@ public class RetrofitHelper {
         ConnectException connectException = takeConnectException();
         Integer code = sErrorCode.get();
         sErrorCode.remove();
+        String toldReason = sToldReason.get();
+        sToldReason.remove();
+
+        if (toldReason != null) {
+            takeHost();
+            return toldReason;
+        }
 
         if (connectException != null) {
             String description = ConnectionErrors.describe(connectException);
@@ -275,6 +287,15 @@ public class RetrofitHelper {
         }
 
         return null;
+    }
+
+    /**
+     * Why the last request on this thread gave nothing, said by its caller in place of the reason its answer makes (see
+     * takeFailureReason), with the host: e.g. "HTTP 403 automated queries (www.youtube.com)", Google's refusal page rather than YouTube's
+     * own error. Kept till taken, or till the next request on the thread.
+     */
+    public static void setFailureReason(@Nullable String reason) {
+        sToldReason.set(reason);
     }
 
     /**

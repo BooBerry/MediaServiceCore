@@ -39,6 +39,10 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import java.util.regex.Pattern;
+import okhttp3.MediaType;
+import okhttp3.ResponseBody;
+import java.io.IOException;
 import retrofit2.Call;
 import retrofit2.Response;
 
@@ -179,6 +183,18 @@ public class VideoInfoService extends VideoInfoServiceBase {
      * auth info (see getAuthVideoInfo) is fetched while the next video's formats are.
      */
     private final ThreadLocal<Integer> mLastResponseCode = new ThreadLocal<>();
+    /**
+     * Of the last video info request on the thread that the server answered with an error: how (see #describeErrorAnswer), null for
+     * none
+     */
+    private final ThreadLocal<String> mLastErrorAnswer = new ThreadLocal<>();
+    /**
+     * Of an error answer's text, at most: Google's "Sorry... automated queries" page says what it is in its first 200 characters
+     */
+    private static final int MAX_ERROR_TEXT_CHARS = 200;
+    private static final Pattern HTML_SCRIPTS = Pattern.compile("(?is)<(script|style)\\b.*?</\\1\\s*>");
+    private static final Pattern HTML_TAGS = Pattern.compile("(?s)<[^>]*>");
+    private static final Pattern SPACES = Pattern.compile("\\s+");
 
     private VideoInfoService() {
         mVideoInfoApi = RetrofitHelper.create(VideoInfoApi.class);
@@ -422,6 +438,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
             }
 
             mLastResponseCode.set(0);
+            mLastErrorAnswer.remove();
             // Of a request before (e.g. another client's): this attempt's is its own
             RetrofitHelper.takeConnectException();
             PoTokenGate.takePoTokenConnectionFailure();
@@ -693,7 +710,8 @@ public class VideoInfoService extends VideoInfoServiceBase {
                 return Attempt.exception(client.name(), connectException);
             }
 
-            return code != null && code != 0 && code != 200 ? Attempt.http(client.name(), code) : Attempt.nullResponse(client.name());
+            return code != null && code != 0 && code != 200 ? Attempt.http(client.name(), code, mLastErrorAnswer.get())
+                    : Attempt.nullResponse(client.name());
         }
 
         if (result.isUnplayable()) {
@@ -1171,8 +1189,52 @@ public class VideoInfoService extends VideoInfoServiceBase {
      */
     private @Nullable <T> T getBody(@Nullable Response<T> response) {
         mLastResponseCode.set(response != null ? response.code() : 0);
+        mLastErrorAnswer.set(response != null && !response.isSuccessful() ? describeErrorAnswer(response) : null);
 
         return response != null ? response.body() : null;
+    }
+
+    /**
+     * How the server answered with an error: how long it took from the request sent, its media type and the start of its text (an HTML
+     * page's without markup). EFKG1JZ4: TV's /player answered 403 after 9.5 s, and whether it was Google's "Sorry... automated queries"
+     * page, as the /next ones held as long were (PEXG2QKG), couldn't be told.
+     */
+    @Nullable
+    private static String describeErrorAnswer(Response<?> response) {
+        try {
+            okhttp3.Response raw = response.raw();
+            StringBuilder result = new StringBuilder("server ").append(raw.receivedResponseAtMillis() - raw.sentRequestAtMillis()).append(" ms");
+            ResponseBody body = response.errorBody();
+            MediaType type = body != null ? body.contentType() : null;
+
+            if (type != null) {
+                result.append(", ").append(type.type()).append('/').append(type.subtype());
+            }
+
+            String text = body != null ? toText(body.source().peek().readUtf8(Math.min(body.source().getBuffer().size(), 16_384))) : null;
+
+            if (text != null) {
+                result.append(": ").append(text);
+            }
+
+            return result.toString();
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * An answer's text, its markup and its spaces taken out, its first MAX_ERROR_TEXT_CHARS: null for none
+     */
+    @Nullable
+    private static String toText(String body) {
+        String text = SPACES.matcher(HTML_TAGS.matcher(HTML_SCRIPTS.matcher(body).replaceAll(" ")).replaceAll(" ")).replaceAll(" ").trim();
+
+        if (text.isEmpty()) {
+            return null;
+        }
+
+        return text.length() > MAX_ERROR_TEXT_CHARS ? text.substring(0, MAX_ERROR_TEXT_CHARS) + "…" : text;
     }
 
     private VideoInfoHls getVideoInfoIOSHls(String videoId, String clickTrackingParams) {
