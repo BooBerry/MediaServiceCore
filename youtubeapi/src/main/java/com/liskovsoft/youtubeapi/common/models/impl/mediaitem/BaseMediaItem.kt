@@ -31,6 +31,7 @@ open class BaseMediaItem : MediaItem {
         get() = field ?: playlistParamsItem
     private var _isShortsItem: Boolean? = null
         get() = field ?: isShortsItem
+    private var _contentFlags = 0
     private var isSecondTitleSet = false
 
     private val _id by lazy { hashCode() }
@@ -200,6 +201,17 @@ open class BaseMediaItem : MediaItem {
 
     fun setShorts(isShorts: Boolean) {
         _isShortsItem = isShorts
+    }
+
+    override fun getContentFlags(): Int {
+        return _contentFlags
+    }
+
+    /**
+     * What the Hide content filters of its row found it to be (see BaseMediaGroup.findContentFlags, MediaItem.getContentFlags)
+     */
+    fun setContentFlags(flags: Int) {
+        _contentFlags = flags
     }
 
     override fun hasPortraitThumbnail(): Boolean {

@@ -22,6 +22,8 @@ public class YouTubeMediaGroup implements MediaGroup {
     private final int mType;
     private String mTitle;
     private List<MediaItem> mMediaItems;
+    // Every item, also the ones the Hide content filters left out, while some are (see getAllMediaItems)
+    private List<MediaItem> mAllMediaItems;
     public String mNextPageKey;
     private String mChannelUrl;
     private String mChannelId;
@@ -209,6 +211,20 @@ public class YouTubeMediaGroup implements MediaGroup {
 
     public void setMediaItems(List<MediaItem> items) {
         mMediaItems = items;
+        mAllMediaItems = null; // not the ones of the items given
+    }
+
+    @Override
+    public List<MediaItem> getAllMediaItems() {
+        return mAllMediaItems;
+    }
+
+    /**
+     * Every item of the row, also the ones the Hide content filters left out of the items (see YouTubeHelper.filterIfNeeded).
+     * After setMediaItems.
+     */
+    public void setAllMediaItems(List<MediaItem> items) {
+        mAllMediaItems = items;
     }
 
     @Override

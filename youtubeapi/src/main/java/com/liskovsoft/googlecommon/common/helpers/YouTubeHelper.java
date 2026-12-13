@@ -14,8 +14,10 @@ import com.liskovsoft.googlecommon.common.models.items.Thumbnail;
 import com.liskovsoft.youtubeapi.common.models.gen.ThumbnailItem;
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.SuggestionsGroup;
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaGroup;
-import com.liskovsoft.youtubeapi.service.internal.MediaServiceData;
+import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItem;
+import com.liskovsoft.youtubeapi.service.internal.ContentFilter;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -118,33 +120,65 @@ public final class YouTubeHelper {
             );
         }
 
-        if (GlobalPreferences.isInitialized()) {
-            MediaServiceData data = MediaServiceData.instance();
-            boolean isHideShortsEnabled = (data.isContentHidden(MediaServiceData.CONTENT_SHORTS_SUBSCRIPTIONS) && mediaGroup.getType() == MediaGroup.TYPE_SUBSCRIPTIONS) ||
-                    (data.isContentHidden(MediaServiceData.CONTENT_SHORTS_HOME) && mediaGroup.getType() == MediaGroup.TYPE_HOME) ||
-                    (data.isContentHidden(MediaServiceData.CONTENT_SHORTS_CHANNEL) && mediaGroup.getType() == MediaGroup.TYPE_CHANNEL_UPLOADS) ||
-                    (data.isContentHidden(MediaServiceData.CONTENT_SHORTS_CHANNEL) && mediaGroup.getType() == MediaGroup.TYPE_CHANNEL) ||
-                    (data.isContentHidden(MediaServiceData.CONTENT_SHORTS_SEARCH) && mediaGroup.getType() == MediaGroup.TYPE_SEARCH);
-            boolean isHideUpcomingEnabled = (data.isContentHidden(MediaServiceData.CONTENT_UPCOMING_SUBSCRIPTIONS) && mediaGroup.getType() == MediaGroup.TYPE_SUBSCRIPTIONS) ||
-                    (data.isContentHidden(MediaServiceData.CONTENT_UPCOMING_CHANNEL) && mediaGroup.getType() == MediaGroup.TYPE_CHANNEL_UPLOADS);
-            boolean isHideStreamsEnabled = (data.isContentHidden(MediaServiceData.CONTENT_STREAMS_SUBSCRIPTIONS) && mediaGroup.getType() == MediaGroup.TYPE_SUBSCRIPTIONS);
-            boolean isHideMixesEnabled = data.isContentHidden(MediaServiceData.CONTENT_MIXES);
+        // The group is used again for the next page (see YouTubeMediaGroup.create): not the items of the page before
+        if (mediaGroup instanceof YouTubeMediaGroup) {
+            ((YouTubeMediaGroup) mediaGroup).setAllMediaItems(null);
+        }
 
-            if (isHideShortsEnabled || isHideUpcomingEnabled || isHideStreamsEnabled || isHideMixesEnabled) {
+        if (GlobalPreferences.isInitialized()) {
+            int type = mediaGroup.getType();
+
+            for (MediaItem mediaItem : mediaGroup.getMediaItems()) {
+                if (mediaItem instanceof YouTubeMediaItem) {
+                    ((YouTubeMediaItem) mediaItem).setContentFlags(getLegacyContentFlags(mediaItem, type));
+                }
+            }
+
+            int hiddenFlags = ContentFilter.getHiddenFlags(type);
+
+            if (hiddenFlags != 0) {
                 // NOTE: The group could be empty after filtering! Fix for that.
+                List<MediaItem> all = mediaGroup instanceof YouTubeMediaGroup ? new ArrayList<>(mediaGroup.getMediaItems()) : null;
 
                 // Remove Shorts and/or Upcoming
                 // NOTE: Predicate replacement function for devices with Android 6.0 and below.
-                Helpers.removeIf(mediaGroup.getMediaItems(), mediaItem -> {
-                    if (mediaItem == null) {
-                        return false;
-                    }
+                Helpers.removeIf(mediaGroup.getMediaItems(), mediaItem -> mediaItem != null && (mediaItem.getContentFlags() & hiddenFlags) != 0);
 
-                    return (isHideShortsEnabled && isShorts(mediaItem)) || (isHideUpcomingEnabled && mediaItem.isUpcoming()) ||
-                            (isHideStreamsEnabled && mediaItem.isLive()) || (isHideMixesEnabled && isMix(mediaItem));
-                });
+                // Kept, so a change of the filters can show them without a reload (see MediaGroup.getAllMediaItems)
+                if (all != null && all.size() != mediaGroup.getMediaItems().size()) {
+                    ((YouTubeMediaGroup) mediaGroup).setAllMediaItems(all);
+                }
             }
         }
+    }
+
+    /**
+     * What the legacy filters look at in the item, by the type of its row (see MediaItem.getContentFlags): they hide the shorts of
+     * Subscriptions, Home, the channels and search, the upcoming videos of Subscriptions and the channels' uploads, the live streams of
+     * Subscriptions, and the mixes of any row, by the same settings as the other rows (see MediaGroupOptions). Not the watched videos
+     * or the stations: the legacy tiles don't tell a station from a live stream.
+     */
+    private static int getLegacyContentFlags(MediaItem mediaItem, int type) {
+        int flags = 0;
+
+        if ((type == MediaGroup.TYPE_SUBSCRIPTIONS || type == MediaGroup.TYPE_HOME || type == MediaGroup.TYPE_CHANNEL_UPLOADS
+                || type == MediaGroup.TYPE_CHANNEL || type == MediaGroup.TYPE_SEARCH) && isShorts(mediaItem)) {
+            flags |= MediaItem.CONTENT_FLAG_SHORTS;
+        }
+
+        if ((type == MediaGroup.TYPE_SUBSCRIPTIONS || type == MediaGroup.TYPE_CHANNEL_UPLOADS) && mediaItem.isUpcoming()) {
+            flags |= MediaItem.CONTENT_FLAG_UPCOMING;
+        }
+
+        if (type == MediaGroup.TYPE_SUBSCRIPTIONS && mediaItem.isLive()) {
+            flags |= MediaItem.CONTENT_FLAG_LIVE;
+        }
+
+        if (isMix(mediaItem)) {
+            flags |= MediaItem.CONTENT_FLAG_MIX;
+        }
+
+        return flags;
     }
 
     private static boolean isShorts(MediaItem mediaItem) {
