@@ -89,7 +89,19 @@ public interface ContentService {
      * See getHistoryVideos
      */
     Observable<MediaGroup> getHistoryVideosObserve();
+    /**
+     * The shorts of History, as a grid: its row of shorts (see getHistoryRows) on its own, each page with its shorts only
+     */
+    Observable<MediaGroup> getHistoryShortsObserve();
     Observable<MediaGroup> getWatchLaterObserve();
+    /**
+     * The videos of Watch later without its shorts, as a grid, each page without the shorts
+     */
+    Observable<MediaGroup> getWatchLaterVideosObserve();
+    /**
+     * The shorts of Watch later, as a grid, each page with its shorts only
+     */
+    Observable<MediaGroup> getWatchLaterShortsObserve();
     Observable<List<MediaGroup>> getHomeObserve();
     Observable<MediaGroup> getShortsObserve();
     Observable<List<MediaGroup>> getKidsHomeObserve();
@@ -99,6 +111,14 @@ public interface ContentService {
      * The rows of My videos (see getMyVideos), emitted together once both are read
      */
     Observable<List<MediaGroup>> getMyVideosObserve();
+    /**
+     * The videos of My videos, as a grid: its row of videos (see getMyVideos) on its own
+     */
+    Observable<MediaGroup> getMyVideosGridObserve();
+    /**
+     * The shorts of My videos, as a grid: its row of shorts (see getMyVideos) on its own. Nothing when Hide content hides them.
+     */
+    Observable<MediaGroup> getMyShortsObserve();
     Observable<List<MediaGroup>> getMusicObserve();
     Observable<List<MediaGroup>> getNewsObserve();
     Observable<List<MediaGroup>> getGamingObserve();

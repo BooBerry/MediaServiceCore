@@ -262,6 +262,15 @@ class YouTubeContentService implements ContentService {
     }
 
     @Override
+    public Observable<MediaGroup> getHistoryShortsObserve() {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+
+            return getBrowseService2().getHistoryShorts();
+        });
+    }
+
+    @Override
     public MediaGroup getWatchLater() {
         checkSigned();
 
@@ -271,6 +280,24 @@ class YouTubeContentService implements ContentService {
     @Override
     public Observable<MediaGroup> getWatchLaterObserve() {
         return RxHelper.fromCallable(this::getWatchLater);
+    }
+
+    @Override
+    public Observable<MediaGroup> getWatchLaterVideosObserve() {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+
+            return getBrowseService2().getWatchLaterVideos();
+        });
+    }
+
+    @Override
+    public Observable<MediaGroup> getWatchLaterShortsObserve() {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+
+            return getBrowseService2().getWatchLaterShorts();
+        });
     }
 
     @Override
@@ -391,6 +418,25 @@ class YouTubeContentService implements ContentService {
     public Observable<List<MediaGroup>> getMyVideosObserve() {
         // One emission: the shorts row is there with the videos, not popped in under them
         return RxHelper.create(emitter -> emitGroups(emitter, getMyVideos()));
+    }
+
+    @Override
+    public Observable<MediaGroup> getMyVideosGridObserve() {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+
+            return getBrowseService2().getMyVideos();
+        });
+    }
+
+    @Override
+    public Observable<MediaGroup> getMyShortsObserve() {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+
+            // The shorts are on the channel of the account's videos (see BrowseService2.getMyShorts)
+            return getBrowseService2().getMyShorts(getBrowseService2().getMyVideos());
+        });
     }
 
     @Override

@@ -510,6 +510,28 @@ internal open class BrowseService2 {
     }
 
     /**
+     * The shorts of History, as a grid: the row of shorts of getHistoryRows on its own. The kept shorts when they're still those of
+     * History (see HistoryShortsCache), else the shorts of its first page, continued with the shorts of the next pages (see
+     * MediaGroupOptions.part). The pages read are kept for the next time as getHistoryRows keeps them.
+     */
+    fun getHistoryShorts(): MediaGroup? {
+        val shortsOptions = MediaGroupOptions.create(MediaGroup.TYPE_HISTORY, FeedPart.SHORTS)
+        val firstPage = RetrofitHelper.get(
+            mBrowseApi.getBrowseResultTV(BrowseApiHelper.getMyHistoryQuery(shortsOptions.clientTV))) ?: return null
+        val pageIds = firstPage.getItems().orEmpty().mapNotNull { it?.getVideoId() }
+        val kept = HistoryShortsCache.get()
+        val keptShorts = kept?.let { getKeptHistoryShorts(it, firstPage, shortsOptions) }
+
+        val shorts = if (keptShorts != null)
+            BrowseMediaGroupTV(firstPage, shortsOptions, overrideItems = keptShorts, overrideKey = kept?.nextKey, isLiveFirst = false)
+        else BrowseMediaGroupTV(firstPage, shortsOptions, isLiveFirst = false)
+
+        HistoryShortsCache.put(HistoryShortsCache.Entry(shorts.getKeptItemWrappers(), shorts.nextPageKey, pageIds))
+
+        return shorts
+    }
+
+    /**
      * The kept shorts of History with the ones of its first page watched since on top, a short watched again moving up. Null when more
      * than a page was watched since: the last video of the page wasn't on the page they were checked with, so shorts watched since can
      * be on the next pages.<br/>
@@ -548,7 +570,27 @@ internal open class BrowseService2 {
      * The playlist opened as a channel, like [getWatchLaterVideoIds]
      */
     fun getWatchLater(): MediaGroup? {
-        return getBrowseGridTV({ BrowseApiHelper.getChannelQuery(it, BrowseApiHelper.WATCH_LATER_CHANNEL_ID) }, MediaGroup.TYPE_WATCH_LATER)
+        return getWatchLater(FeedPart.ALL)
+    }
+
+    /**
+     * The videos of Watch later without its shorts, as a grid: each page without the shorts, its next pages too (see
+     * MediaGroupOptions.part)
+     */
+    fun getWatchLaterVideos(): MediaGroup? {
+        return getWatchLater(FeedPart.VIDEOS)
+    }
+
+    /**
+     * The shorts of Watch later, as a grid: each page with its shorts only, its next pages too
+     */
+    fun getWatchLaterShorts(): MediaGroup? {
+        return getWatchLater(FeedPart.SHORTS)
+    }
+
+    private fun getWatchLater(part: FeedPart): MediaGroup? {
+        return getBrowseGridTV({ BrowseApiHelper.getChannelQuery(it, BrowseApiHelper.WATCH_LATER_CHANNEL_ID) }, MediaGroup.TYPE_WATCH_LATER,
+            part = part)
     }
 
     private fun getLikedMusicWeb(): MediaGroup? {
