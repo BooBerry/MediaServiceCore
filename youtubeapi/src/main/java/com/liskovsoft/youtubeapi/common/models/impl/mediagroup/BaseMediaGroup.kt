@@ -34,7 +34,7 @@ internal abstract class BaseMediaGroup(private val options: MediaGroupOptions): 
     protected open val mediaItemList: List<MediaItem?>? by lazy {
         val items = getItemWrappersInt()?.mapIndexedNotNull { index, wrapper -> wrapper
             ?.let { if (it.isEmpty()) { countFiltered(it.getVideoId()); null } else it }
-            ?.let { WrapperMediaItem(it).apply {
+            ?.let { createMediaItem(it).apply {
                 playlistIndex = index
                 // A short as everything tells one, with the guess for the tiles of its client (see YouTubeHelper.isShort): the card
                 // and the player read the mark (see Video.from), which can't tell the legacy UI's tiles
@@ -85,6 +85,11 @@ internal abstract class BaseMediaGroup(private val options: MediaGroupOptions): 
     protected open fun isChannelRowInt(): Boolean = false
     protected open fun isSearchTopicRowInt(): Boolean = false
     protected open fun getRowKindInt(): Int = MediaGroup.ROW_KIND_NONE
+
+    /**
+     * The item of the row for the tile (see mediaItemList)
+     */
+    protected open fun createMediaItem(itemWrapper: ItemWrapper): WrapperMediaItem = WrapperMediaItem(itemWrapper)
 
     override fun getType(): Int {
         return options.groupType

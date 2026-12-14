@@ -8,8 +8,10 @@ import com.liskovsoft.youtubeapi.common.models.gen.getBrowseId
 import com.liskovsoft.youtubeapi.common.models.gen.getParams
 import com.liskovsoft.youtubeapi.common.models.gen.isLive
 import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.GuideMediaItem
+import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.HomeFeedbackMediaItem
 import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.NotificationMediaItem
 import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.TabMediaItem
+import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.WrapperMediaItem
 import com.liskovsoft.youtubeapi.next.v2.gen.WatchNextResultContinuation
 import com.liskovsoft.youtubeapi.next.v2.gen.getItems
 import com.liskovsoft.youtubeapi.next.v2.gen.getContinuationToken
@@ -147,6 +149,13 @@ internal data class KidsSectionMediaGroup(
     override fun getItemWrappersInt(): List<ItemWrapper?>? = anchoredSectionRenderer.getItems()
     override fun getNextPageKeyInt(): String? = null
     override fun getTitleInt(): String? = anchoredSectionRenderer.getTitle()
+
+    /**
+     * The tiles of Kids have no feedback. "Not interested" by the Home one takes the video out of Recommended at once, while the
+     * other sections keep it (tested 2026-12-13, SmartTube #4459): only Recommended's videos have it.
+     */
+    override fun createMediaItem(itemWrapper: ItemWrapper): WrapperMediaItem =
+        if (anchoredSectionRenderer.isRecommended()) HomeFeedbackMediaItem(itemWrapper) else super.createMediaItem(itemWrapper)
 }
 
 internal data class ChipMediaGroup(
