@@ -135,6 +135,11 @@ public interface ContentService {
      */
     Observable<MediaGroup> getPlaylistVideosObserve(String playlistId);
     /**
+     * The page of a playlist with the Videos/Shorts toggle (see the app's ChannelUploadsPresenter), with its shorts that nothing marks
+     * marked, as YouTube serves them: its pages tell their shorts as the grids of Watch later do
+     */
+    Observable<MediaGroup> markShortsObserve(MediaGroup group);
+    /**
      * The Playlists section as rows, Watch later and Liked videos on top, then by title (see {@link #getPlaylistsObserve})
      */
     Observable<List<MediaGroup>> getPlaylistRowsObserve();

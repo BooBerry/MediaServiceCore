@@ -3,6 +3,7 @@ package com.liskovsoft.youtubeapi.common.models.impl.mediagroup
 import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
+import com.liskovsoft.youtubeapi.browse.v2.ShortsProbe
 import com.liskovsoft.youtubeapi.common.models.gen.*
 import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.WrapperMediaItem
 import com.liskovsoft.youtubeapi.playlist.PlaylistOrder
@@ -26,12 +27,20 @@ internal abstract class BaseMediaGroup(private val options: MediaGroupOptions): 
     // The rows of a channel's page: the art of the channel and whether the account is subscribed to it (see BrowseService2.getBrowseRowsTV)
     private var _channelBannerUrl: String? = null
     private var _channelSubscribed: Boolean? = null
+    // The videos YouTube serves as shorts though their tiles don't say so (see probeShorts)
+    private var probedShortIds: Set<String> = emptySet()
 
     private val titleItem by lazy { getTitleInt() }
     protected open val mediaItemList: List<MediaItem?>? by lazy {
         val items = getItemWrappersInt()?.mapIndexedNotNull { index, wrapper -> wrapper
             ?.let { if (it.isEmpty()) { countFiltered(it.getVideoId()); null } else it }
-            ?.let { WrapperMediaItem(it).apply { playlistIndex = index; setContentFlags(findContentFlags(it, this)) } }
+            ?.let { createMediaItem(it).apply {
+                playlistIndex = index
+                // A short as everything tells one, with the guess for the tiles of its client (see YouTubeHelper.isShort): the card
+                // and the player read the mark (see Video.from), which can't tell the legacy UI's tiles
+                if (videoId in probedShortIds || YouTubeHelper.isShort(this, options.enableLegacyUI)) setShorts(true)
+                setContentFlags(findContentFlags(it, this))
+            } }
         } ?: return@lazy null
 
         val hiddenFlags = ContentFilter.getHiddenFlags(options)
@@ -76,6 +85,11 @@ internal abstract class BaseMediaGroup(private val options: MediaGroupOptions): 
     protected open fun isChannelRowInt(): Boolean = false
     protected open fun isSearchTopicRowInt(): Boolean = false
     protected open fun getRowKindInt(): Int = MediaGroup.ROW_KIND_NONE
+
+    /**
+     * The item of the row for the tile (see mediaItemList)
+     */
+    protected open fun createMediaItem(itemWrapper: ItemWrapper): WrapperMediaItem = WrapperMediaItem(itemWrapper)
 
     override fun getType(): Int {
         return options.groupType
@@ -181,20 +195,34 @@ internal abstract class BaseMediaGroup(private val options: MediaGroupOptions): 
         get() = options.playlistsByTitle
 
     /**
+     * A feed split by kind (see MediaGroupOptions.part): asks YouTube which of its videos are shorts that their tiles don't mark (see
+     * ShortsProbe), so they go on the row of shorts, not on the row of videos (e.g. a short of 0:25 in Watch later). Before its items
+     * are read, off the main thread.
+     */
+    internal fun probeShorts() {
+        if (options.part == FeedPart.ALL) {
+            return
+        }
+
+        val items = getItemWrappersInt()?.mapNotNull { wrapper -> wrapper?.takeUnless { it.isEmpty() }?.let { WrapperMediaItem(it) } }
+
+        probedShortIds = ShortsProbe.findShorts(items, options.enableLegacyUI)
+    }
+
+    /**
      * The items the filters kept, as they came (e.g. to be kept between the runs, see HistoryShortsCache)
      */
     internal fun getKeptItemWrappers(): List<ItemWrapper> =
         getMediaItems()?.mapNotNull { (it as? WrapperMediaItem)?.itemWrapper } ?: emptyList()
 
     /**
-     * What the filters look at in the item (see MediaItem.getContentFlags). A short also by its length or title in Home (see
-     * YouTubeHelper.isShorts): YouTube doesn't mark the ones longer than a minute there.
+     * What the filters look at in the item (see MediaItem.getContentFlags). A short as everything tells one (see YouTubeHelper.isShort),
+     * in every section: Hide shorts hides the ones the grids of shorts show.
      */
     private fun findContentFlags(wrapper: ItemWrapper, item: WrapperMediaItem): Int {
         var flags = 0
 
-        // TODO: remove the check of Home when yt will able to mark shorts longer than one minute
-        if (wrapper.isShorts() || (options.groupType == MediaGroup.TYPE_HOME && YouTubeHelper.isShorts(item, options.enableLegacyUI)))
+        if (YouTubeHelper.isShort(item, options.enableLegacyUI))
             flags = flags or MediaItem.CONTENT_FLAG_SHORTS
         if (wrapper.isLive()) flags = flags or MediaItem.CONTENT_FLAG_LIVE
         if (wrapper.isUpcoming()) flags = flags or MediaItem.CONTENT_FLAG_UPCOMING
@@ -207,15 +235,15 @@ internal abstract class BaseMediaGroup(private val options: MediaGroupOptions): 
 
     /**
      * The item is on the other row of a feed split by kind (see MediaGroupOptions.part). It's not filtered out, so it isn't counted.
-     * A short found by its length or title rather than by its tile (see YouTubeHelper.isShorts) is marked as one on the row of shorts,
-     * which has the cards of shorts.
+     * A short (see YouTubeHelper.isShort) that only looks like one is marked as one on the row of shorts, which has the cards of
+     * shorts. One YouTube serves as a short is marked already (see probeShorts).
      */
     private fun isOnOtherPart(item: WrapperMediaItem): Boolean {
         if (options.part == FeedPart.ALL) {
             return false
         }
 
-        val isShorts = item.isShorts() || YouTubeHelper.isShorts(item, options.enableLegacyUI)
+        val isShorts = YouTubeHelper.isShort(item, options.enableLegacyUI)
 
         if (isShorts && options.part == FeedPart.SHORTS) {
             item.setShorts(true)

@@ -13,6 +13,7 @@ import com.liskovsoft.youtubeapi.actions.ActionsServiceWrapper;
 import com.liskovsoft.youtubeapi.browse.v2.BrowseService2;
 import com.liskovsoft.youtubeapi.browse.v2.BrowseService2Wrapper;
 import com.liskovsoft.youtubeapi.browse.v2.HistoryShortsCache;
+import com.liskovsoft.youtubeapi.browse.v2.ShortsProbe;
 import com.liskovsoft.youtubeapi.channelfeed.ChannelFeedService;
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.SearchContinuationMediaGroup;
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.SearchSectionMediaGroup;
@@ -535,6 +536,14 @@ class YouTubeContentService implements ContentService {
     @Override
     public Observable<MediaGroup> getPlaylistVideosObserve(String playlistId) {
         return RxHelper.fromCallable(() -> getPlaylistVideos(playlistId));
+    }
+
+    @Override
+    public Observable<MediaGroup> markShortsObserve(MediaGroup group) {
+        return RxHelper.fromCallable(() -> {
+            ShortsProbe.INSTANCE.markShorts(group.getMediaItems(), MediaServiceData.instance().isLegacyUIEnabled());
+            return group;
+        });
     }
 
     private MediaGroup getPlaylistVideos(String playlistId) {

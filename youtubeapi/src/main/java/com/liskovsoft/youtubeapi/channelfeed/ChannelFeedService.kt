@@ -1,5 +1,6 @@
 package com.liskovsoft.youtubeapi.channelfeed
 
+import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.sharedutils.mylogger.Log
@@ -7,6 +8,7 @@ import com.liskovsoft.youtubeapi.browse.v2.BrowseService2
 import com.liskovsoft.youtubeapi.browse.v2.BrowseService2Wrapper
 import com.liskovsoft.youtubeapi.common.models.gen.ItemWrapper
 import com.liskovsoft.youtubeapi.common.models.gen.isStation
+import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.MediaGroupOptions
 import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.BaseMediaItem
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaGroup
 import com.liskovsoft.youtubeapi.service.internal.ContentFilter
@@ -96,7 +98,8 @@ internal object ChannelFeedService {
             val playlistVideos = readTwice { mBrowseService.getChannelVideos(channelId) }?.let { toItems(it, channelId) }
             val videos = playlistVideos
                 // E.g. the id isn't one of a channel ("UC...")
-                ?: mBrowseService.getChannelAsGrid(channelId)?.mediaItems?.filterNotNull()?.filter { it.videoId != null && !it.isShorts }
+                ?: mBrowseService.getChannelAsGrid(channelId)?.mediaItems?.filterNotNull()
+                    ?.filter { it.videoId != null && !YouTubeHelper.isShort(it, isLegacyUI) }
             val liveStreams = readTwice { mBrowseService.getChannelLiveStreams(channelId) }?.let { toItems(it, channelId) }
 
             if (videos == null && liveStreams == null) {
@@ -123,8 +126,12 @@ internal object ChannelFeedService {
     private fun toItems(items: List<ItemWrapper?>, channelId: String): List<MediaItem> {
         return items.mapNotNull { wrapper ->
             wrapper?.let { ChannelFeedMediaItem(it, channelId).apply { if (it.isStation()) setContentFlags(MediaItem.CONTENT_FLAG_STATION) } }
-        }.filter { it.videoId != null && !it.isShorts }
+        }.filter { it.videoId != null && !YouTubeHelper.isShort(it, isLegacyUI) }
     }
+
+    // The channel's pages are read with the legacy UI's client while it's on, whose tiles mark no short (see YouTubeHelper.isShort)
+    private val isLegacyUI: Boolean
+        get() = MediaGroupOptions.create(MediaGroup.TYPE_CHANNEL_UPLOADS).enableLegacyUI
 
     /**
      * The live streams on air come first, then the rest by the age on their card, then by their publish time: YouTube's ages are in
