@@ -5,6 +5,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper
+import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.sharedutils.TestHelpers
@@ -64,7 +65,9 @@ class ShortsLockupFilterTest {
         MediaServiceData.instance().setContentHidden(MediaServiceData.CONTENT_SHORTS_SEARCH, true)
 
         val left = search()
-        assertEquals(all.filterNot { it.isShorts }.map { it.videoId to it.channelId }, left.map { it.videoId to it.channelId })
+        // Every short, marked or not, as everything tells them (see YouTubeHelper.isShort)
+        val videos = all.filterNot { YouTubeHelper.isShort(it, false) }
+        assertEquals(videos.map { it.videoId to it.channelId }, left.map { it.videoId to it.channelId })
         assertTrue(left.isNotEmpty())
     }
 

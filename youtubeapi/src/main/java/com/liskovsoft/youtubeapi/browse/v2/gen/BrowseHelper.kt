@@ -241,6 +241,14 @@ internal fun AnchoredSectionRenderer.getTitle(): String? = title
 internal fun AnchoredSectionRenderer.getBrowseId(): String? = navigationEndpoint?.getBrowseId()
 internal fun AnchoredSectionRenderer.getParams(): String? = navigationEndpoint?.getParams()
 
+/**
+ * The Recommended section of Kids, the videos picked for the account, by its browse params ({66: {1: 1}}). The others are
+ * Shows (2), Music (3), Learning (4), Explore (5) and Gaming (7), the same for everyone.
+ */
+internal fun AnchoredSectionRenderer.isRecommended(): Boolean = getParams()?.let { Uri.decode(it) } == KIDS_RECOMMENDED_PARAMS
+
+private const val KIDS_RECOMMENDED_PARAMS = "kgQCCAE="
+
 //////
 
 private fun ReelResult.getWatchEndpoint(): ReelWatchEndpoint? = replacementEndpoint?.reelWatchEndpoint

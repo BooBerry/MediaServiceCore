@@ -162,7 +162,7 @@ public final class YouTubeHelper {
         int flags = 0;
 
         if ((type == MediaGroup.TYPE_SUBSCRIPTIONS || type == MediaGroup.TYPE_HOME || type == MediaGroup.TYPE_CHANNEL_UPLOADS
-                || type == MediaGroup.TYPE_CHANNEL || type == MediaGroup.TYPE_SEARCH) && isShorts(mediaItem)) {
+                || type == MediaGroup.TYPE_CHANNEL || type == MediaGroup.TYPE_SEARCH) && isShort(mediaItem, false)) {
             flags |= MediaItem.CONTENT_FLAG_SHORTS;
         }
 
@@ -181,17 +181,35 @@ public final class YouTubeHelper {
         return flags;
     }
 
-    private static boolean isShorts(MediaItem mediaItem) {
-        if (mediaItem == null) {
+    /**
+     * Whether the item is a short: the one rule of everything that tells the shorts from the videos, the service's and the app's alike.
+     * Hide shorts (the items' flags, see BaseMediaGroup.findContentFlags and getLegacyContentFlags), the grids of a feed split by kind
+     * (History, Watch later, see BaseMediaGroup.isOnOtherPart), the search of a section, the Videos/Shorts toggle of a playlist, and the
+     * card and the player (see Video.from).<br/>
+     * Marked as one: by its tile (a shorts badge or style, a reel endpoint, a short's lockup), by the row of shorts it's on, or by
+     * YouTube's answer about it (see ShortsProbe). Otherwise by its length, thumbnail and title (see looksLikeShort).
+     * @param isLegacyUI the item is a tile of the legacy UI, which marks no short (see MediaGroupOptions.enableLegacyUI)
+     */
+    public static boolean isShort(@Nullable MediaItem mediaItem, boolean isLegacyUI) {
+        return mediaItem != null && (mediaItem.isShorts() || looksLikeShort(mediaItem, isLegacyUI));
+    }
+
+    /**
+     * An item that isn't marked as a short but looks like one (see isShort): the thumbnail of a short, or by its length with a portrait
+     * thumbnail, or a hashtag in the title of one of three minutes at most
+     */
+    private static boolean looksLikeShort(MediaItem mediaItem, boolean isLegacyUiEnabled) {
+        if (mediaItem.getTitle() == null) {
             return false;
         }
 
-        return mediaItem.isShorts() || isShorts(mediaItem, false);
-    }
+        // The thumbnail of a short, whatever its length: YouTube leaves some of a minute or less unmarked, e.g. all five shorts of a
+        // Watch later on 2026-12-13 (0:25 and 0:28 among them), whose tiles had only this. In the test files every item of a minute or
+        // less with it is a short (10 of 10).
+        String imageUrl = mediaItem.getCardImageUrl();
 
-    public static boolean isShorts(MediaItem mediaItem, boolean isLegacyUiEnabled) {
-        if (mediaItem == null || mediaItem.getTitle() == null) {
-            return false;
+        if (imageUrl != null && (imageUrl.contains("-AG2CIACgA-") || imageUrl.contains("-oaymwEmCIAFEOAD8quKqQMa8AEB-AHOBYAC"))) {
+            return true;
         }
 
         String title = mediaItem.getTitle().toLowerCase();
@@ -213,18 +231,7 @@ public final class YouTubeHelper {
 
         boolean isShortsMaxLength = lengthMs > 0 && lengthMs <= SHORTS_LEN_MAX_MS && title.contains("#");
 
-        if (isShortsMaxLength) {
-            return true;
-        }
-
-        String imageUrl = mediaItem.getCardImageUrl();
-        boolean isShortsUrl = imageUrl != null && (imageUrl.contains("-AG2CIACgA-") || imageUrl.contains("-oaymwEmCIAFEOAD8quKqQMa8AEB-AHOBYAC"));
-
-        if (isShortsUrl) {
-            return true;
-        }
-
-        return false;
+        return isShortsMaxLength;
     }
 
     public static boolean isMix(MediaItem mediaItem) {
@@ -397,5 +404,39 @@ public final class YouTubeHelper {
     @NonNull
     public static String extractLang(@NonNull String audioTrackId) {
         return splitToLangAndId(audioTrackId)[0];
+    }
+
+    /**
+     * The language of a video's original audio track, e.g. "ru" of "ru.4" (see {@link #getSabrLanguage}). Null for a dub's, an audio
+     * description's, or an id without its kind.
+     */
+    @Nullable
+    public static String getOriginalAudioLang(@Nullable String audioTrackId) {
+        if (audioTrackId == null) {
+            return null;
+        }
+
+        String[] langAndId = splitToLangAndId(audioTrackId);
+
+        return langAndId.length == 2 && "4".equals(langAndId[1]) ? langAndId[0] : null;
+    }
+
+    /**
+     * Whether two language codes are of one language, whatever their regions or scripts: "en" and "en-GB", "pt-BR" and "pt"
+     */
+    public static boolean isSameLanguage(@Nullable String languageCode1, @Nullable String languageCode2) {
+        if (languageCode1 == null || languageCode2 == null) {
+            return false;
+        }
+
+        return toPrimaryLanguage(languageCode1).equalsIgnoreCase(toPrimaryLanguage(languageCode2));
+    }
+
+    /**
+     * "en" of "en-GB" or "en_GB"
+     */
+    @NonNull
+    private static String toPrimaryLanguage(@NonNull String languageCode) {
+        return languageCode.split("[-_]")[0];
     }
 }

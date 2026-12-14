@@ -5,7 +5,9 @@ import com.liskovsoft.youtubeapi.browse.v2.gen.*
 import com.liskovsoft.youtubeapi.common.models.gen.*
 import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper
 import com.liskovsoft.mediaserviceinterfaces.data.FeedbackEndpoint
+import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.youtubeapi.next.v2.gen.*
+import com.liskovsoft.youtubeapi.panel.PanelService
 import com.liskovsoft.youtubeapi.notifications.gen.*
 
 /**
@@ -68,6 +70,14 @@ internal open class WrapperMediaItem(internal val itemWrapper: ItemWrapper): Bas
     override val searchQueryItem by lazy { itemWrapper.getQuery() }
     //override val playlistParamsItem by lazy { itemWrapper.getParams() }
     val descriptionText by lazy { itemWrapper.getDescriptionText() }
+}
+
+/**
+ * A video whose tile has no feedback of its own (e.g. of Kids): the one of its Home context menu ("Not interested"), which
+ * YouTube gives for any video (see PanelService.getHomeFeedbackEndpoint). Not a playlist: its video id is the first video's.
+ */
+internal class HomeFeedbackMediaItem(itemWrapper: ItemWrapper): WrapperMediaItem(itemWrapper) {
+    override val feedbackEndpointItem by lazy { videoId?.takeIf { type == MediaItem.TYPE_VIDEO }?.let { PanelService.getHomeFeedbackEndpoint(it) } }
 }
 
 internal class NextMediaItem(private val nextVideoItem: NextVideoItem): BaseMediaItem() {
