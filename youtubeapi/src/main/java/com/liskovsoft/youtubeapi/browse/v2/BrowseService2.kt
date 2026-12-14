@@ -6,6 +6,7 @@ import com.liskovsoft.youtubeapi.browse.v2.gen.*
 import com.liskovsoft.youtubeapi.common.helpers.AppClient
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.*
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper
+import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper
 import com.liskovsoft.youtubeapi.common.helpers.PostDataHelper
 import com.liskovsoft.youtubeapi.common.models.gen.ItemWrapper
 import com.liskovsoft.youtubeapi.common.models.gen.getCurrentStateIndex
@@ -14,6 +15,7 @@ import com.liskovsoft.youtubeapi.common.models.gen.isLoggedIn
 import com.liskovsoft.youtubeapi.common.models.gen.getVideoId
 import com.liskovsoft.youtubeapi.common.models.gen.isLive
 import com.liskovsoft.youtubeapi.common.models.gen.isUpcoming
+import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.BaseMediaItem
 import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.ShortsMediaItem
 import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.WrapperMediaItem
 import com.liskovsoft.youtubeapi.next.v2.gen.getItems
@@ -590,7 +592,17 @@ internal open class BrowseService2 {
 
     private fun getWatchLater(part: FeedPart): MediaGroup? {
         return getBrowseGridTV({ BrowseApiHelper.getChannelQuery(it, BrowseApiHelper.WATCH_LATER_CHANNEL_ID) }, MediaGroup.TYPE_WATCH_LATER,
-            part = part)
+            part = part)?.also { probeWatchLaterShorts(it) }
+    }
+
+    /**
+     * A page of Watch later's grid of videos or of shorts: its shorts that its tiles don't mark go to the grid of shorts (see
+     * ShortsProbe). Not History's grids: their shorts come marked.
+     */
+    private fun probeWatchLaterShorts(group: MediaGroup) {
+        if (group.type == MediaGroup.TYPE_WATCH_LATER) {
+            (group as? BaseMediaGroup)?.probeShorts()
+        }
     }
 
     private fun getLikedMusicWeb(): MediaGroup? {
@@ -680,6 +692,12 @@ internal open class BrowseService2 {
      */
     open fun getPlaylistVideos(playlistId: String): MediaGroup? {
         return getPlaylistItems("VL$playlistId")?.let { items ->
+            // Marked as the grids mark them, with the guess for the tiles of the client they're read with (see BaseMediaGroup)
+            val isLegacyUI = MediaGroupOptions.create(MediaGroup.TYPE_UNDEFINED).enableLegacyUI
+            items.forEach { if (it is BaseMediaItem && YouTubeHelper.isShort(it, isLegacyUI)) it.setShorts(true) }
+            // A search tells the shorts from the videos as the grids of the playlist do (see probeWatchLaterShorts and
+            // ContentService.markShortsObserve): only a playlist with the Videos/Shorts toggle is searched
+            ShortsProbe.markShorts(items, isLegacyUI)
             YouTubeMediaGroup(MediaGroup.TYPE_CHANNEL_UPLOADS).apply { mediaItems = items }
         }
     }
@@ -1257,6 +1275,8 @@ internal open class BrowseService2 {
 
             WatchNexContinuationMediaGroup(it, options, overrideItems = overrideItems, overrideKey = overrideKey).apply { title = group.title }
         }
+
+        result?.let { probeWatchLaterShorts(it) }
 
         // The kept shorts of History get the shorts of their next pages, so they're there the next time it's shown (see HistoryShortsCache)
         if (group.type == MediaGroup.TYPE_HISTORY && options.part == FeedPart.SHORTS) {
