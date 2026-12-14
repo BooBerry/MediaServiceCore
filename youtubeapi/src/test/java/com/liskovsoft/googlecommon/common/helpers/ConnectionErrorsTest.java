@@ -32,6 +32,25 @@ public class ConnectionErrorsTest {
     }
 
     /**
+     * CXDK96NY: OkHttp's fast fallback threw IPv6's refusal (5 ms) with IPv4's TLS timeout (12 s) suppressed in it, and every load error
+     * read "refused". The route that took the time is told; a refusal alone stays one.
+     */
+    @Test
+    public void aFastRoutesFailureWithASlowOnesSuppressedIsToldByTheSlowOne() {
+        ConnectException refused = new ConnectException("Failed to connect to /2a00:1450:4001:80b::200e:443");
+        refused.addSuppressed(new SocketTimeoutException("Read timed out"));
+        assertEquals(ConnectionErrors.TIMED_OUT, ConnectionErrors.describe(new IOException(refused)));
+
+        ConnectException unreachable = new ConnectException("ENETUNREACH (Network is unreachable)");
+        unreachable.addSuppressed(new SSLHandshakeException("Connection closed by peer"));
+        assertEquals(ConnectionErrors.TLS_FAILED, ConnectionErrors.describe(unreachable));
+
+        ConnectException bothRefused = new ConnectException("ECONNREFUSED");
+        bothRefused.addSuppressed(new ConnectException("ECONNREFUSED"));
+        assertEquals(ConnectionErrors.REFUSED, ConnectionErrors.describe(bothRefused));
+    }
+
+    /**
      * Wrapped as each layer throws it: OkHttpManager's IllegalStateException, the player's IOException
      */
     @Test

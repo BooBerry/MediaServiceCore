@@ -53,7 +53,8 @@ public final class ConnectionErrors {
 
     /**
      * Of the first connection failure among it and its causes, e.g. "timed out". Null for one that isn't a connection's, and for an
-     * interrupted request that didn't time out: it was cancelled.
+     * interrupted request that didn't time out: it was cancelled. One that failed at once (refused, unreachable) with another route's
+     * that took its time suppressed in it, the latter's (see #describeSlowRoute).
      */
     @Nullable
     public static String describe(@Nullable Throwable error) {
@@ -61,7 +62,8 @@ public final class ConnectionErrors {
             String description = describeOne(cause);
 
             if (description != null) {
-                return description;
+                String slowRoute = REFUSED.equals(description) || UNREACHABLE.equals(description) ? describeSlowRoute(cause) : null;
+                return slowRoute != null ? slowRoute : description;
             }
 
             if (cause.getCause() == cause) {
@@ -113,6 +115,24 @@ public final class ConnectionErrors {
 
             if (cause.getCause() == cause) {
                 break;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Of the other routes' failures OkHttp's fast fallback suppressed in the one it throws (the first route's), one that took its time: a
+     * timeout or a TLS failure. CXDK96NY, WJC1078J, KZT4NKF7, V621CS34: IPv6 refused in 5 ms, then IPv4's TLS handshake timed out after
+     * 12 s, and every load error read "refused". Null for none.
+     */
+    @Nullable
+    private static String describeSlowRoute(Throwable error) {
+        for (Throwable suppressed : error.getSuppressed()) {
+            String description = describe(suppressed);
+
+            if (TIMED_OUT.equals(description) || TLS_FAILED.equals(description)) {
+                return description;
             }
         }
 

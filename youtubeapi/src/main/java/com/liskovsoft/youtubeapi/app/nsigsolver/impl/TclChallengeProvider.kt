@@ -11,6 +11,7 @@ import com.liskovsoft.youtubeapi.app.nsigsolver.common.CachedData
 import com.liskovsoft.youtubeapi.app.nsigsolver.common.loadScript
 import com.liskovsoft.youtubeapi.app.nsigsolver.common.withLock
 import com.liskovsoft.youtubeapi.videoinfo.V2.FetchStages
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -127,7 +128,11 @@ internal object TclChallengeProvider {
         "";
     """
 
-    private data class SolverOutput(val type: String?, val results: Map<String, String>?, val error: String?, val preprocessed_player: String?)
+    /**
+     * @param timings of a player's preprocess, in ms: parse, extract, compile and prune (null when not pruned), see tcl.solver.js
+     */
+    private data class SolverOutput(val type: String?, val results: Map<String, String>?, val error: String?, val preprocessed_player: String?,
+                                    val timings: Map<String, Double?>?)
 
     /**
      * Where the loaded player came from
@@ -255,19 +260,40 @@ internal object TclChallengeProvider {
 
         val span = FetchStages.begin(STAGE_PREPROCESS)
         var preprocessed: String? = null
+        var timings: Map<String, Double?>? = null
 
         try {
             val output = runSolver(SOURCE_GLOBAL, code, preprocessScript())
 
             if (output != null) {
                 preprocessed = takeGlobalString(PREPROCESSED_GLOBAL)
+                timings = output.timings
             }
         } finally {
-            // Its size says whether it was pruned: about a quarter of a whole one
-            span.end(if (preprocessed != null) "${preprocessed.length / 1024} KB" else FAILED)
+            // Its size says whether it was pruned: about a quarter of a whole one. Where its time went: NP7D1G20's first run took
+            // 18.4 s, and nothing told whether the parse, the extract or the prune.
+            span.end(if (preprocessed != null) "${preprocessed.length / 1024} KB${describeTimings(timings)}" else FAILED)
         }
 
         return preprocessed
+    }
+
+    /**
+     * Of a preprocess's steps (see tcl.solver.js), e.g. ", parse 9.1 s, extract 6.0 s, compile 0.2 s, prune 3.1 s": empty for none
+     */
+    private fun describeTimings(timings: Map<String, Double?>?): String {
+        if (timings == null) {
+            return ""
+        }
+
+        val result = StringBuilder()
+
+        for (step in listOf("parse", "extract", "compile", "prune")) {
+            val ms = timings[step] ?: continue
+            result.append(", ").append(step).append(' ').append(String.format(Locale.US, "%.1f s", ms / 1_000))
+        }
+
+        return result.toString()
     }
 
     /**
