@@ -1,6 +1,7 @@
 package com.liskovsoft.youtubeapi.videoinfo.V2;
 
 import android.os.SystemClock;
+import android.text.TextUtils;
 
 import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
@@ -638,6 +639,37 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
             return untilMs != null && SystemClock.elapsedRealtime() < untilMs;
         }
+    }
+
+    /**
+     * The clients at the bot check now, in the order's order of AppClient, and how long ago the last of them was noted there, e.g. "TV,
+     * TV_SAMSUNG at the bot check 3 min ago": a start fetched with the run's client says why it isn't the order's first (PQ34S8DM:
+     * VISIONOS and WEB read "the run's client" for 3 h with TV, TV_SAMSUNG and TV_DOWNGRADED at the bot check, signed out). Null for none.
+     */
+    @Nullable
+    public String describeBotChecks() {
+        long nowMs = SystemClock.elapsedRealtime();
+        List<String> clients = new ArrayList<>();
+        long lastNotedMs = -1;
+
+        synchronized (mBotChecks) {
+            for (AppClient client : AppClient.values()) {
+                Long untilMs = mBotChecks.get(client);
+
+                if (untilMs != null && nowMs < untilMs) {
+                    clients.add(client.name());
+                    lastNotedMs = Math.max(lastNotedMs, untilMs - BOT_CHECK_SKIP_MS);
+                }
+            }
+        }
+
+        if (clients.isEmpty()) {
+            return null;
+        }
+
+        long agoS = Math.max(0, nowMs - lastNotedMs) / 1_000;
+
+        return TextUtils.join(", ", clients) + " at the bot check " + (agoS < 60 ? agoS + " s" : agoS / 60 + " min") + " ago";
     }
 
     @VisibleForTesting

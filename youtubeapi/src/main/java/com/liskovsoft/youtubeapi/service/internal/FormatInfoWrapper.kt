@@ -594,12 +594,8 @@ internal object FormatInfoWrapper {
     private fun refreshPoTokenLater() {
         // Called in the fetch's finally: nothing thrown here may replace its result
         try {
-            val client = getVideoInfoService().nextClient
-
-            if (!(PoTokenGate.isPoTokenToRefresh(client) || PoTokenGate.isPoTokenToRetry(client))
-                    || !mPoTokenRefresh.compareAndSet(false, true)) {
+            if (!isPoTokenRefreshToStart())
                 return
-            }
 
             // The delay ends on a computation thread, which isn't for work that waits
             RxHelper.runAsync({
@@ -608,6 +604,35 @@ internal object FormatInfoWrapper {
         } catch (e: Exception) {
             Log.e(TAG, "Can't check the poToken: %s", e.message)
         }
+    }
+
+    /**
+     * As refreshPoTokenLater, without its delay after a fetch: as the app comes back (its screen resumed), the poToken due its refresh is
+     * made again now, not by the next video's fetch. Not while a video starts (see refreshPoTokenUnlessStarting). YBVDMEDF 15:36:02: back
+     * after the process had been up 41 h, the click waited 1.6 s of a 3.2 s start for "TV, expired, made". One that expired already is the
+     * warm-up's to make (see isPoTokenToMake).
+     */
+    @JvmStatic
+    fun refreshPoTokenIfDue() {
+        // Checked on a thread of its own: it's called on the main one, and the check asks whether the WebView is supported, which loads it
+        // the first time (see PoTokenGate#isPoTokenToRefresh)
+        RxHelper.runAsync {
+            try {
+                if (isPoTokenRefreshToStart())
+                    refreshPoTokenUnlessStarting()
+            } catch (e: Exception) {
+                Log.e(TAG, "Can't check the poToken: %s", e.message)
+            }
+        }
+    }
+
+    /**
+     * The poToken expires soon, or BotGuard's cooldown is up (see PoTokenGate#refreshPoToken), and no refresh is under way: it's taken
+     */
+    private fun isPoTokenRefreshToStart(): Boolean {
+        val client = getVideoInfoService().nextClient
+
+        return (PoTokenGate.isPoTokenToRefresh(client) || PoTokenGate.isPoTokenToRetry(client)) && mPoTokenRefresh.compareAndSet(false, true)
     }
 
     /**
