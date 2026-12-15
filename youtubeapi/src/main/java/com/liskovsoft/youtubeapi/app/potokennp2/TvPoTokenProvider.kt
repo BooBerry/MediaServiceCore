@@ -226,7 +226,8 @@ internal object TvPoTokenProvider {
      * The token, and how it was got: for the timing of the fetch that asked (see PoTokenGate#getPoToken)
      */
     fun getPoToken(): Taken {
-        if (!WebPoTokenProvider.isPotSupported()) {
+        // Not isPotSupported: after one failed web poToken, the TV one wasn't made till the app restarted
+        if (!WebPoTokenProvider.isWebViewSupported()) {
             return Taken(null, Source.NONE, WebPoTokenProvider.getUnsupportedCause())
         }
 
@@ -256,7 +257,7 @@ internal object TvPoTokenProvider {
      * @param whenIdle runs the swap to the new one when no fetch runs: a fetch has the same one in all it sends
      */
     fun refreshPoToken(whenIdle: (() -> Unit) -> Unit) {
-        if (!WebPoTokenProvider.isPotSupported() || !isPotExpiring()) {
+        if (!WebPoTokenProvider.isWebViewSupported() || !isPotExpiring()) {
             return
         }
 
@@ -301,7 +302,7 @@ internal object TvPoTokenProvider {
      * @param whenIdle runs the swap to the new one when no fetch runs
      */
     fun retryAfterCooldown(whenIdle: (() -> Unit) -> Unit) {
-        if (!WebPoTokenProvider.isPotSupported() || !isCooldownRetryDue() || !isCooldownRetrying.compareAndSet(false, true)) {
+        if (!WebPoTokenProvider.isWebViewSupported() || !isCooldownRetryDue() || !isCooldownRetrying.compareAndSet(false, true)) {
             return
         }
 

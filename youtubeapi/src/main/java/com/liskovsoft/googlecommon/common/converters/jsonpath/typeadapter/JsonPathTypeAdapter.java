@@ -22,6 +22,8 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class JsonPathTypeAdapter<T> {
     private static final String TAG = JsonPathTypeAdapter.class.getSimpleName();
@@ -106,14 +108,13 @@ public class JsonPathTypeAdapter<T> {
     }
 
     /**
-     * Where a parse's time went (see read): its document's tree made, and the parts of it each written out again and parsed again for
-     * the class of a field (see processField). The rest is the fields' paths read and set. A TV player answer of 100-110 KB took
-     * 0.8-1.0 s to parse on an Amlogic box, 20-33 KB 0.1-0.3 s (NBFFQG45).
+     * Where a parse's time went (see read): its document's tree made, and the parts of it each read for the class of a field (see
+     * processField). The rest is the fields' paths read and set. A TV player answer of 100-110 KB took 0.8-1.0 s to parse on an Amlogic
+     * box, 20-33 KB 0.1-0.3 s (NBFFQG45).
      */
     private static final class ParseCost {
         long documentNs = -1;
         int parts;
-        long partChars;
         long partsNs;
         /**
          * The fields' paths read, the ones not there (each a PathNotFoundException thrown), and the time the reads took
@@ -131,8 +132,8 @@ public class JsonPathTypeAdapter<T> {
         }
 
         /**
-         * E.g. "document 120 ms, 230 parts 410 ms (310 KB), 900 paths 300 ms (520 missing)": the rest of the parse's time is the
-         * fields' classes made and set. Null for nothing parsed.
+         * E.g. "document 120 ms, 230 parts 40 ms, 900 paths 300 ms (520 missing)": the rest of the parse's time is the fields'
+         * classes made and set. Null for nothing parsed.
          */
         @Nullable
         String describe() {
@@ -143,8 +144,7 @@ public class JsonPathTypeAdapter<T> {
             StringBuilder result = new StringBuilder("document ").append(toMs(documentNs)).append(" ms");
 
             if (parts > 0) {
-                result.append(", ").append(parts).append(" parts ").append(toMs(partsNs)).append(" ms (")
-                        .append(FetchStages.formatBytes(partChars)).append(")");
+                result.append(", ").append(parts).append(" parts ").append(toMs(partsNs)).append(" ms");
             }
 
             if (paths > 0) {
@@ -161,20 +161,92 @@ public class JsonPathTypeAdapter<T> {
     }
 
     /**
-     * A part of the document, written out again to be parsed as the class of a field (see readType)
+     * Of a class read (see readType): its constructor and its fields that have paths, with what they need, got once. Got for each object
+     * (every format of a TV player answer, every part of them), the reflection of their fields and annotations was most of a parse's time
+     * on a slow box: 0A4V80D1 21:19:12, 969 ms for a 97 KB answer, ~430 ms of it outside the document, the parts and the paths; 27P3799C
+     * 1.78 s for 51 KB on a 1.4 GB TV.
      */
-    private static String writeOut(Object jsonVal, ParseCost cost) {
-        long startNs = System.nanoTime();
-        String part = jsonVal.toString();
-        cost.parts++;
-        cost.partChars += part.length();
-        cost.partsNs += System.nanoTime() - startNs;
+    private static final class ClassInfo {
+        final Constructor<?> constructor;
+        final List<FieldInfo> fields;
 
-        return part;
+        ClassInfo(Constructor<?> constructor, List<FieldInfo> fields) {
+            this.constructor = constructor;
+            this.fields = fields;
+        }
     }
 
-    private Object readType(Class<?> type, String jsonContent, ParseCost cost) {
-        if (type == null || jsonContent == null) {
+    private static final class FieldInfo {
+        final Field field;
+        final String[] paths;
+        final boolean isPathObj;
+        /**
+         * Of a list's items, null for a field that isn't a list of one class
+         */
+        @Nullable
+        final Class<?> itemType;
+
+        FieldInfo(Field field, String[] paths) {
+            this.field = field;
+            this.paths = paths;
+            isPathObj = JsonPathObj.class.isAssignableFrom(field.getType());
+            itemType = getItemType(field);
+        }
+
+        /**
+         * As it was read for each list value: a type it can't tell (e.g. a wildcard) is none, the field's list not read
+         */
+        @Nullable
+        private static Class<?> getItemType(Field field) {
+            try {
+                return ReflectionHelper.getGenericParamType(field);
+            } catch (ClassCastException e) {
+                return null;
+            }
+        }
+    }
+
+    private static final Map<Class<?>, ClassInfo> sClassInfos = new ConcurrentHashMap<>();
+
+    private static ClassInfo getClassInfo(Class<?> type) throws NoSuchMethodException {
+        ClassInfo info = sClassInfos.get(type);
+
+        if (info != null) {
+            return info;
+        }
+
+        List<FieldInfo> fields = new ArrayList<>();
+
+        for (Field field : ReflectionHelper.getAllFields(type)) {
+            String[] paths = getJsonPath(field.getAnnotations());
+
+            if (paths != null) {
+                field.setAccessible(true);
+                fields.add(new FieldInfo(field, paths));
+            }
+        }
+
+        info = new ClassInfo(type.getConstructor(), fields);
+        ClassInfo kept = sClassInfos.putIfAbsent(type, info);
+
+        return kept != null ? kept : info;
+    }
+
+    /**
+     * A part of the document, read as the class of a field (see readType) from the document's own tree: it was written out as text and
+     * parsed again for each part, and each part of a part again.
+     */
+    private static Object part(Object jsonVal, ParseCost cost) {
+        cost.parts++;
+
+        return jsonVal;
+    }
+
+    /**
+     * @param json the response's text, or a part of its document (see part)
+     */
+    private Object readType(Class<?> type, Object json, ParseCost cost) {
+        if (type == null || json == null) {
             return null;
         }
 
@@ -182,16 +254,14 @@ public class JsonPathTypeAdapter<T> {
         boolean done = false;
 
         try {
-            Constructor<?> constructor = type.getConstructor();
-            obj = constructor.newInstance();
+            ClassInfo info = getClassInfo(type);
+            obj = info.constructor.newInstance();
 
             long parseStartNs = System.nanoTime();
-            DocumentContext parser = mParser.parse(jsonContent);
+            DocumentContext parser = json instanceof String ? mParser.parse((String) json) : mParser.parse(json);
             cost.onParsed(System.nanoTime() - parseStartNs);
 
-            List<Field> fields = ReflectionHelper.getAllFields(type);
-
-            for (Field field : fields) {
+            for (FieldInfo field : info.fields) {
                 boolean result = processField(field, obj, type, parser, cost);
 
                 // At least one field is set
@@ -206,20 +276,14 @@ public class JsonPathTypeAdapter<T> {
         return done ? obj : null;
     }
 
-    private boolean processField(Field field, Object obj, Class<?> type, DocumentContext parser, ParseCost cost) {
+    private boolean processField(FieldInfo info, Object obj, Class<?> type, DocumentContext parser, ParseCost cost) {
         //Log.d(TAG, "Processing on thread: %s", Thread.currentThread().getName());
 
         boolean done = false;
-        field.setAccessible(true);
-        String[] jsonPath = getJsonPath(field);
-
-        if (jsonPath == null) {
-            return false;
-        }
-
+        Field field = info.field;
         Object jsonVal = null;
 
-        for (String path : jsonPath) {
+        for (String path : info.paths) {
             long readStartNs = System.nanoTime();
             cost.paths++;
 
@@ -229,8 +293,8 @@ public class JsonPathTypeAdapter<T> {
                 break;
             } catch (PathNotFoundException e) {
                 cost.pathsNs += System.nanoTime() - readStartNs;
+                // Counted, not logged: 1600-1900 of a TV player answer's paths aren't there, each one's line made even unwritten
                 cost.missing++;
-                Log.d(TAG, type.getSimpleName() + ": Path not found: " + path);
             }
         }
 
@@ -239,12 +303,12 @@ public class JsonPathTypeAdapter<T> {
         }
 
         try {
-            if (JsonPathObj.class.isAssignableFrom(field.getType())) {
-                Object val = readType(field.getType(), writeOut(jsonVal, cost), cost);
+            if (info.isPathObj) {
+                Object val = readType(field.getType(), part(jsonVal, cost), cost);
                 field.set(obj, val);
             } else if (jsonVal instanceof JsonArray) {
                 List<Object> list = null;
-                Class<?> myType = ReflectionHelper.getGenericParamType(field);
+                Class<?> myType = info.itemType;
 
                 if (myType == null) {
                     Log.e(TAG, "Please, supply generic field for the list type: " + field);
@@ -257,7 +321,7 @@ public class JsonPathTypeAdapter<T> {
                     if (jsonObj instanceof JsonPrimitive) {
                         item = parsePrimitive((JsonPrimitive) jsonObj);
                     } else {
-                        item = readType(myType, writeOut(jsonObj, cost), cost);
+                        item = readType(myType, part(jsonObj, cost), cost);
                     }
 
                     if (item != null) {
@@ -275,7 +339,7 @@ public class JsonPathTypeAdapter<T> {
 
                 field.set(obj, val);
             } else if (jsonVal instanceof JsonObject) {
-                Object val = readType(field.getType(), writeOut(jsonVal, cost), cost);
+                Object val = readType(field.getType(), part(jsonVal, cost), cost);
                 field.set(obj, val);
             }
 
@@ -295,13 +359,7 @@ public class JsonPathTypeAdapter<T> {
         return getJsonPath(annotations);
     }
 
-    private String[] getJsonPath(Field field) {
-        Annotation[] annotations = field.getAnnotations();
-
-        return getJsonPath(annotations);
-    }
-
-    private String[] getJsonPath(Annotation[] annotations) {
+    private static String[] getJsonPath(Annotation[] annotations) {
         for (Annotation annotation : annotations) {
             if (annotation instanceof JsonPath) {
                 return ((JsonPath) annotation).value();

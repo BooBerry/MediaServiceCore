@@ -21,6 +21,14 @@ class PoTokenFailureTest {
     }
 
     /**
+     * BotGuard's GenerateIT answered with no integrity token (see parseIntegrityTokenData): said so, not by its exception's class
+     */
+    @Test
+    fun anAnswerWithNoIntegrityTokenIsToldSo() {
+        assertEquals("no integrity token", describePoTokenFailure(PoTokenException("GenerateIT: no integrity token (4 elements)")))
+    }
+
+    /**
      * The generator that didn't get ready in time, and the token that didn't come: what waited for it was never set
      */
     @Test

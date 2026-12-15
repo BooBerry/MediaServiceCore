@@ -147,6 +147,10 @@ public class VideoInfo {
     private String mPoToken;
     private String mVisitorCookie;
     private AppClient mClient;
+    /**
+     * The client playback nonce its request went with (see VideoInfoService#keepPlaybackNonce)
+     */
+    private String mPlaybackNonce;
     private VideoUrlHolder mUrlHolder;
 
     public List<AdaptiveVideoFormat> getAdaptiveFormats() {
@@ -742,6 +746,14 @@ public class VideoInfo {
 
     public void setClient(AppClient client) {
         mClient = client;
+    }
+
+    public String getPlaybackNonce() {
+        return mPlaybackNonce;
+    }
+
+    public void setPlaybackNonce(String nonce) {
+        mPlaybackNonce = nonce;
     }
 
     public VideoUrlHolder getUrlHolder() {

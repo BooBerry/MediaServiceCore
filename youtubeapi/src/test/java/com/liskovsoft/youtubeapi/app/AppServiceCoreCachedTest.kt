@@ -181,6 +181,80 @@ class AppServiceCoreCachedTest {
         assertEquals(listOf(PLAYER_A, PLAYER_B, PLAYER_A), core.loaded)
     }
 
+    /**
+     * A new player whose download failed isn't one that failed: told as that, it was never loaded again while it was the app info's,
+     * and one interrupted download kept the player before it in use till the app was restarted. The one before goes on in its place.
+     */
+    @Test
+    fun aPlayerThatCouldNotBeDownloadedIsNotToldAsFailed() {
+        val first = core.getPlayerDataExtractor(AppClient.TV)
+        core.ageAppInfo(HOURS_10_5)
+        core.youTubePlayerUrl = PLAYER_B
+        core.missing += PLAYER_B
+
+        val used = core.getPlayerDataExtractor(AppClient.TV)
+
+        assertEquals(PLAYER_A, used.playerUrl)
+        assertTrue(used.validate())
+        assertEquals(listOf(PLAYER_A, PLAYER_B, PLAYER_A), core.loaded)
+        assertEquals(null, MediaServiceData.instance().failedAppInfo)
+        assertEquals(PLAYER_A, MediaServiceData.instance().appInfo.playerUrl)
+        assertEquals(PLAYER_A, first.playerUrl)
+
+        // Not downloaded again by each call after it
+        assertSame(used, core.getPlayerDataExtractor(AppClient.TV))
+        assertEquals(listOf(PLAYER_A, PLAYER_B, PLAYER_A), core.loaded)
+    }
+
+    /**
+     * Later it's loaded again, and used once it's got
+     */
+    @Test
+    fun aPlayerThatCouldNotBeDownloadedIsLoadedAgainLater() {
+        core.getPlayerDataExtractor(AppClient.TV)
+        core.ageAppInfo(HOURS_10_5)
+        core.youTubePlayerUrl = PLAYER_B
+        core.missing += PLAYER_B
+        core.getPlayerDataExtractor(AppClient.TV)
+
+        // Still not there: the one before goes on, and it waits again
+        core.ageMissingPlayer(MINUTES_11)
+        assertEquals(PLAYER_A, core.getPlayerDataExtractor(AppClient.TV).playerUrl)
+        assertEquals(listOf(PLAYER_A, PLAYER_B, PLAYER_A, PLAYER_B, PLAYER_A), core.loaded)
+        assertEquals(PLAYER_A, core.getPlayerDataExtractor(AppClient.TV).playerUrl)
+        assertEquals(listOf(PLAYER_A, PLAYER_B, PLAYER_A, PLAYER_B, PLAYER_A), core.loaded)
+
+        core.ageMissingPlayer(MINUTES_11)
+        core.missing -= PLAYER_B
+
+        assertEquals(PLAYER_B, core.getPlayerDataExtractor(AppClient.TV).playerUrl)
+        assertEquals(listOf(PLAYER_A, PLAYER_B, PLAYER_A, PLAYER_B, PLAYER_A, PLAYER_B), core.loaded)
+        assertEquals(null, MediaServiceData.instance().failedAppInfo)
+        assertEquals(PLAYER_B, MediaServiceData.instance().appInfo.playerUrl)
+        // In use: not loaded again
+        assertEquals(PLAYER_B, core.getPlayerDataExtractor(AppClient.TV).playerUrl)
+        assertEquals(listOf(PLAYER_A, PLAYER_B, PLAYER_A, PLAYER_B, PLAYER_A, PLAYER_B), core.loaded)
+    }
+
+    /**
+     * A player that's there and doesn't work is told as failed, as before: it isn't loaded again
+     */
+    @Test
+    fun aPlayerThatDoesNotWorkIsNotLoadedAgain() {
+        core.getPlayerDataExtractor(AppClient.TV)
+        core.ageAppInfo(HOURS_10_5)
+        core.youTubePlayerUrl = PLAYER_B
+        core.invalid += PLAYER_B
+        core.getPlayerDataExtractor(AppClient.TV)
+
+        assertEquals(PLAYER_B, MediaServiceData.instance().failedAppInfo.playerUrl)
+
+        core.ageMissingPlayer(MINUTES_11)
+
+        assertEquals(PLAYER_A, core.getPlayerDataExtractor(AppClient.TV).playerUrl)
+        assertEquals(listOf(PLAYER_A, PLAYER_B, PLAYER_A), core.loaded)
+    }
+
     @Test
     fun theBuiltInPlayerIsTheLastFallback() {
         FetchStages.open(VIDEO_ID)
@@ -498,8 +572,8 @@ class AppServiceCoreCachedTest {
         assertEquals(listOf("2.6 MB", PlayerDownload.FAILED), downloads)
     }
 
-    private class FakeExtractor(override val playerUrl: String, private val isValid: Boolean, private val timestamp: String) :
-        PlayerDataExtractor {
+    private class FakeExtractor(override val playerUrl: String, private val isValid: Boolean, private val timestamp: String,
+                                private val isMissing: Boolean = false) : PlayerDataExtractor {
         var warmUps = 0
 
         override fun extractNSig(nParam: String): String? = null
@@ -510,6 +584,7 @@ class AppServiceCoreCachedTest {
         override fun getSignatureTimestamp(): String? = timestamp
         override fun setSignatureTimestamp(timestamp: String) {}
         override fun validate(): Boolean = isValid
+        override fun isPlayerMissing(): Boolean = isMissing
         override fun warmUp() {
             warmUps++
         }
@@ -527,6 +602,10 @@ class AppServiceCoreCachedTest {
         val preprocessedAhead: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val extractors: MutableMap<String, FakeExtractor> = ConcurrentHashMap()
         val invalid: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        /**
+         * The players whose source can't be downloaded: not valid, for want of it
+         */
+        val missing: MutableSet<String> = ConcurrentHashMap.newKeySet()
         /**
          * A web player's load waits for it, when set; told when it starts
          */
@@ -583,7 +662,9 @@ class AppServiceCoreCachedTest {
 
             loaded += playerUrl
 
-            return FakeExtractor(playerUrl, playerUrl !in invalid, timestamps[playerUrl] ?: OLD_TIMESTAMP)
+            val isMissing = playerUrl in missing
+
+            return FakeExtractor(playerUrl, playerUrl !in invalid && !isMissing, timestamps[playerUrl] ?: OLD_TIMESTAMP, isMissing)
                 .also { extractors[playerUrl] = it }
         }
 
@@ -605,6 +686,16 @@ class AppServiceCoreCachedTest {
         fun runBackground() {
             val tasks = synchronized(background) { background.toList().also { background.clear() } }
             tasks.forEach { it.run() }
+        }
+
+        /**
+         * The TV player whose source couldn't be got was found so that long ago (see AppServiceCoreCached#firstValidExtractor)
+         */
+        fun ageMissingPlayer(ageMs: Long) {
+            val holder = AppServiceCoreCached::class.java.getDeclaredField("mTclMissing").apply { isAccessible = true }.get(this)
+            val sinceMs = holder.javaClass.getDeclaredField("sinceMs").apply { isAccessible = true }
+
+            sinceMs.setLong(holder, sinceMs.getLong(holder) - ageMs)
         }
 
         /**
@@ -656,5 +747,6 @@ class AppServiceCoreCachedTest {
         const val HOURS_8_5 = 8 * HOUR + HOUR / 2
         const val HOURS_9_5 = 9 * HOUR + HOUR / 2
         const val HOURS_10_5 = 10 * HOUR + HOUR / 2
+        const val MINUTES_11 = 11 * 60 * 1_000L
     }
 }

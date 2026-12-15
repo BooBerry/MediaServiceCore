@@ -97,6 +97,39 @@ public class LoungeService {
     }
 
     /**
+     * Pairs a sender with this screen by a pairing code the sender made, as a DIAL launch request has it (pairingCode=...). The sender
+     * then joins the lounge of this screen, the one the commands are listened for in.
+     *
+     * @return true when the code was accepted
+     */
+    public boolean registerPairingCode(String pairingCode) {
+        if (pairingCode == null || pairingCode.isEmpty()) {
+            return false;
+        }
+
+        initConstants();
+
+        if (mScreenId == null) {
+            Log.e(TAG, "Can't register the pairing code: no screen id");
+            return false;
+        }
+
+        Call<Void> wrapper = mInfoManager.registerPairingCode(
+                BindParams.ACCESS_TYPE,
+                BindParams.APP,
+                pairingCode,
+                mScreenId,
+                mScreenName,
+                mDeviceId);
+        retrofit2.Response<Void> response = RetrofitHelper.getResponse(wrapper);
+
+        boolean isAccepted = response != null && response.isSuccessful();
+        Log.d(TAG, "Register pairing code: %s", isAccepted ? "accepted" : "refused");
+
+        return isAccepted;
+    }
+
+    /**
      * Process couldn't be stopped, only interrupted.
      */
     public void startListening(OnCommand callback) {

@@ -44,6 +44,13 @@ internal fun persistToCache(fileName: String, content: String) {
     FileHelpers.stringToFile(content, File(getPersistentDir(), fileName))
 }
 
+internal fun removeFromCache(fileName: String) {
+    if (fileName.length > 50)
+        return
+
+    File(getPersistentDir(), fileName).delete()
+}
+
 private fun getPersistentDir() = FileHelpers.getFilesDir(AppService.instance().context)
 
 internal fun formatError(firstMsg: String?, secondMsg: String) = firstMsg?.let { "$it: $secondMsg" } ?: secondMsg

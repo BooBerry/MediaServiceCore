@@ -5,8 +5,12 @@ import kotlinx.coroutines.runBlocking
 internal object YouTubeInfoExtractor: InfoExtractor() {
     val cache: CacheService = CacheService
 
+    /**
+     * Tried three times: one interrupted download (e.g. a canceled request) left the player without its source (see
+     * PlayerDataExtractor#isPlayerMissing)
+     */
     fun loadPlayer(playerUrl: String): String = runBlocking {
-        return@runBlocking downloadWebpage(playerUrl)
+        return@runBlocking downloadWebpage(playerUrl, tries = 3, errorMsg = "loadPlayer")
     }
 
     fun loadPlayerSilent(playerUrl: String): String? {

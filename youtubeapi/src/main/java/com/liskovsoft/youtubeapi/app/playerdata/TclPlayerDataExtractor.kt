@@ -43,9 +43,25 @@ internal class TclPlayerDataExtractor(override val playerUrl: String): PlayerDat
     private var cpnCode: String? = null
     private var signatureTimestamp: String? = null
     private val fixedPlayerUrl by lazy { toTclPlayerUrl(playerUrl) }
-    // Fetched lazily, once, and shared between validation (checkSigData) and real extraction —
+    private var loadedPlayerCode: String? = null
+    /**
+     * The last download of its source failed (see isPlayerMissing)
+     */
+    @Volatile
+    private var isMissing = false
+    // Fetched when it's first needed, once, and shared between validation (checkSigData) and real extraction —
     // TclChallengeProvider needs the raw player source, unless it has the player preprocessed.
-    private val playerCode: String? by lazy { loadPlayer() }
+    // One that couldn't be got is downloaded again when it's next needed: `lazy` kept the null for good, so one interrupted download
+    // left every solve without a source (each stream url refused, 403) till the app was restarted.
+    private val playerCode: String?
+        @Synchronized get() {
+            loadedPlayerCode?.let { return it }
+
+            return loadPlayer().also {
+                loadedPlayerCode = it
+                isMissing = it == null
+            }
+        }
 
     init {
         Log.d(tag, "Using player url: $fixedPlayerUrl")
@@ -55,7 +71,8 @@ internal class TclPlayerDataExtractor(override val playerUrl: String): PlayerDat
         checkSigData()
         checkCpnData()
 
-        if (signatureTimestamp == null) {
+        // Not when its source couldn't be got a moment ago (see checkSigData): the same download, failing again
+        if (signatureTimestamp == null && !isMissing) {
             fetchAllData()
             checkCpnData()
             persistAllData()
@@ -97,6 +114,8 @@ internal class TclPlayerDataExtractor(override val playerUrl: String): PlayerDat
     override fun setSignatureTimestamp(timestamp: String) {
         signatureTimestamp = timestamp
     }
+
+    override fun isPlayerMissing(): Boolean = isMissing
 
     override fun warmUp() {
         if (nFuncCode) {

@@ -1,5 +1,6 @@
 package com.liskovsoft.youtubeapi.app.playerdata
 
+import com.liskovsoft.youtubeapi.app.nsigsolver.provider.InfoExtractorError
 import com.liskovsoft.youtubeapi.videoinfo.V2.FetchStages
 
 /**
@@ -21,5 +22,24 @@ internal object PlayerDownload {
         }
 
         return code
+    }
+
+    /**
+     * What a solve threw is a download that failed (the player's, got by its solver, see JsChallengeProvider#getPlayer), not a player
+     * its solver can't solve
+     */
+    fun isFailure(error: Throwable): Boolean {
+        var cause: Throwable? = error
+
+        while (cause != null) {
+            if (cause is InfoExtractorError) {
+                return true
+            }
+
+            val next = cause.cause
+            cause = if (next !== cause) next else null
+        }
+
+        return false
     }
 }

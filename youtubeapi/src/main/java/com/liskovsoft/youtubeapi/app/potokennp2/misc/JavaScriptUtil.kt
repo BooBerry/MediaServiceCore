@@ -4,6 +4,7 @@ import com.grack.nanojson.JsonObject
 import com.grack.nanojson.JsonParser
 import com.grack.nanojson.JsonWriter
 import com.liskovsoft.sharedutils.okhttp.OkHttpManager
+import com.liskovsoft.youtubeapi.app.potokennp2.core.FAILURE_NO_INTEGRITY_TOKEN
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenException
 import okio.ByteString.Companion.decodeBase64
 import okio.ByteString.Companion.toByteString
@@ -193,6 +194,13 @@ private fun quoteJson(value: String): String =
  */
 internal fun parseIntegrityTokenData(rawIntegrityTokenData: String): Pair<String, Long> {
     val integrityTokenData = JsonParser.array().from(rawIntegrityTokenData)
+
+    // [token, ttl, threshold] (e.g. [token, 43200, 100]). BotGuard's run not trusted, the token isn't there: [null, ttl, threshold,
+    // pot], which threw a NullPointerException here, told as a broken WebView (see PoTokenWebView#keepInitError). The WebView isn't.
+    if (integrityTokenData.size < 2 || !integrityTokenData.isString(0) || !integrityTokenData.isNumber(1)) {
+        throw PoTokenException("GenerateIT: $FAILURE_NO_INTEGRITY_TOKEN (${integrityTokenData.size} elements)")
+    }
+
     return base64ToU8(integrityTokenData.getString(0)) to integrityTokenData.getLong(1)
 }
 

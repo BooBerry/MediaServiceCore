@@ -105,6 +105,28 @@ class AppServiceCoreCached extends AppServiceCore {
     private final Object mFallbackSync = new Object();
     private final Object mClientDataSync = new Object();
     /**
+     * The app info's player whose source couldn't be got (see PlayerDataExtractor#isPlayerMissing), one per player, under its lock: the
+     * one loaded instead goes on, and it's loaded again once REFRESH_RETRY_MS have passed (see firstValidExtractor)
+     */
+    private final MissingPlayer mTclMissing = new MissingPlayer();
+    private final MissingPlayer mWebMissing = new MissingPlayer();
+
+    private static final class MissingPlayer {
+        @Nullable
+        String url;
+        long sinceMs;
+
+        /**
+         * Not loaded again yet: the one loaded instead goes on
+         */
+        boolean isOnHold(@Nullable String playerUrl) {
+            long heldMs = System.currentTimeMillis() - sinceMs;
+
+            // Not when the clock was set back since: it would wait for as long as the clock went back
+            return playerUrl != null && playerUrl.equals(url) && heldMs >= 0 && heldMs < REFRESH_RETRY_MS;
+        }
+    }
+    /**
      * The player of a call with no client is this one's (e.g. extractNSig)
      */
     private volatile AppClient mRecentClient;
@@ -383,6 +405,13 @@ class AppServiceCoreCached extends AppServiceCore {
             return playerDataExtractor;
         }
 
+        MissingPlayer missing = isTcl(client) ? mTclMissing : mWebMissing;
+
+        // Its source couldn't be got a while ago (e.g. its download failed): the one loaded instead goes on till it's tried again
+        if (playerDataExtractor != null && missing.isOnHold(playerUrls[MAIN])) {
+            return playerDataExtractor;
+        }
+
         // A new TV player that would be preprocessed now: one that's ready goes on meanwhile
         PlayerDataExtractor standIn = isTcl(client) ? getStandIn(client, playerUrls[MAIN], playerDataExtractor) : null;
 
@@ -392,6 +421,8 @@ class AppServiceCoreCached extends AppServiceCore {
 
         // Why it's loaded: none was yet, YouTube's player changed, or the one before failed
         String loadReason = playerDataExtractor == null ? LOAD_FIRST : LOAD_NEW_PLAYER;
+        // The app info's player isn't valid for want of its source, not for what it is (see PlayerDataExtractor#isPlayerMissing)
+        boolean isMainMissing = false;
 
         for (String url : playerUrls) {
             idx++;
@@ -419,11 +450,25 @@ class AppServiceCoreCached extends AppServiceCore {
                         case MAIN:
                             getData().setAppInfo(mAppInfo);
                             getData().setFailedAppInfo(null);
+                            missing.url = null;
                             break;
                         case DATA:
                         case APP_CONST:
-                            getData().setFailedAppInfo(mAppInfo);
-                            getData().setAppInfo(null);
+                            if (isMainMissing) {
+                                // Not told as one that failed, which is never loaded again while it's the app info's: one interrupted
+                                // download kept the player before it in use till the app was restarted. This one goes on in its
+                                // place, and it's loaded again later, standing in for it again (see getStandIn).
+                                missing.url = playerUrls[MAIN];
+                                missing.sinceMs = System.currentTimeMillis();
+
+                                // Under the TV player's lock, as it's set
+                                if (isTcl(client) && Helpers.equals(playerUrls[MAIN], mStandInUsedFor)) {
+                                    mStandInUsedFor = null;
+                                }
+                            } else {
+                                getData().setFailedAppInfo(mAppInfo);
+                                getData().setAppInfo(null);
+                            }
                             break;
                     }
                 }
@@ -439,6 +484,7 @@ class AppServiceCoreCached extends AppServiceCore {
             // NOTE: the older player may not work on newer timestamp
             if (idx == MAIN) {
                 actualTimestamp = playerDataExtractor.getSignatureTimestamp();
+                isMainMissing = playerDataExtractor.isPlayerMissing();
             }
         }
 

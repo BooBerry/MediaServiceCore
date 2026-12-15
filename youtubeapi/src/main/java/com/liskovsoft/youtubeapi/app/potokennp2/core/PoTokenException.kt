@@ -46,6 +46,11 @@ private val RESPONSE_CODE = Regex("^Invalid response code: (\\d+)")
 internal const val FAILURE_TIMEOUT = "timeout"
 
 /**
+ * BotGuard's GenerateIT answered with no integrity token (see parseIntegrityTokenData): its run wasn't trusted
+ */
+internal const val FAILURE_NO_INTEGRITY_TOKEN = "no integrity token"
+
+/**
  * Why no poToken was made, in a few words for the timing of a fetch (see FetchStages): the HTTP code of a BotGuard request that
  * failed (e.g. http_429), timeout, no request key, or the exception's class. Not its message: a JavaScript error's has the identifier
  * the token is made for (the visitor data, the living room token id). Of a BotGuard request, which one after it, e.g. "TLS failed,
@@ -108,6 +113,7 @@ private fun describeFailure(error: Throwable, withHost: Boolean = true): String 
         // A generator that didn't get ready, or a token that didn't come, in time: what it waited for never set (see TvPoTokenWebView4)
         isTimeout(error) -> FAILURE_TIMEOUT
         message.contains("BotGuard request key") -> "no request key"
+        message.contains(FAILURE_NO_INTEGRITY_TOKEN) -> FAILURE_NO_INTEGRITY_TOKEN
         error is RendererGoneException -> if (error.didCrash) "renderer crashed" else "renderer killed"
         // A BotGuard request that couldn't connect, e.g. "refused" (see PoTokenWebView#keepInitError), and its host when the exception
         // names it: "TLS failed (www.google.com)"

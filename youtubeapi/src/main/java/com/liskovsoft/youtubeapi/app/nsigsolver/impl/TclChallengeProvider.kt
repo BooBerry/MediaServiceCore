@@ -85,6 +85,10 @@ internal object TclChallengeProvider {
     const val LOADED_FROM_AHEAD = "preprocessed ahead"
     private const val FAILED = "failed"
     /**
+     * Preprocessed players kept: the new one, and the one that stood in for it (see storePreprocessed)
+     */
+    private const val KEPT_PLAYERS = 2
+    /**
      * Thrown by a function pruned from the preprocessed player, should a challenge reach it (see tcl.solver.js, PRUNED_MARK)
      */
     private const val PRUNED_MARK = "tcl-pruned"
@@ -226,7 +230,7 @@ internal object TclChallengeProvider {
         val cached = CacheService.load(cacheSection, getCacheKey(playerUrl))?.takeIf { it.version == solverVersion }?.code
 
         if (cached != null) {
-            if (timeLoad(LOADED_FROM_CACHE) { loadNFunction(playerUrl, cached) }) {
+            if (timeLoad(LOADED_FROM_CACHE, playerUrl) { loadNFunction(playerUrl, cached) }) {
                 return PlayerSource.CACHE
             }
 
@@ -235,7 +239,7 @@ internal object TclChallengeProvider {
         }
 
         takeAheadPlayer(playerUrl)?.let { ahead ->
-            if (timeLoad(LOADED_FROM_AHEAD) { loadNFunction(playerUrl, ahead) }) {
+            if (timeLoad(LOADED_FROM_AHEAD, playerUrl) { loadNFunction(playerUrl, ahead) }) {
                 // Stored once a solve went by it (see storePreprocessed). Failing, it's preprocessed again from its source.
                 pendingPreprocessed = ahead
                 return PlayerSource.CACHE
@@ -244,7 +248,7 @@ internal object TclChallengeProvider {
 
         val preprocessed = preprocess(playerCode) ?: return null
 
-        if (!timeLoad(LOADED_FROM_PREPROCESSED) { loadNFunction(playerUrl, preprocessed) }) {
+        if (!timeLoad(LOADED_FROM_PREPROCESSED, playerUrl) { loadNFunction(playerUrl, preprocessed) }) {
             return null
         }
 
@@ -406,18 +410,28 @@ internal object TclChallengeProvider {
     /**
      * The n-function made from the preprocessed player, in a fetch's stages: from the cache, or just preprocessed
      */
-    private fun timeLoad(source: String, load: () -> Boolean): Boolean {
+    private fun timeLoad(source: String, playerUrl: String, load: () -> Boolean): Boolean {
         val span = FetchStages.begin(STAGE_N_FUNCTION_LOAD)
         var isLoaded = false
 
         try {
             isLoaded = load()
         } finally {
-            span.end(if (isLoaded) source else "$source, $FAILED")
+            // Which player's n-function solves the fetch's n from now, e.g. "cache, player 7a1b2c3d": VS72V6KR #1-#3, TV's first SABR
+            // request answered 403 in 60 ms after a decipher that loaded the stand-in and preprocessed the new player, and nothing told
+            // which one solved its n
+            val player = describePlayer(playerUrl)
+            span.end((if (isLoaded) source else "$source, $FAILED") + (if (player != null) ", $player" else ""))
         }
 
         return isLoaded
     }
+
+    /**
+     * E.g. "player 7a1b2c3d", of its URL (/s/player/7a1b2c3d/...): null when the URL doesn't tell
+     */
+    private fun describePlayer(playerUrl: String): String? =
+        playerUrl.substringAfter("/player/", "").substringBefore('/').takeIf { it.isNotEmpty() }?.let { "player $it" }
 
     private fun loadNFunction(playerUrl: String, preprocessed: String): Boolean {
         try {
@@ -479,7 +493,9 @@ internal object TclChallengeProvider {
     private fun storePreprocessed(playerUrl: String) {
         val preprocessed = pendingPreprocessed ?: return
         pendingPreprocessed = null
-        CacheService.store(cacheSection, getCacheKey(playerUrl), CachedData(preprocessed, solverVersion))
+        // The player before it too (see CacheService#storeKeepingLast): the one standing in for a new player is still a fetch's to load.
+        // VS72V6KR 01:13:49: a click preprocessed the stand-in again (12.1 s), its entry dropped when the new player's was stored.
+        CacheService.storeKeepingLast(cacheSection, getCacheKey(playerUrl), CachedData(preprocessed, solverVersion), KEPT_PLAYERS)
     }
 
     /**

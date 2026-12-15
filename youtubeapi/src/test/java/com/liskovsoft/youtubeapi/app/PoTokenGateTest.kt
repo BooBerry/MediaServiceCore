@@ -4,6 +4,7 @@ import com.liskovsoft.sharedutils.prefs.GlobalPreferences
 import com.liskovsoft.youtubeapi.app.potokennp2.TvPoTokenProvider
 import com.liskovsoft.youtubeapi.app.potokennp2.TvPoTokenProvider.Source
 import com.liskovsoft.youtubeapi.app.potokennp2.TvPoTokenProvider.Taken
+import com.liskovsoft.youtubeapi.app.potokennp2.WebPoTokenProvider
 import com.liskovsoft.youtubeapi.app.potokennp2.core.BadWebViewException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.BotGuardRequestException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenException
@@ -338,6 +339,27 @@ class PoTokenGateTest {
             assertFalse(PoTokenGate.isPoTokenToWaitFor(AppClient.TV))
         } finally {
             mayTakeKept.set(null, mayTakeKeptBefore)
+        }
+    }
+
+    /**
+     * A web poToken whose WebView failed (e.g. BotGuard made its token wrong) turns the web one off for the run. The TV one has its own
+     * generator: it's still made, and a fetch still waits for it. It wasn't made again till the app restarted.
+     */
+    @Test
+    fun aFailedWebPoTokenDoesNotStopTheTvOne() {
+        val webViewBadImpl = WebPoTokenProvider::class.java.getDeclaredField("webViewBadImpl").apply { isAccessible = true }
+
+        try {
+            webViewBadImpl.setBoolean(null, true)
+
+            withoutKeptTokens {
+                assertFalse(PoTokenGate.isPotSupported())
+                assertTrue(PoTokenGate.isPoTokenToWaitFor(AppClient.TV))
+                assertTrue(PoTokenGate.isPoTokenToMake(AppClient.TV, VIDEO_ID))
+            }
+        } finally {
+            webViewBadImpl.setBoolean(null, false)
         }
     }
 

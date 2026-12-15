@@ -130,6 +130,16 @@ public class YouTubeServiceManager implements ServiceManager {
         return FormatInfoWrapper.isPoTokenToMake();
     }
 
+    @Override
+    public boolean isPoTokenMakeUnreachable() {
+        return PoTokenGate.isTvMakeUnreachable();
+    }
+
+    @Override
+    public void refreshPoTokenIfDue() {
+        FormatInfoWrapper.refreshPoTokenIfDue();
+    }
+
     @Nullable
     @Override
     public String takePoTokenNetworkFailure() {
@@ -221,6 +231,11 @@ public class YouTubeServiceManager implements ServiceManager {
                 return;
             }
         }
+    }
+
+    @Override
+    public String describeClientsAtBotCheck() {
+        return VideoInfoService.instance().describeBotChecks();
     }
 
     @Override

@@ -28,11 +28,20 @@ public interface ServiceManager {
      */
     boolean isPoTokenToMake();
     /**
+     * The poToken in use expires soon, or BotGuard's cooldown is up: it's made again in the background now, as after a fetch, not by the
+     * next video's fetch (e.g. as the app comes back after hours). Not while a video starts: then once it ends.
+     */
+    void refreshPoTokenIfDue();
+    /**
      * A poToken make that couldn't connect since this was last asked, e.g. "TLS failed (www.google.com)": BotGuard's requests go to
      * www.youtube.com and www.google.com, and a network may block one. It isn't made again for a while, the fetches not waiting for a
      * make that fails the same way. Null for none.
      */
     String takePoTokenNetworkFailure();
+    /**
+     * The TV poToken's make can't connect (e.g. BotGuard's server refused it, its TLS failed): made again now, it would fail the same way
+     */
+    boolean isPoTokenMakeUnreachable();
     /**
      * The player's data is due its refresh, or past it (e.g. the app browsed for long without a video): the next video may load a new
      * player, which is slow on a slow device. A warm-up refreshes it (see #warmUpPlayback).
@@ -65,6 +74,11 @@ public interface ServiceManager {
      * @param clientName one of the order's, e.g. VISIONOS: false for another
      */
     boolean isClientAtBotCheck(String clientName);
+    /**
+     * The clients at the bot check now (see #isClientAtBotCheck), and since when, e.g. "TV, TV_SAMSUNG at the bot check 3 min ago": why
+     * the run's fetches go to another client than the order's first. Null for none.
+     */
+    String describeClientsAtBotCheck();
     void resetClient();
     /**
      * The video's formats are fetched again, asked of the client first and of the order's others after it (e.g. a client picked in the
