@@ -17,6 +17,7 @@ import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
 import com.liskovsoft.youtubeapi.service.internal.FormatInfoWrapper;
 import com.liskovsoft.youtubeapi.service.internal.MediaServiceData;
 import com.liskovsoft.youtubeapi.innertube.initialresponse.InitialResponseService;
+import com.liskovsoft.youtubeapi.innertube.ytcfg.YtCfgService;
 import com.liskovsoft.youtubeapi.videoinfo.V2.ClientAttempts.Attempt;
 import com.liskovsoft.youtubeapi.videoinfo.VideoInfoServiceBase;
 import com.liskovsoft.youtubeapi.videoinfo.models.CaptionTrack;
@@ -403,6 +404,29 @@ public class VideoInfoService extends VideoInfoServiceBase {
     }
 
     /**
+     * The nonce its request went with is kept with a client's answer: each client asked has its own (see firstInfoWith), and the
+     * playback's is the one of the answer played (see usePlaybackNonceOf).
+     *
+     * @param answer null for none
+     */
+    @VisibleForTesting
+    static void keepPlaybackNonce(@Nullable VideoInfo answer) {
+        if (answer != null) {
+            answer.setPlaybackNonce(AppService.instance().peekClientPlaybackNonce());
+        }
+    }
+
+    /**
+     * An answer got before the last request is the one played (see firstPlayable's second round): the playback's nonce is its
+     * request's again. The history goes with the nonce of the player request (see TrackingService#updateWatchTime): with another
+     * client's, the video's wouldn't.
+     */
+    @VisibleForTesting
+    static void usePlaybackNonceOf(VideoInfo answer) {
+        AppService.instance().setClientPlaybackNonce(answer.getPlaybackNonce());
+    }
+
+    /**
      * @param answers of the clients asked before (see firstPlayable): one given is tested, not asked for again. Those asked now are
      *                added.
      * @param webPoTokenFailure of the fetch's rounds (see WebPoTokenFailure)
@@ -420,6 +444,8 @@ public class VideoInfoService extends VideoInfoServiceBase {
                 if (infoTester.test(answer)) {
                     // Which one is played, as when it was asked again
                     ClientAttempts.record(videoId, toAttempt(type, answer, true));
+                    // The clients asked after it had nonces of their own
+                    usePlaybackNonceOf(answer);
                     return answer;
                 }
 
@@ -444,6 +470,10 @@ public class VideoInfoService extends VideoInfoServiceBase {
             PoTokenGate.takePoTokenConnectionFailure();
             FetchStages.Span span = FetchStages.begin(type.name() + " attempt");
             VideoInfo result;
+
+            // Its own playback nonce, as each client has for a playback: the one before's was sent with this one's request too, two
+            // clients naming one playback
+            AppService.instance().resetClientPlaybackNonce();
 
             try {
                 result = ClientAttempts.recordException(videoId, type.name(),
@@ -473,6 +503,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
                 continue;
             }
 
+            keepPlaybackNonce(result);
             answers.put(type, result);
             boolean accepted = result != null && infoTester.test(result);
             Attempt attempt = toAttempt(type, result, accepted);
@@ -1138,7 +1169,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
     }
 
     private VideoInfo getVideoInfo(AppClient client, String videoInfoQuery, boolean auth) {
-        String visitorData = getVisitorData();
+        String visitorData = getVisitorData(client);
 
         if (client.isReelClient()) {
             Call<VideoInfoReel> wrapper = mVideoInfoApi.getVideoInfoReel(videoInfoQuery, visitorData,
@@ -1156,8 +1187,12 @@ public class VideoInfoService extends VideoInfoServiceBase {
      * AppServiceCoreCached#preparePlayerDataRefresh), and gets it when it expired. Untimed, an attempt's time before its request had no
      * name: QC5736E5 0.5-0.65 s in 3 of 8 starts, 35T6R91C 6.6 s.
      */
-    private String getVisitorData() {
-        return FetchStages.time("visitor data", null, mAppService::getVisitorData);
+    private String getVisitorData(AppClient client) {
+        // An embedded client's is its embed page's own: the encryptedHostFlags in its query, got with the query, are valid only with it
+        // (see YtCfgService#getCachedEmbedVisitorData)
+        String embedVisitorData = client.isEmbedded() ? YtCfgService.getCachedEmbedVisitorData() : null;
+
+        return embedVisitorData != null ? embedVisitorData : FetchStages.time("visitor data", null, mAppService::getVisitorData);
     }
 
     private @Nullable VideoInfo getVideoInfo(Call<VideoInfo> wrapper, boolean auth) {

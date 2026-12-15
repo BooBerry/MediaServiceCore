@@ -18,6 +18,11 @@ internal class WebPlayerDataExtractor(override val playerUrl: String): PlayerDat
     private var sFuncCode: Boolean = false
     private var cpnCode: String? = null
     private var signatureTimestamp: String? = null
+    /**
+     * A download of its source failed: its own, or its solver's (see isPlayerMissing)
+     */
+    @Volatile
+    private var isMissing = false
     private val fixedPlayerUrl by lazy {
         // Those are implements global helper functions. No fix. Fallback to regular.
         // See https://github.com/yt-dlp/yt-dlp/issues/12398
@@ -33,7 +38,8 @@ internal class WebPlayerDataExtractor(override val playerUrl: String): PlayerDat
         checkSigData()
         checkCpnData()
 
-        if (signatureTimestamp == null) {
+        // Not when its source couldn't be got a moment ago (see checkSigData): the same download, failing again
+        if (signatureTimestamp == null && !isMissing) {
             fetchAllData()
             checkCpnData()
             persistAllData()
@@ -75,6 +81,8 @@ internal class WebPlayerDataExtractor(override val playerUrl: String): PlayerDat
     override fun setSignatureTimestamp(timestamp: String) {
         signatureTimestamp = timestamp
     }
+
+    override fun isPlayerMissing(): Boolean = isMissing
 
     override fun validate(): Boolean {
         // TODO: fix cpn code
@@ -122,7 +130,7 @@ internal class WebPlayerDataExtractor(override val playerUrl: String): PlayerDat
     }
 
     private fun loadPlayer(): String? {
-        return PlayerDownload.time { YouTubeInfoExtractor.loadPlayerSilent(fixedPlayerUrl) }
+        return PlayerDownload.time { YouTubeInfoExtractor.loadPlayerSilent(fixedPlayerUrl) }.also { isMissing = it == null }
     }
 
     private fun fetchAllData() {
@@ -188,6 +196,11 @@ internal class WebPlayerDataExtractor(override val playerUrl: String): PlayerDat
             }
         } catch (e: Exception) {
             e.printStackTrace()
+
+            // The solver couldn't get the player: nothing's known of its functions
+            if (PlayerDownload.isFailure(e)) {
+                isMissing = true
+            }
         }
     }
 }

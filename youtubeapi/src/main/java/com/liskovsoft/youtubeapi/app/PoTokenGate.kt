@@ -316,7 +316,7 @@ internal object PoTokenGate {
     private fun describeCooldown(): String = TvPoTokenProvider.cooldownCause?.let { "$CAUSE_CANT_CONNECT ($it)" } ?: CAUSE_CANT_CONNECT
 
     private fun getTvPotDetail(client: AppClient): String {
-        val reason = if (WebPoTokenProvider.isPotSupported()) getTvPotMakeReason() else null
+        val reason = if (WebPoTokenProvider.isWebViewSupported()) getTvPotMakeReason() else null
 
         return if (reason != null) "${client.name}, $reason" else client.name
     }
@@ -339,7 +339,7 @@ internal object PoTokenGate {
      */
     @JvmStatic
     fun isPoTokenToMake(client: AppClient, videoId: String?): Boolean {
-        return client.isTvPotRequired && !mTvPotRejected && !TvPoTokenProvider.isCoolingDown() && WebPoTokenProvider.isPotSupported()
+        return client.isTvPotRequired && !mTvPotRejected && !TvPoTokenProvider.isCoolingDown() && WebPoTokenProvider.isWebViewSupported()
                 && isTvPotMissing() && (videoId == null || videoId != mTvPotFailedVideoId) && !mTvBackoff.isOn()
     }
 
@@ -353,7 +353,7 @@ internal object PoTokenGate {
     fun isPoTokenToWaitFor(client: AppClient): Boolean =
         client.isTvPotRequired && !mTvPotRejected && !TvPoTokenProvider.isCoolingDown() && isTvPotMissing()
                 && TvPoTokenProvider.currentResult() == null && !TvPoTokenProvider.hasKeptToTake() && !mTvBackoff.isOn()
-                && WebPoTokenProvider.isPotSupported()
+                && WebPoTokenProvider.isWebViewSupported()
 
     /**
      * A poToken make that couldn't connect since this was last asked, e.g. "TLS failed (www.google.com)": it isn't made again for a
@@ -373,7 +373,7 @@ internal object PoTokenGate {
      */
     @JvmStatic
     fun isPoTokenToRefresh(client: AppClient): Boolean {
-        return client.isTvPotRequired && !mTvPotRejected && WebPoTokenProvider.isPotSupported() && mTvPoToken != null
+        return client.isTvPotRequired && !mTvPotRejected && WebPoTokenProvider.isWebViewSupported() && mTvPoToken != null
                 && TvPoTokenProvider.isPotExpiring()
     }
 
@@ -383,7 +383,7 @@ internal object PoTokenGate {
      */
     @JvmStatic
     fun isPoTokenToRetry(client: AppClient): Boolean =
-        client.isTvPotRequired && !mTvPotRejected && TvPoTokenProvider.isCooldownRetryDue() && WebPoTokenProvider.isPotSupported()
+        client.isTvPotRequired && !mTvPotRejected && TvPoTokenProvider.isCooldownRetryDue() && WebPoTokenProvider.isWebViewSupported()
 
     /**
      * The TV poToken that expires soon is made again, while it's still used: the fetch that would wait for it after it expired then

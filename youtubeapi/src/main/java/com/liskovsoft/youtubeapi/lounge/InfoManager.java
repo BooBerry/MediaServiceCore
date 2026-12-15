@@ -22,4 +22,17 @@ public interface InfoManager {
 
     @GET("https://www.youtube.com/list_ajax?style=json&action_get_list=1")
     Call<PlaylistInfo> getPlaylistInfo(@Query("list") String playlistId);
+
+    /**
+     * Registers a pairing code a sender made (e.g. got through a DIAL launch request) for this screen. The server answers 200 with an
+     * empty body when it's accepted.
+     */
+    @FormUrlEncoded
+    @POST("https://www.youtube.com/api/lounge/pairing/register_pairing_code")
+    Call<Void> registerPairingCode(@Field("access_type") String accessType,
+                                   @Field("app") String app,
+                                   @Field("pairing_code") String pairingCode,
+                                   @Field("screen_id") String screenId,
+                                   @Field("screen_name") String screenName,
+                                   @Field("device_id") String deviceId);
 }

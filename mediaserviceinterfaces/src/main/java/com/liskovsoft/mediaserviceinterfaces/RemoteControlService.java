@@ -10,6 +10,13 @@ public interface RemoteControlService {
 
     String getPairingCode();
 
+    /**
+     * Pairs a sender that made its own pairing code (a DIAL launch) with this screen
+     *
+     * @return true when the code was accepted
+     */
+    boolean registerPairingCode(String pairingCode);
+
     // RxJava interfaces
     Observable<String> getPairingCodeObserve();
     Observable<Command> getCommandObserve();

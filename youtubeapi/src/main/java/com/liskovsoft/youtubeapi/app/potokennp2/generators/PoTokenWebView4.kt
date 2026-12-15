@@ -309,7 +309,14 @@ internal class PoTokenWebView4 private constructor(
         ) ?: return
 
         Log.d(TAG, "GenerateIT response: $responseBody")
-        val (integrityToken, expirationTimeInSeconds) = parseIntegrityTokenData(responseBody)
+        // No integrity token in the answer: BotGuard's run wasn't trusted. Told as it is: under keepInitError it would be a broken
+        // WebView, which this isn't
+        val (integrityToken, expirationTimeInSeconds) = try {
+            parseIntegrityTokenData(responseBody)
+        } catch (e: PoTokenException) {
+            onInitializationErrorCloseAndCancel(e)
+            return
+        }
 
         // MOD: backport Instant.now().plusSeconds
         // leave 10 minutes of margin just to be sure
