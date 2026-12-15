@@ -2,6 +2,7 @@ package com.liskovsoft.youtubeapi.service;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 
 import com.liskovsoft.mediaserviceinterfaces.ContentService;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
@@ -39,10 +40,20 @@ import io.reactivex.ObservableEmitter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 class YouTubeContentService implements ContentService {
     private static final String TAG = YouTubeContentService.class.getSimpleName();
+    /**
+     * Of a section's rows (Home, a channel, News): the pages of them read one after another as the section loads, about 4 rows each
+     * (see emitGroupsPartial). The server says whether another follows: News, Music, Sports and Live ended at their second page
+     * (signed out, 2026-12-14). One that never stopped saying so would be read for as long as the section stays open, behind the
+     * player too, every page's rows kept.
+     */
+    @VisibleForTesting
+    static final int MAX_SECTION_LIST_PAGES = 30;
     private static YouTubeContentService sInstance;
 
     private YouTubeContentService() {
@@ -559,6 +570,18 @@ class YouTubeContentService implements ContentService {
         return videos;
     }
 
+    /**
+     * The next page of a section's rows (see BrowseService2#continueSectionList)
+     */
+    @VisibleForTesting
+    interface SectionListPages {
+        /**
+         * @return the page's rows and the key of the one after it, null when it couldn't be read
+         */
+        @Nullable
+        kotlin.Pair<List<MediaGroup>, String> next(String nextKey, int groupType);
+    }
+
     private void emitGroups(ObservableEmitter<List<MediaGroup>> emitter, kotlin.Pair<List<MediaGroup>, String> groupsAndKey) {
         if ((groupsAndKey == null || groupsAndKey.getFirst() == null || groupsAndKey.getFirst().isEmpty()) && failNoAnswer(emitter)) {
             return;
@@ -589,6 +612,16 @@ class YouTubeContentService implements ContentService {
     }
 
     private void emitGroupsPartial(ObservableEmitter<List<MediaGroup>> emitter, kotlin.Pair<List<MediaGroup>, String> groupsAndKey) {
+        emitGroupsPartial(emitter, groupsAndKey, (nextKey, groupType) -> getBrowseService2().continueSectionList(nextKey, groupType));
+    }
+
+    /**
+     * The section's rows, then the ones of its next pages, each page as it comes. The server says whether there's a next one, so it's
+     * taken at its word only so far: up to MAX_SECTION_LIST_PAGES of them, none it gave before, and none once nobody listens.
+     */
+    @VisibleForTesting
+    void emitGroupsPartial(ObservableEmitter<List<MediaGroup>> emitter, kotlin.Pair<List<MediaGroup>, String> groupsAndKey,
+                           SectionListPages pages) {
         if (groupsAndKey == null) {
             Log.e(TAG, "emitGroupsPartial: groupsAndKey is null");
             return;
@@ -596,10 +629,36 @@ class YouTubeContentService implements ContentService {
 
         List<MediaGroup> groups = groupsAndKey.getFirst();
         String nextKey = groupsAndKey.getSecond();
+        Set<String> readKeys = new HashSet<>();
+        int pageCount = 1;
 
         while (groups != null && !groups.isEmpty()) {
             emitGroupsPartial(emitter, groups);
-            groupsAndKey = getBrowseService2().continueSectionList(nextKey, groups.get(0).getType());
+
+            if (nextKey == null || emitter.isDisposed()) {
+                break;
+            }
+
+            if (pageCount >= MAX_SECTION_LIST_PAGES) {
+                Log.e(TAG, "emitGroupsPartial: the section still has a next page after %s, the rest isn't read", pageCount);
+                break;
+            }
+
+            // The page it leads to was read: asked again, it would lead here again
+            if (!readKeys.add(nextKey)) {
+                Log.e(TAG, "emitGroupsPartial: page %s's next page is one read before, the section ends here", pageCount);
+                break;
+            }
+
+            // A list of rows may have none in a place (see below): the type is a row's that is there, and a page of none ends it
+            MediaGroup firstGroup = Helpers.findFirst(groups, group -> group != null);
+
+            if (firstGroup == null) {
+                break;
+            }
+
+            groupsAndKey = pages.next(nextKey, firstGroup.getType());
+            pageCount++;
             groups = groupsAndKey != null ? groupsAndKey.getFirst() : null;
             nextKey = groupsAndKey != null ? groupsAndKey.getSecond() : null;
         }
