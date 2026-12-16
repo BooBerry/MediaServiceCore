@@ -66,6 +66,10 @@ internal object V8ChallengeProvider: JsRuntimeChalBaseJCP() {
     const val LOADED_FROM_PREPROCESSED = TclChallengeProvider.LOADED_FROM_PREPROCESSED
     private const val FAILED = "failed"
     /**
+     * Preprocessed players kept: the new one, and the one that stood in for it (see loadPlayer)
+     */
+    private const val KEPT_PLAYERS = 2
+    /**
      * Of the runtime: where a player's source, and its preprocessed one, are put for a script, not in it (see runV8With)
      */
     private const val SOURCE_GLOBAL = "webPlayerSource"
@@ -121,7 +125,7 @@ internal object V8ChallengeProvider: JsRuntimeChalBaseJCP() {
         val output = synchronized(v8Lock) {
             try {
                 loadPlayer(playerUrl)
-                FetchStages.time(STAGE_SOLVE, null) { solveLoaded(requests) }
+                FetchStages.time(STAGE_SOLVE, describePlayer(playerUrl)) { solveLoaded(requests) }
             } catch (e: Exception) {
                 // Left in any state: made again by the next solve
                 disposeRuntime()
@@ -172,7 +176,8 @@ internal object V8ChallengeProvider: JsRuntimeChalBaseJCP() {
             throw JsChallengeProviderError("Cannot load the preprocessed player: $playerUrl")
         }
 
-        ie.cache.store(cacheSection, getCacheKey(playerUrl), CachedData(preprocessed, coreScriptId))
+        // The player before it too (see CacheService#storeKeepingLast): it stands in till the new one is ready, and a fetch may load it
+        ie.cache.storeKeepingLast(cacheSection, getCacheKey(playerUrl), CachedData(preprocessed, coreScriptId), KEPT_PLAYERS)
         loadedPlayerUrl = playerUrl
     }
 
@@ -201,6 +206,14 @@ internal object V8ChallengeProvider: JsRuntimeChalBaseJCP() {
 
         return preprocessed ?: throw JsChallengeProviderError("The solver gave no preprocessed player")
     }
+
+    /**
+     * E.g. "player 7a1b2c3d", of its URL (/s/player/7a1b2c3d/...): the player whose solvers solved the fetch's challenges (see
+     * solvePlayer), the stand-in or the new one. VS72V6KR #1-#3: TV's first SABR request answered 403 in 60 ms after a decipher that
+     * preprocessed two players, and nothing told which one solved its n. Null when the URL doesn't tell.
+     */
+    private fun describePlayer(playerUrl: String): String? =
+        playerUrl.substringAfter("/player/", "").substringBefore('/').takeIf { it.isNotEmpty() }?.let { "player $it" }
 
     /**
      * The player's solvers made from its preprocessed one, in a fetch's stages: from the cache, or just preprocessed

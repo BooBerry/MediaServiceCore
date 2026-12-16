@@ -79,6 +79,8 @@ public class BindManagerTest {
                 screen.screenIdSecret, BindParams.ENFORCE_SCREEN_ID_SECRET_VALUE);
         PairingCode pairingCode = RetrofitHelper.get(pairingCodeWrapper);
 
+        // Null when the lounge server answers nothing: a failure, not a NullPointerException
+        assertNotNull("Pairing code parsed", pairingCode);
         // Pairing code XXX-XXX-XXX-XXX
         assertNotNull("Pairing code not empty", pairingCode.getPairingCode());
     }
