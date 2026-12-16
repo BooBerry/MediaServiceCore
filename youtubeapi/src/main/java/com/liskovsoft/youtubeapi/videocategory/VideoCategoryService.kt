@@ -11,6 +11,7 @@ import com.liskovsoft.googleapi.youtubedata3.data.getTitle
 import com.liskovsoft.googleapi.youtubedata3.data.getPublishedAt
 import com.liskovsoft.googleapi.youtubedata3.data.getTopics
 import com.liskovsoft.googleapi.youtubedata3.data.getViewCount
+import com.liskovsoft.googlecommon.common.helpers.ConnectionErrors
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper
 import com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper
 import com.liskovsoft.mediaserviceinterfaces.data.VideoCategory
@@ -21,7 +22,10 @@ import com.liskovsoft.youtubeapi.common.helpers.AppClient
 import com.liskovsoft.youtubeapi.common.helpers.QueryBuilder
 import com.liskovsoft.youtubeapi.service.internal.MediaServiceData
 import com.liskovsoft.youtubeapi.videocategory.VideoCategoryResult.PlayerMicroformatRenderer
+import okhttp3.HttpUrl
 import retrofit2.Call
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -187,14 +191,18 @@ internal object VideoCategoryService {
 
         val channelIds = mutableMapOf<String, String>()
 
-        getDataApiItems(ids, key) { requestDataApi(mYouTubeDataApi.getVideoChannelIds(it.joinToString(","), key)) }.forEach { item ->
+        getDataApiItems(ids, key) {
+            requestDataApi(DataApiCalls.PURPOSE_VIDEO_CHANNELS, mYouTubeDataApi.getVideoChannelIds(it.joinToString(","), key))
+        }.forEach { item ->
             val videoId = item.id ?: return@forEach
             item.snippet?.channelId?.let { channelIds[videoId] = it }
         }
 
         val channels = mutableMapOf<String, SnippetWrapper>()
 
-        getDataApiItems(channelIds.values.distinct(), key) { requestDataApi(mYouTubeDataApi.getChannelUrls(it.joinToString(","), key)) }.forEach { item ->
+        getDataApiItems(channelIds.values.distinct(), key) {
+            requestDataApi(DataApiCalls.PURPOSE_CHANNEL_HANDLES, mYouTubeDataApi.getChannelUrls(it.joinToString(","), key))
+        }.forEach { item ->
             item.id?.let { channels[it] = item }
         }
 
@@ -249,7 +257,7 @@ internal object VideoCategoryService {
      */
     @JvmStatic
     fun checkKey(key: String): String {
-        val result = requestTopics(listOf(CHECK_VIDEO_ID), key)
+        val result = requestTopics(listOf(CHECK_VIDEO_ID), key, DataApiCalls.PURPOSE_KEY_CHECK)
 
         val error = result.error ?: run {
             if (key == mFailedKey) {
@@ -289,7 +297,9 @@ internal object VideoCategoryService {
     private fun getDataApiDates(videoIds: List<String>, key: String): Map<String, Long> {
         val result = mutableMapOf<String, Long>()
 
-        getDataApiItems(videoIds, key) { requestDataApi(mYouTubeDataApi.getVideoPublishedDates(it.joinToString(","), key)) }.forEach { item ->
+        getDataApiItems(videoIds, key) {
+            requestDataApi(DataApiCalls.PURPOSE_DATES, mYouTubeDataApi.getVideoPublishedDates(it.joinToString(","), key))
+        }.forEach { item ->
             val videoId = item.id ?: return@forEach
             parseDateMs(item.getPublishedAt())?.let { result[videoId] = it }
         }
@@ -303,7 +313,9 @@ internal object VideoCategoryService {
     private fun getDataApiCardDetails(videoIds: List<String>, key: String): Map<String, VideoCardDetails> {
         val result = mutableMapOf<String, VideoCardDetails>()
 
-        getDataApiItems(videoIds, key) { requestDataApi(mYouTubeDataApi.getVideoCardDetails(it.joinToString(","), key)) }.forEach { item ->
+        getDataApiItems(videoIds, key) {
+            requestDataApi(DataApiCalls.PURPOSE_CARD_DETAILS, mYouTubeDataApi.getVideoCardDetails(it.joinToString(","), key))
+        }.forEach { item ->
             val videoId = item.id ?: return@forEach
             result[videoId] = VideoCardDetails(item.getChannelTitle(), item.getViewCount(), parseDateMs(item.getPublishedAt()))
         }
@@ -365,30 +377,113 @@ internal object VideoCategoryService {
         return calendar.timeInMillis
     }
 
-    private fun requestTopics(videoIds: List<String>, key: String): DataApiResult {
-        return requestDataApi(mYouTubeDataApi.getVideoTopics(videoIds.joinToString(","), key))
+    private fun requestTopics(videoIds: List<String>, key: String, purpose: String = DataApiCalls.PURPOSE_TOPICS): DataApiResult {
+        return requestDataApi(purpose, mYouTubeDataApi.getVideoTopics(videoIds.joinToString(","), key))
     }
 
-    private fun requestDataApi(wrapper: Call<SnippetResponse?>): DataApiResult {
+    /**
+     * Told to the app's diagnostics as it ends (see DataApiCalls)
+     *
+     * @param purpose one of DataApiCalls' PURPOSE_ constants
+     */
+    private fun requestDataApi(purpose: String, wrapper: Call<SnippetResponse?>): DataApiResult {
+        val ts = System.currentTimeMillis()
+        val startNs = System.nanoTime()
+        val url = runCatching { wrapper.request().url }.getOrNull()
+
+        val result = try {
+            requestDataApi(wrapper, url?.host)
+        } catch (e: RuntimeException) {
+            tellCall(purpose, url, ts, startNs, null, e)
+            throw e
+        }
+
+        tellCall(purpose, url, ts, startNs, result, null)
+
+        return result
+    }
+
+    /**
+     * Each error names the server's host after it, e.g. "timed out (www.googleapis.com)": the key's check tells it to the user
+     *
+     * @param host of the request
+     */
+    private fun requestDataApi(wrapper: Call<SnippetResponse?>, host: String?): DataApiResult {
         val response = try {
             RetrofitHelper.getResponse(wrapper)
         } catch (e: IllegalStateException) { // network error
-            return DataApiResult(null, DataApiError(0, null, (e.cause ?: e).toString()))
+            // Its message has the request's URL (see RetrofitHelper#getResponse)
+            val connectionError = ConnectionErrors.describe(e)
+            val message = ConnectionErrors.describeWithHost(e) ?: RetrofitHelper.withHost((e.cause ?: e).toString(), host)
+
+            return DataApiResult(null, DataApiError(0, null, message, connectionError, connectionError == null && isInterrupted(e)))
         }
 
-        if (response == null) {
-            return DataApiResult(null, DataApiError(0, null, "No response"))
+        if (response == null) { // it couldn't connect (see RetrofitHelper#takeConnectException)
+            val connectException = RetrofitHelper.takeConnectException()
+            val connectionError = connectException?.let { ConnectionErrors.describe(it) ?: ConnectionErrors.REFUSED }
+
+            return DataApiResult(null, DataApiError(0, null, RetrofitHelper.withHost(connectionError ?: "empty answer", host),
+                connectionError))
         }
+
+        val code = response.code()
 
         if (!response.isSuccessful) {
             val body = runCatching { response.errorBody()?.string() }.getOrNull()
             val error = runCatching { Gson().fromJson(body, ErrorResponse::class.java)?.error }.getOrNull()
 
-            return DataApiResult(null, DataApiError(response.code(), error?.errors?.firstOrNull()?.reason,
-                error?.message ?: "HTTP ${response.code()}"))
+            // The one that answered, after any redirect
+            return DataApiResult(null, DataApiError(code, error?.errors?.firstOrNull()?.reason,
+                RetrofitHelper.withHost(error?.message ?: "HTTP $code", response.raw().request.url.host)), code)
         }
 
-        return DataApiResult(response.body(), null)
+        return DataApiResult(response.body(), null, code)
+    }
+
+    /**
+     * Without its query: the key and the video ids are never told
+     *
+     * @param thrown why it failed, when it was thrown rather than returned
+     */
+    private fun tellCall(purpose: String, url: HttpUrl?, ts: Long, startNs: Long, result: DataApiResult?, thrown: RuntimeException?) {
+        val error = result?.error
+        val outcome = when {
+            thrown != null -> DataApiCalls.RESULT_FAILED
+            error == null -> DataApiCalls.RESULT_OK
+            error.code > 0 -> DataApiCalls.RESULT_HTTP_ERROR
+            error.isCancelled -> DataApiCalls.RESULT_CANCELLED
+            else -> DataApiCalls.RESULT_FAILED
+        }
+        val message = error?.message ?: thrown?.let { RetrofitHelper.withHost(it.toString(), url?.host) }
+        val items = if (outcome == DataApiCalls.RESULT_OK) result?.response?.items?.size ?: 0 else -1
+
+        // The lookup stopped waiting for it: it cancelled its future, which interrupts the thread (see getDataApiItems)
+        DataApiCalls.tell(DataApiCalls.Call(purpose, url?.newBuilder()?.query(null)?.fragment(null)?.build()?.toString() ?: "", ts,
+            url?.queryParameter("id")?.split(',')?.size ?: 0, (System.nanoTime() - startNs) / 1_000_000, outcome,
+            result?.code ?: -1, items, error?.reason, message, error?.connectionError, Thread.currentThread().isInterrupted))
+    }
+
+    /**
+     * The request was interrupted, not timed out: its thread was (the lookup stopped waiting for it, see getDataApiItems)
+     */
+    private fun isInterrupted(error: Throwable): Boolean {
+        if (Thread.currentThread().isInterrupted) {
+            return true
+        }
+
+        var cause: Throwable? = error
+
+        while (cause != null) {
+            if (cause is InterruptedIOException && cause !is SocketTimeoutException) {
+                return true
+            }
+
+            val next = cause.cause
+            cause = if (next === cause) null else next
+        }
+
+        return false
     }
 
     /**
@@ -547,9 +642,19 @@ internal object VideoCategoryService {
         return if (response?.isSuccessful == true) response.body() else null
     }
 
-    private class DataApiResult(val response: SnippetResponse?, val error: DataApiError?)
+    /**
+     * @property code the server's answer, -1 for none
+     */
+    private class DataApiResult(val response: SnippetResponse?, val error: DataApiError?, val code: Int = -1)
 
-    private class DataApiError(val code: Int, val reason: String?, val message: String)
+    /**
+     * @property code the server's answer, 0 for none
+     * @property message with the server's host after it (see RetrofitHelper#withHost)
+     * @property connectionError it couldn't connect, e.g. "timed out" (see ConnectionErrors)
+     * @property isCancelled interrupted before its answer, not timed out
+     */
+    private class DataApiError(val code: Int, val reason: String?, val message: String, val connectionError: String? = null,
+                               val isCancelled: Boolean = false)
 
     private data class ErrorResponse(val error: ErrorBody?)
 

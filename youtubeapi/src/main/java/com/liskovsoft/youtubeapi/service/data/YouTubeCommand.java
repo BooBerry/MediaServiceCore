@@ -68,6 +68,7 @@ public class YouTubeCommand implements Command {
             case CommandItem.TYPE_PREVIOUS:
                 command.mType = Command.TYPE_PREVIOUS;
                 break;
+            case CommandItem.TYPE_G_SESSION_ID: // A session opened without getNowPlaying: its state is reported the same (LoungeService#notifySessionReady)
             case CommandItem.TYPE_GET_NOW_PLAYING:
                 command.mType = Command.TYPE_GET_STATE;
                 break;

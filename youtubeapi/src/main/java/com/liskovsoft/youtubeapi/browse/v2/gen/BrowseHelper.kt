@@ -77,6 +77,11 @@ internal fun TabRenderer.getParams(): String? = endpoint?.getParams()
  * a protobuf in URL-encoded base64 that holds the channel id
  */
 internal fun TabRenderer.getSubscribedChannelId(): String? = getParams()?.let { extractChannelId(it) }
+/**
+ * The "A-Z" divider of the TV list of subscriptions: the channels before it are the most relevant ones, the ones after it all of them
+ * by name. Neither a channel nor All subscriptions, it opens nothing.
+ */
+internal fun TabRenderer.isChannelListDivider(): Boolean = thumbnail == null && endpoint == null
 internal fun TabRenderer.getThumbnails(): ThumbnailItem? = thumbnail
 internal fun TabRenderer.hasNewContent(): Boolean = presentationStyle?.style == TAB_STYLE_NEW_CONTENT
 internal fun TabRenderer.getNestedShelves(): List<ShelfListWrapper?>? = getListRenderer()?.getNestedShelves()
