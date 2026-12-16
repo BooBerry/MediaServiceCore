@@ -1,6 +1,7 @@
 package com.liskovsoft.youtubeapi.next.v2.gen
 
 import com.liskovsoft.youtubeapi.common.models.gen.ItemWrapper
+import com.liskovsoft.youtubeapi.common.models.gen.TextItem
 
 internal data class WatchNextResult(
     val contents: Contents?,
@@ -89,8 +90,37 @@ internal data class WatchNextResult(
         val playerOverlayRenderer: PlayerOverlayRenderer?
     ) {
         data class PlayerOverlayRenderer(
-            val decoratedPlayerBarRenderer: DecoratedPlayerBar?
+            val decoratedPlayerBarRenderer: DecoratedPlayerBar?,
+            val playerDisclosure: PlayerDisclosure?
         ) {
+            /**
+             * The notice the TV app shows over the picture as the video starts, e.g. "AI" (see WatchNextResult.isAiLabelled).
+             * Only the TV client's /next has it.
+             */
+            data class PlayerDisclosure(
+                val paidContentOverlayRenderer: PaidContentOverlayRenderer?
+            ) {
+                data class PaidContentOverlayRenderer(
+                    val text: TextItem?,
+                    val navigationEndpoint: Endpoint?
+                ) {
+                    data class Endpoint(
+                        val showEngagementPanelEndpoint: ShowEngagementPanelEndpoint?
+                    ) {
+                        data class ShowEngagementPanelEndpoint(
+                            val engagementPanelExtras: EngagementPanelExtras?
+                        ) {
+                            data class EngagementPanelExtras(
+                                val sectionListEngagementPanelExtras: SectionListEngagementPanelExtras?
+                            ) {
+                                data class SectionListEngagementPanelExtras(
+                                    val scrollToItemSectionIdentifier: String?
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             data class DecoratedPlayerBar(
                 val decoratedPlayerBarRenderer: DecoratedPlayerBarRenderer?
             ) {

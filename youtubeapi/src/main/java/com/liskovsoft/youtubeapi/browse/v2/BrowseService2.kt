@@ -9,6 +9,7 @@ import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper
 import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper
 import com.liskovsoft.youtubeapi.common.helpers.PostDataHelper
 import com.liskovsoft.youtubeapi.common.models.gen.ItemWrapper
+import com.liskovsoft.youtubeapi.common.models.gen.getChannelId
 import com.liskovsoft.youtubeapi.common.models.gen.getCurrentStateIndex
 import com.liskovsoft.youtubeapi.common.models.gen.getPlaylistId
 import com.liskovsoft.youtubeapi.common.models.gen.isLoggedIn
@@ -49,6 +50,9 @@ private const val KNOWN_MAX_PAGES = 10 // looking for the ones read before: past
 private const val NEWEST_VIDEO_COUNT = 5 // a few, as one can be deleted
 // The pages of History read at once while a row of it has no card (see getHistoryRows): about 150 videos, 4 s more at most
 private const val HISTORY_ROWS_MAX_PAGES = 10
+// The pages of History read for the channels watched most (see getWatchedChannelIds): about 90 videos, 0.3 s each. Usually one, the
+// rest after a first load, or when more were watched since the last one.
+private const val WATCHED_CHANNELS_MAX_PAGES = 6
 
 internal open class BrowseService2 {
     private var mBrowseApi = RetrofitHelper.create(BrowseApi::class.java)
@@ -386,6 +390,92 @@ internal open class BrowseService2 {
 
     open fun getSubscribedChannelsByNewContent(): MediaGroup? {
         return getSubscribedChannelsByNewContentTV()
+    }
+
+    /**
+     * The subscribed channels, the most relevant first, as YouTube's apps list them sorted Most relevant. The TV list has the first
+     * few of those (7 so far), then all of them by name, and the TV token can't read any other list in that order (the web guide,
+     * the web and mobile lists of channels refuse it: HTTP 400). The first few stay first, the others follow by how many of their
+     * videos are in History, the ones watched most first (see WatchedChannelsCache), then the ones not watched, by name. A TV list
+     * in YouTube's order all along, without the ones by name, is kept as it is.
+     */
+    open fun getSubscribedChannelsByRelevance(): MediaGroup? {
+        val options = MediaGroupOptions.create(MediaGroup.TYPE_CHANNEL_UPLOADS)
+        val browseResult = mBrowseApi.getBrowseResultTV(BrowseApiHelper.getSubscriptionsQuery(options.clientTV))
+        val tabs = RetrofitHelper.get(browseResult)?.getTabs() ?: return getSubscribedChannelsWeb()
+        // Read only for a list with the channels by name, as History isn't used otherwise (see ChannelListMediaGroup)
+        val watchedChannelIds = if (tabs.drop(1).any { it.isChannelListDivider() }) getWatchedChannelIds(options) else emptyList()
+
+        return ChannelListMediaGroup(tabs, options, SORT_BY_RELEVANCE, watchedChannelIds = watchedChannelIds)
+    }
+
+    /**
+     * The channels of the latest videos of History, one a video, the latest watched first: the ones kept for the account, with the
+     * ones watched since on top (see WatchedChannelsCache). The ones kept when History can't be read.<br/>
+     * History is newest first, a video listed again on each day it was watched: the ones watched since the kept ones were read are
+     * on the pages before the first kept one, read down to it, [WATCHED_CHANNELS_MAX_PAGES] at most. Usually the first page alone.
+     */
+    private fun getWatchedChannelIds(options: MediaGroupOptions): List<String> {
+        val kept = WatchedChannelsCache.get().orEmpty()
+
+        try {
+            val firstPage = RetrofitHelper.get(
+                mBrowseApi.getBrowseResultTV(BrowseApiHelper.getMyHistoryQuery(options.clientTV))) ?: return kept.map { it.channelId }
+            val keptIds = kept.mapTo(HashSet()) { it.videoId }
+            val read = firstPage.getItems().toWatchedVideos().toMutableList()
+            var key = firstPage.getContinuationToken()
+            var pages = 1
+            // A page that failed (e.g. the load was cancelled)
+            var isComplete = true
+
+            // None on the first page (e.g. History is paused): the next ones aren't read each time
+            while (read.isNotEmpty() && read.last().videoId !in keptIds && key != null && pages < WATCHED_CHANNELS_MAX_PAGES) {
+                val page = RetrofitHelper.get(
+                    mBrowseApi.getContinuationResultTV(BrowseApiHelper.getContinuationQuery(options.clientTV, key)))
+
+                if (page == null) {
+                    isComplete = false
+                    break
+                }
+
+                // Read as the next pages of History are (see getHistoryRows)
+                val lastShelf = page.getShelves()?.lastOrNull()
+
+                read.addAll((page.getItems() ?: lastShelf?.getItems()).toWatchedVideos())
+                key = page.getContinuationToken() ?: lastShelf?.getContinuationToken()
+                pages++
+            }
+
+            // History lists a video again on each day it was watched: a kept one goes for each time it's on the pages read, the
+            // latest first, and its older days stay
+            val onPages = read.groupingBy { it.videoId }.eachCount().toMutableMap()
+            val older = kept.filter { video ->
+                val count = onPages[video.videoId] ?: 0
+
+                if (count > 0) onPages[video.videoId] = count - 1
+
+                count == 0
+            }
+            // All of History was read: the kept ones not on it were removed from it
+            val videos = if (key == null) read else read + older
+
+            // Kept, the ones between the pages read and the kept ones would be missing for good: they're read again next time
+            if (isComplete) {
+                WatchedChannelsCache.put(videos)
+            }
+
+            return videos.take(WatchedChannelsCache.MAX_VIDEOS).map { it.channelId }
+        } finally {
+            // Only the order needs it: a page that failed isn't the reason of anything else on this thread (see RxHelper.NULL_RESULT)
+            RetrofitHelper.takeFailureReason()
+        }
+    }
+
+    private fun List<ItemWrapper?>?.toWatchedVideos(): List<WatchedChannelsCache.Video> = orEmpty().mapNotNull {
+        val videoId = it?.getVideoId()
+        val channelId = it?.getChannelId()
+
+        if (videoId != null && channelId != null) WatchedChannelsCache.Video(videoId, channelId) else null
     }
 
     private fun getSubscribedChannelsByNewContentTV(): MediaGroup? {

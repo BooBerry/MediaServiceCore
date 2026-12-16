@@ -34,5 +34,7 @@ public interface InfoManager {
                                    @Field("pairing_code") String pairingCode,
                                    @Field("screen_id") String screenId,
                                    @Field("screen_name") String screenName,
-                                   @Field("device_id") String deviceId);
+                                   @Field("device_id") String deviceId,
+                                   @Field(BindParams.SCREEN_ID_SECRET) String screenIdSecret,
+                                   @Field(BindParams.ENFORCE_SCREEN_ID_SECRET) String enforceScreenIdSecret);
 }

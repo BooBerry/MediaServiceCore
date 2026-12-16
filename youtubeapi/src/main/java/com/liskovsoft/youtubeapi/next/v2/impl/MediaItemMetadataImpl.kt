@@ -237,6 +237,36 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
 
     private val badgeTextItem by lazy { videoDetails?.getLengthText() }
 
+    /**
+     * Usually one: "Made with AI" or "Auto-dubbed"
+     */
+    private val howThisWasMadeSections by lazy { descriptionPanel?.getHowThisWasMadeSections() ?: emptyList() }
+
+    private val isAiLabelledItem by lazy { watchNextResult.isAiLabelled() }
+
+    /**
+     * The section's own words when it's the only one (the notice opens the description at it), else the notice's ("AI"):
+     * nothing tells which of several sections is the label's
+     */
+    private val aiLabelNoticeItem by lazy {
+        if (isAiLabelledItem) {
+            howThisWasMadeSections.singleOrNull()?.bodyHeader?.getText()?.takeIf { it.isNotBlank() } ?: watchNextResult.getAiNoticeText()
+        } else {
+            null
+        }
+    }
+
+    private val howThisWasMadeItem by lazy {
+        howThisWasMadeSections
+            .flatMapIndexed { index, section ->
+                // The title once, over every section
+                listOf(if (index == 0) section.sectionTitle?.getText() else null, section.bodyHeader?.getText(), section.bodyText?.getText())
+            }
+            .filter { !it.isNullOrBlank() }
+            .joinToString("\n")
+            .takeIf { it.isNotEmpty() }
+    }
+
     override fun getTitle(): String? {
         return videoTitle
     }
@@ -360,5 +390,17 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
 
     override fun getBadgeText(): String? {
         return badgeTextItem
+    }
+
+    override fun isAiLabelled(): Boolean {
+        return isAiLabelledItem
+    }
+
+    override fun getAiLabelNotice(): String? {
+        return aiLabelNoticeItem
+    }
+
+    override fun getHowThisWasMade(): String? {
+        return howThisWasMadeItem
     }
 }

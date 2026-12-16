@@ -56,4 +56,25 @@ public interface MediaItemMetadata {
     default String getCommentCount() {
         return null;
     }
+    /**
+     * YouTube labels the video as made with AI: its uploader disclosed altered or synthetic content, or YouTube found it.
+     * Tells of the video the metadata is of, not of its suggestions.
+     */
+    default boolean isAiLabelled() {
+        return false;
+    }
+    /**
+     * What YouTube says of a video it labels as made with AI, in the language of the app (e.g. "Made with AI", or the shorter "AI").
+     * Null when the video isn't labelled.
+     */
+    default String getAiLabelNotice() {
+        return null;
+    }
+    /**
+     * "How this was made" of the description, in the language of the app, a line each: the title of the section, what was done
+     * (e.g. "Made with AI", "Auto-dubbed") and what that means. Null when the description has no such section.
+     */
+    default String getHowThisWasMade() {
+        return null;
+    }
 }
