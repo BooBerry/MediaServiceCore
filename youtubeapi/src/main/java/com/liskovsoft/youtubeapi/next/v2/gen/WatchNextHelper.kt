@@ -49,6 +49,11 @@ private const val MARKER_TYPE_HEATMAP = "MARKER_TYPE_HEATMAP"
 private const val MARKER_TYPE_CHAPTERS = "MARKER_TYPE_CHAPTERS"
 private const val ICON_TYPE_SHUFFLE = "SHUFFLE"
 private const val COLLABORATOR_PANEL_PREFIX = "channel-actions-panel-" // + the channel id
+/**
+ * The part of the description the AI notice opens at ("How this was made"). The same in every language, unlike the notice's text
+ * ("AI", "KI"). Seen 2026-12-15 on 17 of 240 videos, shorts too.
+ */
+private const val HOW_THIS_WAS_MADE_SECTION = "how-this-was-made-section-item-section"
 
 private fun WatchNextResult.getWatchNextResults() = contents?.singleColumnWatchNextResults
 private fun WatchNextResult.getPlayerOverlays() = playerOverlays?.playerOverlayRenderer
@@ -75,6 +80,19 @@ internal fun WatchNextResult.getChapters() = getPlayerOverlays()?.decoratedPlaye
     ?: engagementPanels?.firstNotNullOfOrNull { it?.engagementPanelSectionListRenderer?.content?.macroMarkersListRenderer?.contents }
     ?: frameworkUpdates?.entityBatchUpdate?.mutations
         ?.firstNotNullOfOrNull { it?.payload?.macroMarkersListEntity?.markersList?.takeIf { it.markerType == MARKER_TYPE_CHAPTERS }?.markers }
+/**
+ * YouTube labels the video as made with AI: the notice over the player that opens the description at "How this was made".
+ * The same kind of notice says other things without that link (e.g. "PBS is an American public broadcast service."), and the
+ * section of the description is there for an auto-dubbed video too, with no notice: neither is the label.
+ */
+internal fun WatchNextResult.isAiLabelled(): Boolean = getPlayerOverlays()?.playerDisclosure?.paidContentOverlayRenderer
+    ?.navigationEndpoint?.showEngagementPanelEndpoint?.engagementPanelExtras?.sectionListEngagementPanelExtras
+    ?.scrollToItemSectionIdentifier == HOW_THIS_WAS_MADE_SECTION
+/**
+ * The text of the AI notice in the language of the app (e.g. "AI"). Null when the video isn't labelled.
+ */
+internal fun WatchNextResult.getAiNoticeText(): String? =
+    if (isAiLabelled()) getPlayerOverlays()?.playerDisclosure?.paidContentOverlayRenderer?.text?.getText()?.takeIf { it.isNotBlank() } else null
 internal fun WatchNextResult.getCommentPanel() = engagementPanels?.firstOrNull { it?.isCommentsSection() == true }
 internal fun WatchNextResult.getDescriptionPanel() = engagementPanels?.firstOrNull { it?.isDescriptionSection() == true }
 internal fun WatchNextResult.getCollaboratorPanel() = engagementPanels?.firstOrNull { it?.isCollaboratorSection() == true }
@@ -300,6 +318,8 @@ private fun EngagementPanel.getDescriptionHeader(): VideoDescriptionHeaderRender
     getDescriptionItems()?.firstNotNullOfOrNull { it?.videoDescriptionHeaderRenderer }
 private fun EngagementPanel.getDescriptionBody(): ExpandableVideoDescriptionBodyRenderer? =
     getDescriptionItems()?.firstNotNullOfOrNull { it?.expandableVideoDescriptionBodyRenderer }
+internal fun EngagementPanel.getHowThisWasMadeSections(): List<HowThisWasMadeSectionViewModel> =
+    getDescriptionItems()?.mapNotNull { it?.howThisWasMadeSectionViewModel } ?: emptyList()
 private fun EngagementPanel.getSections() = engagementPanelSectionListRenderer?.content?.sectionListRenderer?.contents
 private fun EngagementPanel.getSubMenuItems() =
     engagementPanelSectionListRenderer?.header?.engagementPanelTitleHeaderRenderer?.menu?.sortFilterSubMenuRenderer?.subMenuItems

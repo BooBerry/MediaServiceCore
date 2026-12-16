@@ -179,6 +179,12 @@ public interface MediaItemService {
      */
     Observable<Map<String, Boolean>> getStreamedObserve(List<String> videoIds);
     /**
+     * Video id -> YouTube labels the video as made with AI (see MediaItemMetadata#isAiLabelled). No feed tells it, so it's a request
+     * per video, sent without the account.<br/>
+     * Videos whose lookup failed, or whose response doesn't tell, are left out.
+     */
+    Observable<Map<String, Boolean>> getAiLabelsObserve(List<String> videoIds);
+    /**
      * Tries the user's Data API key with one request.
      * @return why the key doesn't work, empty when it works
      */

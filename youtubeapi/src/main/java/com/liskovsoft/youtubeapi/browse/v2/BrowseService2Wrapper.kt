@@ -66,6 +66,11 @@ internal object BrowseService2Wrapper: BrowseService2() {
         return getCachedChannels(super.getSubscribedChannelsByNewContent())
     }
 
+    override fun getSubscribedChannelsByRelevance(): MediaGroup? {
+        // The ones kept on the device when YouTube gives none (e.g. signed out), in the order they were subscribed to
+        return getCachedChannels(super.getSubscribedChannelsByRelevance())
+    }
+
     /**
      * YouTube's channels, or the ones kept on this device when it gives none (e.g. signed out), in the order they were subscribed to,
      * or by name, as YouTube gives its own for Alphabetically

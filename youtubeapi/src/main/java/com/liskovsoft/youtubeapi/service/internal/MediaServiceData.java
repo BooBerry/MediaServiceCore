@@ -90,6 +90,11 @@ public class MediaServiceData {
             | CONTENT_UPCOMING_HOME;
     private static MediaServiceData sInstance;
     private String mScreenId;
+    /**
+     * Of mScreenId, which the lounge refuses without it (see BindParams#SCREEN_ID_SECRET). Null for an id made before it was required.
+     */
+    @Nullable
+    private String mScreenIdSecret;
     private String mDeviceId;
     private String mOldAppVersion;
     private int mVideoInfoType;
@@ -173,6 +178,16 @@ public class MediaServiceData {
 
     public void setScreenId(String screenId) {
         mScreenId = screenId;
+        persistData();
+    }
+
+    @Nullable
+    public String getScreenIdSecret() {
+        return mScreenIdSecret;
+    }
+
+    public void setScreenIdSecret(@Nullable String screenIdSecret) {
+        mScreenIdSecret = screenIdSecret;
         persistData();
     }
 
@@ -575,6 +590,7 @@ public class MediaServiceData {
         mIsWatchedQuickToggleEnabled = Helpers.parseBoolean(split, 33);
         mIsWatchedQuickToggleHiding = Helpers.parseBoolean(split, 34);
         mAttestationWalls = Helpers.parseStr(split, 35);
+        mScreenIdSecret = Helpers.parseStr(split, 36);
 
         if (!isShortsSectionsMigrated) {
             mHiddenContent = migrateShortsSections(mHiddenContent);
@@ -618,7 +634,7 @@ public class MediaServiceData {
                         null, mVisitorCookie, null, null, mFailedAppInfo, mIsLegacyUIEnabled, mDataApiKey,
                         mIsShortsQuickToggleEnabled, mIsShortsQuickToggleHiding, true,
                         mClientOrder.isEmpty() ? null : mClientOrder, mKeptAuthHeader, mKeptTvPoToken,
-                        mIsWatchedQuickToggleEnabled, mIsWatchedQuickToggleHiding, mAttestationWalls));
+                        mIsWatchedQuickToggleEnabled, mIsWatchedQuickToggleHiding, mAttestationWalls, mScreenIdSecret));
     }
 
     private void persistCachedDataInt() {

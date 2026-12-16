@@ -15,6 +15,7 @@ import com.liskovsoft.youtubeapi.browse.v2.BrowseService2;
 import com.liskovsoft.youtubeapi.browse.v2.BrowseService2Wrapper;
 import com.liskovsoft.youtubeapi.browse.v2.HistoryShortsCache;
 import com.liskovsoft.youtubeapi.browse.v2.ShortsProbe;
+import com.liskovsoft.youtubeapi.browse.v2.WatchedChannelsCache;
 import com.liskovsoft.youtubeapi.channelfeed.ChannelFeedService;
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.SearchContinuationMediaGroup;
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.SearchSectionMediaGroup;
@@ -186,10 +187,10 @@ class YouTubeContentService implements ContentService {
     }
 
     @Override
-    public MediaGroup getSubscribedChannelsByLastViewed() {
+    public MediaGroup getSubscribedChannelsByRelevance() {
         checkSigned();
 
-        return getBrowseService2().getSubscribedChannels();
+        return getBrowseService2().getSubscribedChannelsByRelevance();
     }
 
     @Override
@@ -208,8 +209,8 @@ class YouTubeContentService implements ContentService {
     }
 
     @Override
-    public Observable<MediaGroup> getSubscribedChannelsByLastViewedObserve() {
-        return RxHelper.fromCallable(this::getSubscribedChannelsByLastViewed);
+    public Observable<MediaGroup> getSubscribedChannelsByRelevanceObserve() {
+        return RxHelper.fromCallable(this::getSubscribedChannelsByRelevance);
     }
 
     @Override
@@ -934,6 +935,7 @@ class YouTubeContentService implements ContentService {
     public void clearHistory() {
         getActionsService().clearWatchHistory();
         HistoryShortsCache.clear();
+        WatchedChannelsCache.clear();
     }
 
     @Override
