@@ -41,7 +41,10 @@ public interface ContentService {
     MediaGroup getSubscribedChannels();
     MediaGroup getSubscribedChannelsByNewContent();
     MediaGroup getSubscribedChannelsByName();
-    MediaGroup getSubscribedChannelsByLastViewed();
+    /**
+     * The subscribed channels, the most relevant first, as YouTube's apps list them sorted Most relevant
+     */
+    MediaGroup getSubscribedChannelsByRelevance();
     /**
      * The subscribed channels by name, each with its channel id (see {@link #getSubscribedChannelsByName})
      */
@@ -172,7 +175,7 @@ public interface ContentService {
     Observable<MediaGroup> getSubscribedChannelsObserve();
     Observable<MediaGroup> getSubscribedChannelsByNewContentObserve();
     Observable<MediaGroup> getSubscribedChannelsByNameObserve();
-    Observable<MediaGroup> getSubscribedChannelsByLastViewedObserve();
+    Observable<MediaGroup> getSubscribedChannelsByRelevanceObserve();
     Observable<MediaGroup> getSubscribedChannelsWithIdsObserve();
     Observable<MediaGroup> getGroupObserve(MediaItem mediaItem);
     /**
