@@ -34,6 +34,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 @RunWith(RobolectricTestRunner.class)
 public class BindManagerTest {
@@ -58,11 +59,24 @@ public class BindManagerTest {
         mAdapter = RetrofitHelper.adaptJsonPathSkip(CommandList.class);
     }
 
+    /**
+     * Since 2026-12-15 the lounge refuses a screen id without its secret (HTTP 403 "Invalid or missing screen id secret."): the id is
+     * made with one, a 64-char hex id rather than the old 26-char one
+     */
+    @Test
+    public void testThatScreenIdComesWithSecret() {
+        Screen screen = getScreen();
+
+        assertTrue("Screen id: " + screen.screenId, screen.screenId.matches("[0-9a-f]{64}"));
+        assertNotNull("Screen id secret", screen.screenIdSecret);
+    }
+
     @Test
     public void testThatPairingCodeGeneratedSuccessfully() {
-        TokenInfo screen = getScreen();
-        Call<PairingCode> pairingCodeWrapper = mBindManager.getPairingCode(screen.getLoungeToken(),
-                screen.getScreenId(), SCREEN_NAME, BindParams.ACCESS_TYPE, BindParams.APP);
+        Screen screen = getScreen();
+        Call<PairingCode> pairingCodeWrapper = mBindManager.getPairingCode(screen.loungeToken,
+                screen.screenId, SCREEN_NAME, BindParams.ACCESS_TYPE, BindParams.APP,
+                screen.screenIdSecret, BindParams.ENFORCE_SCREEN_ID_SECRET_VALUE);
         PairingCode pairingCode = RetrofitHelper.get(pairingCodeWrapper);
 
         // Pairing code XXX-XXX-XXX-XXX
@@ -71,13 +85,15 @@ public class BindManagerTest {
 
     /**
      * Regression test: get_pairing_code returns text/plain ("836172621048"), not JSON.<br/>
-     * Parsing it with the JsonPath converter produced null ("fromNullable result is null" on the Add device screen).
+     * Parsing it with the JsonPath converter produced null ("fromNullable result is null" on the Add device screen).<br/>
+     * Since 2026-12-15 it also needs the screen id's secret: without it the answer is HTTP 403, the same message on the screen.
      */
     @Test
     public void testThatPairingCodeV2GeneratedSuccessfully() {
-        TokenInfo screen = getScreen();
-        Call<PairingCodeV2> pairingCodeWrapper = mBindManager.getPairingCodeV2(screen.getLoungeToken(),
-                screen.getScreenId(), SCREEN_NAME, BindParams.ACCESS_TYPE, BindParams.APP, DEVICE_ID, BindParams.QR);
+        Screen screen = getScreen();
+        Call<PairingCodeV2> pairingCodeWrapper = mBindManager.getPairingCodeV2(screen.loungeToken,
+                screen.screenId, SCREEN_NAME, BindParams.ACCESS_TYPE, BindParams.APP, DEVICE_ID, BindParams.QR,
+                screen.screenIdSecret, BindParams.ENFORCE_SCREEN_ID_SECRET_VALUE);
         PairingCodeV2 pairingCode = RetrofitHelper.get(pairingCodeWrapper);
 
         assertNotNull("Pairing code parsed", pairingCode);
@@ -87,13 +103,18 @@ public class BindManagerTest {
         org.junit.Assert.assertTrue("Pairing code format: " + code, code.matches("\\d{3}( \\d{3}){3}"));
     }
 
+    /**
+     * The session the commands are listened for in: without the screen id's secret the bind is HTTP 403 and phones lose the TV
+     */
     @Test
     public void testThatFirstBindDataIsNotEmpty() {
-        TokenInfo screen = getScreen();
+        Screen screen = getScreen();
 
-        CommandList bindData = getFirstBind(screen.getLoungeToken());
+        CommandList bindData = getFirstBind(screen);
 
         assertNotNull("Contains bind data", bindData);
+        assertNotNull("Session id", bindData.getParam(CommandItem.TYPE_SESSION_ID));
+        assertNotNull("gsessionid", bindData.getParam(CommandItem.TYPE_G_SESSION_ID));
     }
 
     @Ignore("Expired token")
@@ -115,9 +136,9 @@ public class BindManagerTest {
     @Ignore("Long running test")
     @Test
     public void testBindStream() throws IOException {
-        TokenInfo screen = getScreen();
+        Screen screen = getScreen();
 
-        CommandList firstBind = getFirstBind(screen.getLoungeToken());
+        CommandList firstBind = getFirstBind(screen);
 
         String sessionId = firstBind.getParam(CommandItem.TYPE_SESSION_ID);
         String gSessionId = firstBind.getParam(CommandItem.TYPE_G_SESSION_ID);
@@ -125,9 +146,10 @@ public class BindManagerTest {
         String url = BindParams.createBindRpcUrl(
                 SCREEN_NAME,
                 DEVICE_ID,
-                screen.getLoungeToken(),
+                screen.loungeToken,
                 sessionId,
-                gSessionId);
+                gSessionId,
+                screen.screenIdSecret);
         Request request = new Builder().url(url).build();
         OkHttpClient.Builder builder = new OkHttpClient.Builder();
 
@@ -156,20 +178,36 @@ public class BindManagerTest {
         response.body().close();
     }
 
-    private CommandList getFirstBind(String loungeToken) {
-        Call<CommandList> bindDataWrapper = mCommandManager.getSessionData(SCREEN_NAME, DEVICE_ID, loungeToken, 0);
+    private CommandList getFirstBind(Screen screen) {
+        Call<CommandList> bindDataWrapper = mCommandManager.getSessionData(SCREEN_NAME, DEVICE_ID, screen.loungeToken,
+                screen.screenIdSecret, BindParams.ENFORCE_SCREEN_ID_SECRET_VALUE, 0);
 
         return RetrofitHelper.get(bindDataWrapper);
     }
 
-    private TokenInfo getScreen() {
+    private Screen getScreen() {
         Call<ScreenId> screenIdWrapper = mBindManager.createScreenId();
         ScreenId screenId = RetrofitHelper.get(screenIdWrapper);
 
+        assertNotNull("Screen id created", screenId);
+
         Call<TokenInfoList> tokenInfoListWrapper = mInfoManager.getTokenInfo(screenId.getScreenId());
         TokenInfoList tokenInfoList = RetrofitHelper.get(tokenInfoListWrapper);
+        TokenInfo tokenInfo = tokenInfoList.getTokenInfos().get(0);
 
-        return tokenInfoList.getTokenInfos().get(0);
+        return new Screen(tokenInfo.getScreenId(), screenId.getScreenIdSecret(), tokenInfo.getLoungeToken());
+    }
+
+    private static class Screen {
+        final String screenId;
+        final String screenIdSecret;
+        final String loungeToken;
+
+        Screen(String screenId, String screenIdSecret, String loungeToken) {
+            this.screenId = screenId;
+            this.screenIdSecret = screenIdSecret;
+            this.loungeToken = loungeToken;
+        }
     }
 
     private CommandList toObject(String result) {
