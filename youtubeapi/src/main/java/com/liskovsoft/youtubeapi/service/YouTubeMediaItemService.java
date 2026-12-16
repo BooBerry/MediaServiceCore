@@ -35,6 +35,7 @@ import com.liskovsoft.youtubeapi.block.data.SegmentList;
 import com.liskovsoft.youtubeapi.browse.v2.BrowseApiHelper;
 import com.liskovsoft.youtubeapi.browse.v2.HistoryShortsCache;
 import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.BaseMediaItem;
+import com.liskovsoft.youtubeapi.ailabel.AiLabelService;
 import com.liskovsoft.youtubeapi.aislist.AiSListService;
 import com.liskovsoft.youtubeapi.videocategory.VideoCategoryService;
 import com.liskovsoft.youtubeapi.dearrow.DeArrowService;
@@ -753,6 +754,11 @@ public class YouTubeMediaItemService implements MediaItemService {
     @Override
     public Observable<Map<String, Boolean>> getStreamedObserve(List<String> videoIds) {
         return RxHelper.fromCallable(() -> VideoCategoryService.getStreamed(videoIds));
+    }
+
+    @Override
+    public Observable<Map<String, Boolean>> getAiLabelsObserve(List<String> videoIds) {
+        return RxHelper.fromCallable(() -> AiLabelService.getLabels(videoIds));
     }
 
     @Override

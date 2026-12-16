@@ -256,7 +256,8 @@ internal data class EngagementPanel(
             ) {
                 data class Item(
                     val videoDescriptionHeaderRenderer: VideoDescriptionHeaderRenderer?,
-                    val expandableVideoDescriptionBodyRenderer: ExpandableVideoDescriptionBodyRenderer?
+                    val expandableVideoDescriptionBodyRenderer: ExpandableVideoDescriptionBodyRenderer?,
+                    val howThisWasMadeSectionViewModel: HowThisWasMadeSectionViewModel?
                 )
             }
             data class MacroMarkersListRenderer(
@@ -284,6 +285,16 @@ internal data class VideoDescriptionHeaderRenderer(
 internal data class ExpandableVideoDescriptionBodyRenderer(
     val descriptionBodyText: TextItem?,
     val label: TextItem?
+)
+
+/**
+ * "How this was made" of the description, in the language of the app: e.g. "Made with AI" over "Sounds or visuals were altered or
+ * fully generated.", or "Auto-dubbed" over "Audio tracks for some languages were automatically generated."
+ */
+internal data class HowThisWasMadeSectionViewModel(
+    val sectionTitle: TextItem?,
+    val bodyHeader: TextItem?,
+    val bodyText: TextItem?
 )
 
 internal data class Factoid(
