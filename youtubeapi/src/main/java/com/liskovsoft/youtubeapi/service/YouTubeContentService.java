@@ -15,6 +15,7 @@ import com.liskovsoft.youtubeapi.browse.v2.BrowseService2;
 import com.liskovsoft.youtubeapi.browse.v2.BrowseService2Wrapper;
 import com.liskovsoft.youtubeapi.browse.v2.HistoryShortsCache;
 import com.liskovsoft.youtubeapi.browse.v2.ShortsProbe;
+import com.liskovsoft.youtubeapi.browse.v2.SubscriptionsShortsCache;
 import com.liskovsoft.youtubeapi.browse.v2.WatchedChannelsCache;
 import com.liskovsoft.youtubeapi.channelfeed.ChannelFeedService;
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.SearchContinuationMediaGroup;
@@ -160,6 +161,42 @@ class YouTubeContentService implements ContentService {
     @Override
     public Observable<MediaGroup> getChannelFeedObserve(String... channelIds) {
         return RxHelper.fromCallable(() -> getChannelFeed(channelIds));
+    }
+
+    @Override
+    public Observable<MediaGroup> getSubscriptionsShortsObserve() {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+
+            return SubscriptionsShortsCache.getOrRead(() -> getBrowseService2().getSubscriptionsShorts());
+        });
+    }
+
+    @Override
+    public void clearSubscriptionsShorts() {
+        SubscriptionsShortsCache.clear();
+    }
+
+    @Override
+    public Observable<MediaGroup> getChannelFeedShortsObserve(String... channelIds) {
+        return RxHelper.fromCallable(() -> {
+            if (channelIds == null) {
+                return null;
+            }
+
+            checkSigned();
+
+            return ChannelFeedService.getShortsFeed(Arrays.asList(channelIds));
+        });
+    }
+
+    @Override
+    public Observable<MediaGroup> getChannelShortsObserve(MediaItem channel) {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+
+            return getBrowseService2().getChannelShortsAsGrid(channel);
+        });
     }
 
     @Override

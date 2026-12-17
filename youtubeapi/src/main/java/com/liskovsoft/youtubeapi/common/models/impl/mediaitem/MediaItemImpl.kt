@@ -117,6 +117,10 @@ internal class TabMediaItem(private val tabItem: TabRenderer, private val groupT
     override val reloadPageKeyItem by lazy { tabItem.getReloadToken() }
     //override val channelIdItem by lazy { tabItem.getBrowseId() }
     override val channelIdItem by lazy { if (withChannelId) tabItem.getSubscribedChannelId() else null }
+    /**
+     * The channel of the tab, also when the card has no channel id: its shorts are read by it (see BrowseService2.getChannelShortsAsGrid)
+     */
+    val subscribedChannelId: String? by lazy { tabItem.getSubscribedChannelId() }
     //override val playlistParamsItem by lazy { tabItem.getBrowseParams() }
     override val cardThumbImageUrl by lazy { tabItem.getThumbnails()?.getOptimalResThumbnailUrl() }
     override val backgroundThumbImageUrl by lazy { tabItem.getThumbnails()?.getHighResThumbnailUrl() }

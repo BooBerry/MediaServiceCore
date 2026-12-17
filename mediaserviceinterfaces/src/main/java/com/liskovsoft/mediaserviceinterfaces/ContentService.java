@@ -76,9 +76,32 @@ public interface ContentService {
     Observable<List<MediaItem>> getChannelsByNameObserve(String name);
     Observable<MediaGroup> getSubscriptionsObserve();
     /**
+     * The newest shorts of the subscribed channels in one grid, newest first (the Videos/Shorts toggle of Subscriptions): YouTube's
+     * Subscriptions has only its 15 latest shorts. Each channel's latest page of its shorts, the channels with new videos first, as
+     * many of them as {@link #getChannelFeedShortsObserve} reads. The ones kept on the device when signed out.<br/>
+     * Kept in memory for 10 minutes for the account, as they take long to read: till then, the ones read before, unless a channel
+     * was subscribed to or unsubscribed from in the app, or {@link #clearSubscriptionsShorts} was called.
+     */
+    Observable<MediaGroup> getSubscriptionsShortsObserve();
+    /**
+     * The shorts of the Subscriptions are read again next time, not the ones kept (see {@link #getSubscriptionsShortsObserve}),
+     * e.g. Subscriptions is refreshed
+     */
+    void clearSubscriptionsShorts();
+    /**
      * See {@link #getChannelFeed(String...)}
      */
     Observable<MediaGroup> getChannelFeedObserve(String... channelIds);
+    /**
+     * The newest shorts of the channels in one grid, newest first, as {@link #getChannelFeedObserve} has their videos (the
+     * Videos/Shorts toggle of a channel group)
+     */
+    Observable<MediaGroup> getChannelFeedShortsObserve(String... channelIds);
+    /**
+     * The shorts of the channel, newest first, a page at a time (the Videos/Shorts toggle of Channels): its playlist of shorts. A card
+     * of the Channels section too, which has no channel id. Empty when the channel has none.
+     */
+    Observable<MediaGroup> getChannelShortsObserve(MediaItem channel);
     /**
      * NOTE: recommended is a part of Home
      */

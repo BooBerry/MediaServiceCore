@@ -4,6 +4,7 @@ import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
 
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata;
+import com.liskovsoft.youtubeapi.browse.v2.SubscriptionsShortsCache;
 import com.liskovsoft.youtubeapi.channelgroups.ChannelGroupServiceImpl;
 import com.liskovsoft.youtubeapi.notifications.NotificationStorage;
 import com.liskovsoft.youtubeapi.service.internal.MediaServicePrefs;
@@ -48,6 +49,8 @@ public class ActionsServiceWrapper extends ActionsService implements MediaServic
     public void subscribe(String channelId, String params) {
         super.subscribe(channelId, params);
 
+        // Of other channels now. Before the local save, which can fail: it looks the channel up.
+        SubscriptionsShortsCache.clear();
         ChannelGroupServiceImpl.subscribe(true, channelId, null, null); // save locally
     }
 
@@ -56,6 +59,7 @@ public class ActionsServiceWrapper extends ActionsService implements MediaServic
         super.unsubscribe(channelId);
 
         ChannelGroupServiceImpl.subscribe(false, channelId, null, null); // save locally
+        SubscriptionsShortsCache.clear();
     }
 
     @Override

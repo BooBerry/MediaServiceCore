@@ -1,5 +1,6 @@
 package com.liskovsoft.youtubeapi.channelfeed
 
+import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper
 import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
@@ -19,11 +20,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The newest videos and live streams of some channels in one grid, newest first: the ones of a channel group, or the subscriptions
  * kept on the device when signed out (see BrowseService2Wrapper.getSubscriptions). A channel's are the first page of its playlists of
- * videos and of live streams (see BrowseService2.getChannelVideos), so there are no shorts.<br/>
+ * videos and of live streams (see BrowseService2.getChannelVideos), so there are no shorts. Their shorts are a grid of their own,
+ * from their playlists of shorts (see getShortsFeed).<br/>
  * The cards only tell the age (e.g. "2 days ago"), which doesn't put the videos of several channels in order: the publish dates of
  * the newer ones are looked up once and kept (see PublishedDates).
  */
@@ -31,7 +34,7 @@ internal object ChannelFeedService {
     private val TAG = ChannelFeedService::class.java.simpleName
     private const val MAX_CHANNELS = 100 // more takes very long to load
     private const val MAX_CHANNEL_VIDEOS = 15 // a page of a playlist on TV
-    private const val MAX_PARALLEL_CHANNELS = 8
+    private const val MAX_PARALLEL_CHANNELS = 16 // 8 took about 9.5 s for the shorts of 100 channels (2026-12-16)
     private const val MAX_DATE_LOOKUPS = 200
     private const val DAY_MS = 24 * 60 * 60 * 1_000L
     private const val EXACT_DATE_MAX_AGE_MS = 30 * DAY_MS // the older ones are put in order by their age (e.g. "2 months ago")
@@ -49,14 +52,40 @@ internal object ChannelFeedService {
     @JvmStatic
     @JvmOverloads
     fun getFeed(channelIds: List<String>, type: Int = MediaGroup.TYPE_UNDEFINED): MediaGroup? {
+        return readFeed(channelIds, type) { readChannel(it) }
+    }
+
+    /**
+     * The newest shorts of the channels in one grid, newest first, as [getFeed] has their videos (the Videos/Shorts toggle of
+     * Subscriptions and of a channel group): a channel's are the first page of its playlist of shorts (see
+     * BrowseService2.getChannelShorts). None is hidden for being a short.
+     * @return null when none of the channels can be read (e.g. offline), or the thread was interrupted
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun getShortsFeed(channelIds: List<String>, type: Int = MediaGroup.TYPE_UNDEFINED): MediaGroup? {
+        return readFeed(channelIds, type) { readShorts(it) }
+    }
+
+    /**
+     * @param read a channel's items (see [readChannel], [readShorts])
+     */
+    private fun readFeed(channelIds: List<String>, type: Int, read: (String) -> ChannelItems?): MediaGroup? {
         val ids = channelIds.distinct().take(MAX_CHANNELS)
+        // Why a channel couldn't be read, the first of them, with the host: on the thread that read it (see RetrofitHelper.takeFailureReason)
+        val failure = AtomicReference<String?>(null)
 
         return try {
-            val channels = readChannels(ids).filterNotNull()
+            val channels = readChannels(ids) { channelId ->
+                read(channelId).also { if (it == null) RetrofitHelper.takeFailureReason()?.let { reason -> failure.compareAndSet(null, reason) } }
+            }.filterNotNull()
 
             Log.d(TAG, "Channels read: %s of %s", channels.size, ids.size)
 
             if (ids.isNotEmpty() && channels.isEmpty()) {
+                // Said on this thread, the caller's: a source that gives nothing says why, e.g. "fromNullable result is null: refused
+                // (www.youtube.com)" (see RxHelper.NULL_RESULT), not only that it gave nothing
+                RetrofitHelper.setFailureReason(failure.get())
                 return null
             }
 
@@ -79,12 +108,12 @@ internal object ChannelFeedService {
         }
     }
 
-    private fun readChannels(channelIds: List<String>): List<ChannelItems?> = runBlocking {
+    private fun readChannels(channelIds: List<String>, read: (String) -> ChannelItems?): List<ChannelItems?> = runBlocking {
         val semaphore = Semaphore(MAX_PARALLEL_CHANNELS)
 
         channelIds.map { channelId ->
             async(Dispatchers.IO) {
-                semaphore.withPermit { readChannel(channelId) }
+                semaphore.withPermit { read(channelId) }
             }
         }.awaitAll()
     }
@@ -113,6 +142,30 @@ internal object ChannelFeedService {
             ChannelItems(videos.orEmpty(), liveStreams.orEmpty().filter { it.videoId !in videoIds }, playlistVideos != null)
         } catch (e: Exception) { // e.g. a network error: the other channels are still shown
             Log.e(TAG, "Can't read the channel %s: %s", channelId, e.message)
+            null
+        }
+    }
+
+    /**
+     * The channel's shorts, newest first: the first page of its playlist of shorts, read again once when it fails. Every item of the
+     * playlist is a short, whatever its tile tells.
+     * @return null when they can't be read
+     */
+    private fun readShorts(channelId: String): ChannelItems? {
+        return try {
+            val shorts = readTwice { mBrowseService.getChannelShorts(channelId) }
+
+            if (shorts == null) {
+                Log.e(TAG, "Can't read the shorts of the channel %s", channelId)
+                return null
+            }
+
+            val items = shorts.mapNotNull { wrapper -> wrapper?.let { ChannelFeedMediaItem(it, channelId).apply { setShorts(true) } } }
+                .filter { it.videoId != null }
+
+            ChannelItems(items, emptyList(), true)
+        } catch (e: Exception) { // e.g. a network error: the other channels are still shown
+            Log.e(TAG, "Can't read the shorts of the channel %s: %s", channelId, e.message)
             null
         }
     }
