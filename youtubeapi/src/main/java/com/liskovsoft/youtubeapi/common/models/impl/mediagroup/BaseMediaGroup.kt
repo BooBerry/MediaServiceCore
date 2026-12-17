@@ -227,12 +227,14 @@ internal abstract class BaseMediaGroup(private val options: MediaGroupOptions): 
 
     /**
      * What the filters look at in the item (see MediaItem.getContentFlags). A short as everything tells one (see YouTubeHelper.isShort),
-     * in every section: Hide shorts hides the ones the grids of shorts show.
+     * in every section: Hide shorts hides the ones the grids of shorts show. Not on a grid of shorts (see MediaGroupOptions.part): its
+     * items aren't hidden for being shorts, and the app filters them again by the section's type alone (see ContentFilter.isHidden),
+     * e.g. the shorts of a channel of Channels while Hide content hides the shorts of Channels.
      */
     private fun findContentFlags(wrapper: ItemWrapper, item: WrapperMediaItem): Int {
         var flags = 0
 
-        if (YouTubeHelper.isShort(item, options.enableLegacyUI))
+        if (options.part != FeedPart.SHORTS && YouTubeHelper.isShort(item, options.enableLegacyUI))
             flags = flags or MediaItem.CONTENT_FLAG_SHORTS
         if (wrapper.isLive()) flags = flags or MediaItem.CONTENT_FLAG_LIVE
         if (wrapper.isUpcoming()) flags = flags or MediaItem.CONTENT_FLAG_UPCOMING

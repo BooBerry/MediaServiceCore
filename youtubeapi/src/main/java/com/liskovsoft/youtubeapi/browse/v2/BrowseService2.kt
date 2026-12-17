@@ -8,6 +8,7 @@ import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.*
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper
 import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper
 import com.liskovsoft.youtubeapi.common.helpers.PostDataHelper
+import com.liskovsoft.youtubeapi.channelfeed.ChannelFeedService
 import com.liskovsoft.youtubeapi.common.models.gen.ItemWrapper
 import com.liskovsoft.youtubeapi.common.models.gen.getChannelId
 import com.liskovsoft.youtubeapi.common.models.gen.getCurrentStateIndex
@@ -18,6 +19,7 @@ import com.liskovsoft.youtubeapi.common.models.gen.isLive
 import com.liskovsoft.youtubeapi.common.models.gen.isUpcoming
 import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.BaseMediaItem
 import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.ShortsMediaItem
+import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.TabMediaItem
 import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.WrapperMediaItem
 import com.liskovsoft.youtubeapi.next.v2.gen.getItems
 import com.liskovsoft.youtubeapi.next.v2.gen.getContinuationToken
@@ -193,6 +195,32 @@ internal open class BrowseService2 {
 
         // A channel is listed again under each sorting
         return RetrofitHelper.get(browseResult)?.getTabs()?.mapNotNull { it?.getSubscribedChannelId() }?.distinct()
+    }
+
+    /**
+     * The ids of the subscribed channels, the ones with new videos first (the dot of their tab, as the Channels section sorts them by
+     * new content), each part in YouTube's order: its most relevant few, then by name
+     * @return null when they can't be read
+     */
+    open fun getSubscribedChannelIdsByNewContent(): List<String>? {
+        val options = MediaGroupOptions.create(MediaGroup.TYPE_CHANNEL_UPLOADS)
+        val browseResult = mBrowseApi.getBrowseResultTV(BrowseApiHelper.getSubscriptionsQuery(options.clientTV))
+        val tabs = RetrofitHelper.get(browseResult)?.getTabs() ?: return null
+        // A channel is listed again under each sorting: new content on either tab
+        val withNewContent = tabs.filter { it.hasNewContent() }.mapNotNullTo(HashSet()) { it.getSubscribedChannelId() }
+
+        // A stable sort
+        return tabs.mapNotNull { it.getSubscribedChannelId() }.distinct().sortedByDescending { it in withNewContent }
+    }
+
+    /**
+     * The newest shorts of the subscribed channels in one grid, newest first (see ChannelFeedService.getShortsFeed): YouTube's
+     * Subscriptions has only its 15 latest shorts, on its first page (TV, 2026-12-16). The channels with new videos first (see
+     * [getSubscribedChannelIdsByNewContent]): the ones read when there are more than the feed reads.
+     * @return null when the channels can't be read, or none of their shorts
+     */
+    fun getSubscriptionsShorts(): MediaGroup? {
+        return getSubscribedChannelIdsByNewContent()?.let { ChannelFeedService.getShortsFeed(it, MediaGroup.TYPE_SUBSCRIPTIONS) }
     }
 
     /**
@@ -1116,6 +1144,46 @@ internal open class BrowseService2 {
      */
     fun getChannelLiveStreams(channelId: String): List<ItemWrapper?>? {
         return getChannelPlaylistTV(channelId, LIVE_PLAYLIST_PREFIX)
+    }
+
+    /**
+     * A page of the channel's shorts (15 on TV), newest first: its playlist of shorts. Their tiles open the short as a reel, which
+     * marks them (see TileItem.isShorts), the legacy UI's too (2026-12-16).
+     * @return empty when the channel has none, null when they can't be read
+     */
+    fun getChannelShorts(channelId: String): List<ItemWrapper?>? {
+        return getChannelPlaylistTV(channelId, SHORTS_PLAYLIST_PREFIX)
+    }
+
+    /**
+     * The shorts of the item's channel, newest first, a page at a time: its playlist of shorts (see [getChannelShorts]), as a grid of
+     * shorts, none hidden for being one (see MediaGroupOptions.create). A card of the Channels section opens the channel's tab of the
+     * Subscriptions and has no channel id: its tab has it (see TabMediaItem.subscribedChannelId).
+     * @return empty when the channel has none, null when they can't be read or the item isn't a channel's
+     */
+    fun getChannelShortsAsGrid(item: MediaItem?): MediaGroup? {
+        val channelId = item?.channelId ?: (item as? TabMediaItem)?.subscribedChannelId
+
+        if (channelId == null || !channelId.startsWith(CHANNEL_ID_PREFIX)) {
+            return null
+        }
+
+        val options = MediaGroupOptions.create(MediaGroup.TYPE_CHANNEL_UPLOADS, FeedPart.SHORTS)
+        val playlistId = "VL" + SHORTS_PLAYLIST_PREFIX + channelId.removePrefix(CHANNEL_ID_PREFIX)
+        val browseResult = mBrowseApi.getBrowseResultTV(BrowseApiHelper.getChannelQuery(options.clientTV, playlistId))
+
+        val response = try {
+            RetrofitHelper.getAuthResponse(browseResult, true)
+        } catch (e: IllegalStateException) { // network error
+            return null
+        }
+
+        // YouTube doesn't know the playlist: the channel has no shorts
+        if (response?.code() == 404) {
+            return YouTubeMediaGroup(MediaGroup.TYPE_CHANNEL_UPLOADS).apply { mediaItems = emptyList() }
+        }
+
+        return response?.body()?.let { BrowseMediaGroupTV(it, options) }
     }
 
     /**

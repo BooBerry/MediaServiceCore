@@ -43,6 +43,25 @@ internal object BrowseService2Wrapper: BrowseService2() {
             ChannelGroupServiceImpl.getSubscribedChannelIds()?.toList() ?: emptyList() else null
     }
 
+    override fun getSubscribedChannelIdsByNewContent(): List<String>? {
+        val isSigned = YouTubeSignInService.instance().isSigned
+        val channelIds = if (isSigned) super.getSubscribedChannelIdsByNewContent() else null
+
+        if (channelIds != null) {
+            return channelIds
+        }
+
+        if (!YouTubeSignInService.instance().isSelectedAccountCall) {
+            return null
+        }
+
+        // The ones kept on the device, as getSubscribedChannelIds gives them: they don't tell new content. Signed in, YouTube's couldn't
+        // be read: none kept isn't none subscribed to, the failure says why (see RetrofitHelper.takeFailureReason)
+        val kept = ChannelGroupServiceImpl.getSubscribedChannelIds()?.toList().orEmpty()
+
+        return if (isSigned && kept.isEmpty()) null else kept
+    }
+
     override fun getSubscribedChannels(): MediaGroup? {
         // Backup channels ones
         // Add each channel on subscribe

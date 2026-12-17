@@ -11,8 +11,8 @@ private const val JSON_POST_DATA_BASE = "{\"context\":{\"client\":{\"clientName\
         "\"clientScreen\":\"%s\",\"userAgent\":\"%s\",%s\"acceptLanguage\":\"%%s\",\"acceptRegion\":\"%%s\"," +
         "\"utcOffsetMinutes\":\"%%s\",\"visitorData\":\"%%s\"},%%s\"user\":{\"enableSafetyMode\":false,\"lockedSafetyMode\":false}}," +
         "\"racyCheckOk\":true,\"contentCheckOk\":true,%%s}"
-// Merge Shorts with Subscriptions: TV_APP_QUALITY_LIMITED_ANIMATION
-// Separate Shorts from Subscriptions: TV_APP_QUALITY_FULL_ANIMATION
+// Merged Shorts with Subscriptions once: TV_APP_QUALITY_LIMITED_ANIMATION. Separated Shorts from Subscriptions: TV_APP_QUALITY_FULL_ANIMATION.
+// Both give Subscriptions' shorts on one shelf of 15 of its first page, and none on its next pages (2026-12-16, 12 pages read).
 private const val POST_DATA_BROWSE_TV =
     "\"tvAppInfo\":{\"appQuality\":\"TV_APP_QUALITY_FULL_ANIMATION\",\"zylonLeftNav\":true},\"webpSupport\":false,\"animatedWebpSupport\":true,"
 private const val POST_DATA_BROWSE_TV_LEGACY =
