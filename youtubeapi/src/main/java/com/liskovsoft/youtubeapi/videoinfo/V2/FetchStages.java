@@ -650,6 +650,58 @@ public final class FetchStages {
         return Collections.unmodifiableList(result);
     }
 
+    /**
+     * The fetch (or prefetch, or warm-up) whose stages are timed on this thread, for another thread to ask what it's at (see
+     * {@link #describeOpen}). Null for none.
+     */
+    @Nullable
+    public static Object current() {
+        return sTrace.get();
+    }
+
+    /**
+     * The stages still going of a fetch (see {@link #current}), outer to inner, its own outermost one left out, and how long the
+     * innermost has run: e.g. "TV attempt > request, 4980 ms", "player JS > player JS load (new player) > player preprocess, 9120 ms".
+     * What a fetch that holds the fetches' lock with nobody waiting for it is stuck in (see FormatInfoWrapper#getLockHolder):
+     * 3ZDV41CQ's opens waited 13.5 s and 17.1 s behind "fetch …, abandoned", about 22 s each, and nothing told whether it was a
+     * request, the sign-in or a player's load. Null with none going (e.g. between two stages), or no fetch.
+     */
+    @Nullable
+    public static synchronized String describeOpen(@Nullable Object fetch) {
+        if (fetch == null) {
+            return null;
+        }
+
+        StringBuilder result = new StringBuilder();
+        Span innermost = null;
+
+        // In the order they began: outer to inner, on the fetch's one thread
+        for (Span span : sOpenSpans) {
+            if (span.mTrace != fetch || span.mDepth == 0) {
+                continue;
+            }
+
+            if (result.length() > 0) {
+                result.append(" > ");
+            }
+
+            result.append(span.mName);
+            String detail = span.mOpenDetail;
+
+            if (detail != null) {
+                result.append(" (").append(detail).append(')');
+            }
+
+            innermost = span;
+        }
+
+        if (innermost == null) {
+            return null;
+        }
+
+        return result.append(", ").append(sClock.now() - innermost.mStartMs).append(" ms").toString();
+    }
+
     static synchronized void resetForTesting(@Nullable Clock clock) {
         sOpenSpans.clear();
         sStages.clear();

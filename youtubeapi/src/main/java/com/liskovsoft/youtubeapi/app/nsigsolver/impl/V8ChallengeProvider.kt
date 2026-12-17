@@ -21,6 +21,7 @@ import com.liskovsoft.youtubeapi.app.nsigsolver.runtime.SolverOutput
 import com.liskovsoft.youtubeapi.app.playerdata.PlayerDownload
 import com.liskovsoft.youtubeapi.videoinfo.V2.FetchStages
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The web player's n/sig solver (yt-dlp ejs). The runtime is kept between the solves, with the solver's libraries and the player's
@@ -36,10 +37,20 @@ internal object V8ChallengeProvider: JsRuntimeChalBaseJCP() {
     @Volatile
     private var v8Runtime: V8? = null
     /**
-     * Of the player whose solvers the runtime has, null when it has none. Under v8Lock.
+     * Of the player whose solvers the runtime has, null when it has none. Set under v8Lock, and read without it (see isReady).
      */
+    @Volatile
     private var loadedPlayerUrl: String? = null
     private val v8Lock = Any()
+    /**
+     * One player preprocessed ahead at a time (see preprocessAhead)
+     */
+    private val aheadLock = Any()
+    /**
+     * A player preprocessed ahead of its load (see preprocessAhead): its url and its preprocessed one, taken by its load. Not in the
+     * cache till it's loaded, as one just preprocessed isn't (see loadPlayer).
+     */
+    private val aheadPlayer = AtomicReference<Pair<String, String>?>()
     /**
      * When a solve last ran, in the time of SystemClock#elapsedRealtime. Under v8Lock.
      */
@@ -64,6 +75,7 @@ internal object V8ChallengeProvider: JsRuntimeChalBaseJCP() {
      */
     const val LOADED_FROM_CACHE = TclChallengeProvider.LOADED_FROM_CACHE
     const val LOADED_FROM_PREPROCESSED = TclChallengeProvider.LOADED_FROM_PREPROCESSED
+    const val LOADED_FROM_AHEAD = TclChallengeProvider.LOADED_FROM_AHEAD
     private const val FAILED = "failed"
     /**
      * Preprocessed players kept: the new one, and the one that stood in for it (see loadPlayer)
@@ -74,6 +86,19 @@ internal object V8ChallengeProvider: JsRuntimeChalBaseJCP() {
      */
     private const val SOURCE_GLOBAL = "webPlayerSource"
     private const val PREPROCESSED_GLOBAL = "webPreprocessedPlayer"
+    /**
+     * A player's source (in SOURCE_GLOBAL) preprocessed, its preprocessed one left in PREPROCESSED_GLOBAL: in the runtime kept (see
+     * preprocess), or in one of its own (see preprocessInOwnRuntime)
+     */
+    private const val preprocessScript = """
+                var $PREPROCESSED_GLOBAL;
+                (function () {
+                    var output = jsc({ type: "player", player: $SOURCE_GLOBAL, requests: [], output_preprocessed: true });
+                    $PREPROCESSED_GLOBAL = output.preprocessed_player;
+                    delete output.preprocessed_player;
+                    return JSON.stringify(output);
+                })();
+            """
     /**
      * The player's solvers are made from the loaded one for each solve, as each solve's own runtime made them (see jsc, main), and its
      * requests answered as jsc answers them
@@ -145,8 +170,83 @@ internal object V8ChallengeProvider: JsRuntimeChalBaseJCP() {
     }
 
     /**
-     * The player's solvers are loaded from where they are already: the runtime, else the cache, else its source, preprocessed now.
-     * Another player's runtime is let go first, all it holds with it. Throws when it can't be.
+     * A new player preprocessed ahead of its load, in a runtime of its own: the solves go on with the player loaded meanwhile, which
+     * stands in for it, and its load takes it (see aheadPlayer, AppServiceCoreCached#getStandIn), as the TV player's is (see
+     * TclChallengeProvider#preprocessAhead). KWBGDHPX 12-15 09:23:40: a reload's VISIONOS attempt waited 33.4 s for a new web player,
+     * 28.6 s of it this preprocess; F5D7BVNY 12-14 18:52:22: 4.9 s. Not when it's loaded, cached or preprocessed ahead already.
+     * Never throws.
+     */
+    fun preprocessAhead(playerUrl: String) {
+        try {
+            synchronized(aheadLock) {
+                if (isReady(playerUrl)) {
+                    return
+                }
+
+                val preprocessed = preprocessInOwnRuntime(getPlayer(playerUrl)) ?: return
+
+                // Loaded meanwhile (e.g. by a fetch that came first): it has its own
+                if (!isReady(playerUrl)) {
+                    aheadPlayer.set(playerUrl to preprocessed)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(tag, "Can't preprocess the web player ahead: ${e.message}")
+        }
+    }
+
+    /**
+     * Its solvers are loaded, or there to load without a preprocess: preprocessed ahead, or cached by this core script (e.g. for a
+     * player to stand in for it, see AppServiceCoreCached#getStandIn)
+     */
+    fun isReady(playerUrl: String): Boolean =
+        (v8Runtime != null && loadedPlayerUrl == playerUrl) || aheadPlayer.get()?.first == playerUrl
+                || ie.cache.load(cacheSection, getCacheKey(playerUrl))?.version == coreScriptId
+
+    /**
+     * The player preprocessed ahead (see preprocessAhead), null when it isn't this one. Taken once by its own load. Another player's
+     * load leaves it: a stand-in loaded again (e.g. the runtime was let go meanwhile, see releaseLater) would throw away the new
+     * player's preprocess, done again then in the swap, under the fetches' lock.
+     */
+    private fun takeAheadPlayer(playerUrl: String): String? {
+        val ahead = aheadPlayer.getAndUpdate { if (it?.first == playerUrl) null else it } ?: return null
+
+        return if (ahead.first == playerUrl) ahead.second else null
+    }
+
+    /**
+     * The player's source preprocessed in a runtime made for it and let go after, the one the solves run in left alone. Null when the
+     * solver gave no preprocessed player. Throws for a solver's error.
+     */
+    private fun preprocessInOwnRuntime(source: String): String? {
+        // Read before the runtime is made: it's never left locked to this thread (see withLock)
+        val stdin = constructCommonStdin()
+        val runtime = V8.createV8Runtime()
+
+        try {
+            return runtime.withLock {
+                it.executeStringScript(stdin)
+
+                try {
+                    it.add(SOURCE_GLOBAL, source)
+                    parseOutput(it.executeStringScript(preprocessScript) ?: throw JsChallengeProviderError("V8 runtime error: empty response"))
+
+                    if (it.getType(PREPROCESSED_GLOBAL) == V8Value.STRING) it.getString(PREPROCESSED_GLOBAL) else null
+                } finally {
+                    it.addUndefined(SOURCE_GLOBAL)
+                    it.addUndefined(PREPROCESSED_GLOBAL)
+                }
+            }
+        } finally {
+            runtime.withLock {
+                it.release(false)
+            }
+        }
+    }
+
+    /**
+     * The player's solvers are loaded from where they are already: the runtime, else the cache, else the one preprocessed ahead, else
+     * its source, preprocessed now. Another player's runtime is let go first, all it holds with it. Throws when it can't be.
      */
     private fun loadPlayer(playerUrl: String) {
         if (v8Runtime != null && loadedPlayerUrl == playerUrl) {
@@ -167,6 +267,16 @@ internal object V8ChallengeProvider: JsRuntimeChalBaseJCP() {
 
             // It doesn't load (e.g. it's broken)
             ie.cache.clear(cacheSection)
+        }
+
+        // Preprocessed ahead of its load (see preprocessAhead): no download, no preprocess. Kept in the cache from now, as one
+        // preprocessed here is.
+        takeAheadPlayer(playerUrl)?.let { ahead ->
+            if (timeLoad(LOADED_FROM_AHEAD) { loadSolvers(ahead) }) {
+                ie.cache.storeKeepingLast(cacheSection, getCacheKey(playerUrl), CachedData(ahead, coreScriptId), KEPT_PLAYERS)
+                loadedPlayerUrl = playerUrl
+                return
+            }
         }
 
         val source = PlayerDownload.time { getPlayer(playerUrl) } ?: throw JsChallengeProviderError("No player source: $playerUrl")
@@ -190,15 +300,7 @@ internal object V8ChallengeProvider: JsRuntimeChalBaseJCP() {
         var preprocessed: String? = null
 
         try {
-            parseOutput(runV8With(SOURCE_GLOBAL, source, """
-                var $PREPROCESSED_GLOBAL;
-                (function () {
-                    var output = jsc({ type: "player", player: $SOURCE_GLOBAL, requests: [], output_preprocessed: true });
-                    $PREPROCESSED_GLOBAL = output.preprocessed_player;
-                    delete output.preprocessed_player;
-                    return JSON.stringify(output);
-                })();
-            """))
+            parseOutput(runV8With(SOURCE_GLOBAL, source, preprocessScript))
             preprocessed = takeGlobalString(PREPROCESSED_GLOBAL)
         } finally {
             span.end(if (preprocessed != null) "${preprocessed.length / 1024} KB" else FAILED)

@@ -12,6 +12,7 @@ import com.liskovsoft.youtubeapi.app.models.TvConfig;
 import com.liskovsoft.youtubeapi.app.playerdata.PlayerDataExtractor;
 import com.liskovsoft.youtubeapi.auth.V1.AuthApi;
 import com.liskovsoft.youtubeapi.common.helpers.AppClient;
+import com.liskovsoft.youtubeapi.service.internal.FormatInfoWrapper;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -168,7 +169,9 @@ public class AppService {
     }
 
     public void resetClientPlaybackNonce() {
-        mClientPlaybackNonce = null;
+        // Not by a fetch another one went on beside (see FormatInfoWrapper#takeLock): the nonce is the request's of that one, whose
+        // video plays, and its history goes with it. Asked and written as one step (see FormatInfoWrapper#writeUnlessSuperseded).
+        FormatInfoWrapper.writeUnlessSuperseded(() -> mClientPlaybackNonce = null);
     }
 
     /**
@@ -184,7 +187,8 @@ public class AppService {
      * history goes with the nonce of its own request (see TrackingService#updateWatchTime)
      */
     public void setClientPlaybackNonce(@Nullable String nonce) {
-        mClientPlaybackNonce = nonce;
+        // As resetClientPlaybackNonce
+        FormatInfoWrapper.writeUnlessSuperseded(() -> mClientPlaybackNonce = nonce);
     }
 
     /**

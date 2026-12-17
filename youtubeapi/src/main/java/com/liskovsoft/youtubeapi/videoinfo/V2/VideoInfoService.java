@@ -211,15 +211,22 @@ public class VideoInfoService extends VideoInfoServiceBase {
     }
 
     public VideoInfo getVideoInfo(String videoId, String clickTrackingParams) {
-        if (videoId == null) {
+        if (videoId == null || isFetchSuperseded()) {
             return null;
         }
 
         AppService.instance().resetClientPlaybackNonce(); // history fix: unique value per each video info
 
-        mUseAuth = mIsRestrictedVideosAllowed;
+        if (!writeUnlessSuperseded(() -> mUseAuth = mIsRestrictedVideosAllowed)) {
+            return null;
+        }
 
         VideoInfo result = firstPlayable(videoId, clickTrackingParams);
+
+        // Nothing of it is kept, nor fixed with more requests (see isFetchSuperseded)
+        if (isFetchSuperseded()) {
+            return null;
+        }
 
         if (result == null) {
             Log.e(TAG, "Can't get video info. videoId: %s", videoId);
@@ -234,15 +241,45 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
         applyFixesIfNeeded(result, videoId, clickTrackingParams);
 
+        // Meanwhile (e.g. in the HLS fix's request): as above
+        if (isFetchSuperseded()) {
+            return null;
+        }
+
         transformFormats(result);
 
         applyLiveStartFix(result, videoId, clickTrackingParams);
 
-        persistRecentTypeIfNeeded(result);
+        // The client in use and its answer: the ones of the fetch beside it, when one went on
+        boolean isKept = writeUnlessSuperseded(() -> {
+            persistRecentTypeIfNeeded(result);
+            mIsUnplayable = result.isUnplayable();
+        });
 
-        mIsUnplayable = result.isUnplayable();
+        return isKept ? result : null;
+    }
 
-        return result;
+    /**
+     * The fetch running on this thread held the fetches' lock when another fetch stopped waiting for it and went on beside it (see
+     * FormatInfoWrapper#takeLock): nobody waits for what it gets, its requests are cancelled, and what this service keeps of a fetch
+     * (the client in use, whether its requests go with the account, a video's attempts, the playback nonce) is that other one's now.
+     * It stops where it is: woken from what it was stuck in, it asked every client in turn, each request cancelled at once, beside
+     * the fetch of the video the user opened. Never so for a call outside a fetch (e.g. the subtitles').<br/>
+     * Asked to stop early, before more requests. What it writes of those isn't guarded by this: it may be superseded between the
+     * answer and the write (see writeUnlessSuperseded).
+     */
+    private static boolean isFetchSuperseded() {
+        return FormatInfoWrapper.isSuperseded();
+    }
+
+    /**
+     * Writes what this service keeps of a fetch (see isFetchSuperseded), unless another fetch went on beside the one on this thread:
+     * the check and the write as one step (see FormatInfoWrapper#writeUnlessSuperseded)
+     *
+     * @return false when it wasn't written: the fetch stops there
+     */
+    private static boolean writeUnlessSuperseded(Runnable write) {
+        return FormatInfoWrapper.writeUnlessSuperseded(write);
     }
 
     public VideoInfo getAuthVideoInfo(String videoId, String clickTrackingParams) {
@@ -439,6 +476,11 @@ public class VideoInfoService extends VideoInfoServiceBase {
         final AppClient beginType = getFirstClient(videoId, types);
 
         for (final AppClient type : getAskOrder(videoId, types, beginType)) {
+            // No client is asked for a fetch nobody waits for, beside the one that went on (see isFetchSuperseded)
+            if (isFetchSuperseded()) {
+                return null;
+            }
+
             VideoInfo answer = answers.get(type);
 
             if (answer != null) {
@@ -504,6 +546,11 @@ public class VideoInfoService extends VideoInfoServiceBase {
                 continue;
             }
 
+            // While its request ran (see isFetchSuperseded): its answer isn't an attempt of the video's, nor a client's to note
+            if (isFetchSuperseded()) {
+                return null;
+            }
+
             keepPlaybackNonce(result);
             answers.put(type, result);
             boolean accepted = result != null && infoTester.test(result);
@@ -513,13 +560,17 @@ public class VideoInfoService extends VideoInfoServiceBase {
             span.end(attempt.describe());
 
             if (accepted) {
-                noteAnswers(videoId, type, types[0], isRefusal(answers.get(types[0])));
+                VideoInfo played = result;
+                // The clients that refuse the session are noted by the fetch somebody waits for (see writeUnlessSuperseded)
+                boolean isNoted = writeUnlessSuperseded(() -> {
+                    noteAnswers(videoId, type, types[0], isRefusal(answers.get(types[0])));
 
-                if (!result.isUnplayable()) {
-                    noteBotChecks(answers, type);
-                }
+                    if (!played.isUnplayable()) {
+                        noteBotChecks(answers, type);
+                    }
+                });
 
-                return result;
+                return isNoted ? result : null;
             }
 
             if (isMembersOnlyAnswer(result) || isGoneOnTvClients(types, answers) || isAgeGatedOnTvClients(types, answers)) {
@@ -779,7 +830,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
         if (result.isUnplayable()) {
             return Attempt.unplayable(client.name(), result.getPlayabilityStatusName(), result.getPlayabilityStatus(), result.isMembersOnly(),
-                    result.getUnplayableCause(), result.isAgeGated());
+                    result.getUnplayableCause(), result.isAgeGated(), result.isRegionBlocked());
         }
 
         if (result.hasNoLiveMedia()) {
@@ -1202,16 +1253,25 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
     private VideoInfo getVideoInfo(AppClient client, String videoInfoQuery, boolean auth) {
         String visitorData = getVisitorData(client);
+        VideoInfo result;
 
         if (client.isReelClient()) {
             Call<VideoInfoReel> wrapper = mVideoInfoApi.getVideoInfoReel(videoInfoQuery, visitorData,
                     client.getUserAgent(), client.getInnerTubeName(), client.getClientVersion());
-            return FetchStages.time("request", null, () -> getVideoInfoReel(wrapper, auth));
+            result = FetchStages.time("request", null, () -> getVideoInfoReel(wrapper, auth));
+        } else {
+            Call<VideoInfo> wrapper = mVideoInfoApi.getVideoInfo(videoInfoQuery, visitorData,
+                    client.getUserAgent(), client.getInnerTubeName(), client.getClientVersion());
+            result = FetchStages.time("request", null, () -> getVideoInfo(wrapper, auth));
         }
 
-        Call<VideoInfo> wrapper = mVideoInfoApi.getVideoInfo(videoInfoQuery, visitorData,
-                client.getUserAgent(), client.getInnerTubeName(), client.getClientVersion());
-        return FetchStages.time("request", null, () -> getVideoInfo(wrapper, auth));
+        // The answer to a request sent with visitor data has none of its own: the one sent tells the country (see
+        // VideoInfo#isRegionBlocked)
+        if (result != null) {
+            result.setRequestVisitorData(visitorData);
+        }
+
+        return result;
     }
 
     /**
@@ -1332,7 +1392,12 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
         if (isFormatsFix || isStoryboardFix) {
             Log.d(TAG, "Enable high bitrate formats...");
-            mUseAuth = false;
+
+            // No fix asked for a fetch another one went on beside (see writeUnlessSuperseded)
+            if (!writeUnlessSuperseded(() -> mUseAuth = false)) {
+                return;
+            }
+
             // What it's for: the high bitrate formats, the seek previews the response lacks, or both
             String reason = isFormatsFix && isStoryboardFix ? "formats, storyboard" : isFormatsFix ? "formats" : "storyboard";
             VideoInfoHls videoInfoHls = FetchStages.time("HLS fix", reason, () -> getVideoInfoIOSHls(videoId, clickTrackingParams));
@@ -1346,7 +1411,8 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
         applyTranslationLanguagesFix(result, videoId);
 
-        mUseAuth = oldUseAuth;
+        // Not over the one of the fetch that went on beside it (see writeUnlessSuperseded), which may be in its own fix
+        writeUnlessSuperseded(() -> mUseAuth = oldUseAuth);
     }
 
     /**
@@ -1398,7 +1464,11 @@ public class VideoInfoService extends VideoInfoServiceBase {
         }
 
         boolean oldUseAuth = mUseAuth;
-        mUseAuth = false;
+
+        // As applyFixesIfNeeded
+        if (!writeUnlessSuperseded(() -> mUseAuth = false)) {
+            return;
+        }
 
         try {
             VideoInfoHls videoInfoHls = FetchStages.time("HLS fix", "live start", () -> getVideoInfoIOSHls(videoId, clickTrackingParams));
@@ -1408,7 +1478,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
                 result.setHlsManifestUrl(videoInfoHls.getHlsManifestUrl());
             }
         } finally {
-            mUseAuth = oldUseAuth;
+            writeUnlessSuperseded(() -> mUseAuth = oldUseAuth);
         }
     }
 

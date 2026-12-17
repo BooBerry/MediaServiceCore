@@ -10,6 +10,7 @@ import com.liskovsoft.googlecommon.common.converters.jsonpath.JsonPath;
 import com.liskovsoft.googlecommon.common.helpers.ServiceHelper;
 import com.liskovsoft.googlecommon.common.models.V2.TextItem;
 import com.liskovsoft.youtubeapi.common.helpers.AppClient;
+import com.liskovsoft.youtubeapi.videoinfo.RequestCountry;
 import com.liskovsoft.youtubeapi.videoinfo.models.formats.AdaptiveVideoFormat;
 import com.liskovsoft.youtubeapi.videoinfo.models.formats.RegularVideoFormat;
 
@@ -132,12 +133,33 @@ public class VideoInfo {
     @JsonPath("$.endscreen.endscreenRenderer.startMs")
     private String mEndScreenStartMs;
 
+    /**
+     * The countries the video plays in: WEB's answer has them, a refused one too (fixgeo 2026-12-17: only "AU" for 21ex9zU6iWg, 249
+     * for one that plays everywhere). Not translated, unlike the reason (see #isRegionBlocked).
+     */
+    @JsonPath("$.microformat.playerMicroformatRenderer.availableCountries[*]")
+    private List<String> mAvailableCountries;
+
+    /**
+     * Has the country YouTube placed the request in (see RequestCountry): only in the answer to a request sent without visitor data
+     */
+    @JsonPath("$.responseContext.visitorData")
+    private String mResponseVisitorData;
+
+    /**
+     * The visitor data the request was sent with (see #setRequestVisitorData), null for none
+     */
+    private String mRequestVisitorData;
+
     // Values used in tracking actions
     private String mEventId;
     private String mVisitorMonitoringData;
     private String mOfParam;
 
     private long mStartTimeMs;
+    @Nullable
+    private String mLiveHeadFailure;
+    private boolean mIsLiveHeadProbed;
     private int mStartSegmentNum;
     private long mStartSegmentTimeUs = -1;
     private int mSegmentDurationUs;
@@ -303,6 +325,31 @@ public class VideoInfo {
     }
 
     /**
+     * Not played in the country the request came from: the countries it plays in are listed, and the request's isn't one of them (see
+     * RequestCountry). Found by fields that aren't translated, unlike the reasons, which differ by client too (21ex9zU6iWg: "The
+     * uploader has not made this video available in your country" on TV, IOS and ANDROID_VR, "Video unavailable" on WEB, the one
+     * with the list). False when either isn't known.
+     */
+    public boolean isRegionBlocked() {
+        if (mAvailableCountries == null || mAvailableCountries.isEmpty()) {
+            return false;
+        }
+
+        String country = RequestCountry.of(mResponseVisitorData != null ? mResponseVisitorData : mRequestVisitorData);
+
+        return country != null && !mAvailableCountries.contains(country);
+    }
+
+    /**
+     * The visitor data the request was sent with: its answer then has none of its own, and the app's always sends one (fixgeo
+     * 2026-12-17: WEB's answer had no responseContext.visitorData with one sent in the context, the header, or both). It's YouTube's,
+     * made for the device's country when the app got it (see AppService#getVisitorData).
+     */
+    public void setRequestVisitorData(@Nullable String visitorData) {
+        mRequestVisitorData = visitorData;
+    }
+
+    /**
      * Removed or hidden by the user
      */
     public boolean isVisibilityRestricted() {
@@ -442,6 +489,29 @@ public class VideoInfo {
 
     public long getStartTimeMs() {
         return mStartTimeMs;
+    }
+
+    /**
+     * Of a live stream with no start time, whose head no probe told because its server didn't answer in time (see
+     * VideoInfoServiceBase#getDashInfo): why, with the server, e.g. "timed out (rr5---sn-4g5e6nzl.googlevideo.com)". Null otherwise.
+     * Its formats aren't played without a head, and the app took that for a client with nothing to play (VCKH1W13 #1, Z16EV9TS #1).
+     */
+    @Nullable
+    public String getLiveHeadFailure() {
+        return mLiveHeadFailure;
+    }
+
+    /**
+     * The probe that failed (see getLiveHeadFailure) was made in this fetch: false for one left out because its server had just
+     * timed out before (see LiveHeadProbe#SABR_HEAD_SKIP_MS)
+     */
+    public boolean isLiveHeadProbed() {
+        return mIsLiveHeadProbed;
+    }
+
+    public void setLiveHeadFailure(@Nullable String failure, boolean isProbed) {
+        mLiveHeadFailure = failure;
+        mIsLiveHeadProbed = isProbed;
     }
 
     public int getStartSegmentNum() {

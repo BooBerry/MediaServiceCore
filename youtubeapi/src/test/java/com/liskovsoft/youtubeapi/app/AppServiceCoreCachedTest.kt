@@ -424,7 +424,55 @@ class AppServiceCoreCachedTest {
     }
 
     /**
-     * Its preprocess ahead failed: the swap loads it the usual way, and nothing stands in for it again
+     * Its preprocess ahead ended with nothing (e.g. its download failed): the swap would preprocess it again under the fetches' lock,
+     * which a start waits for. The stand-in goes on, no swap asked for, and it's preprocessed again in the background 10 min later.
+     */
+    @Test
+    fun aPreprocessAheadThatEndedWithNothingIsRunAgainLater() {
+        core.timestamps[PLAYER_A] = daysAgo(1)
+        core.preprocessed += PLAYER_A
+        core.getPlayerDataExtractor(AppClient.TV)
+        core.ageAppInfo(HOURS_10_5)
+        core.youTubePlayerUrl = PLAYER_B
+        core.aheadFails += PLAYER_B
+        val standIn = core.getPlayerDataExtractor(AppClient.TV)
+        core.runBackground()
+
+        assertEquals(0, core.refreshRequests)
+        assertFalse(core.isPlayerDataToRefresh())
+        assertSame(standIn, core.getPlayerDataExtractor(AppClient.TV))
+        // Not again at once
+        assertEquals(emptyList<Runnable>(), core.background)
+
+        core.ageStandInFailure(MINUTES_11)
+        core.aheadFails -= PLAYER_B
+        FetchStages.open(VIDEO_ID)
+        assertSame(standIn, core.getPlayerDataExtractor(AppClient.TV))
+        FetchStages.close()
+
+        assertEquals(listOf(String.format(Locale.US, AppServiceCoreCached.STAND_IN_RETRY, 2, AppServiceCoreCached.STAND_IN_AHEAD_TRIES)),
+                takeStandIns())
+        assertEquals(1, core.background.size)
+
+        // One at a time: the calls meanwhile start no other
+        assertSame(standIn, core.getPlayerDataExtractor(AppClient.TV))
+        assertEquals(1, core.background.size)
+
+        core.runBackground()
+
+        assertEquals(listOf(PLAYER_B, PLAYER_B), core.preprocessedAhead)
+        assertEquals(1, core.refreshRequests)
+        assertTrue(core.isPlayerDataToRefresh())
+
+        core.refreshPlayerData(AppClient.TV)
+
+        assertEquals(listOf(PLAYER_A, PLAYER_B), core.loaded)
+        assertEquals(PLAYER_B, core.getPlayerDataExtractor(AppClient.TV).playerUrl)
+    }
+
+    /**
+     * Its preprocess ahead ended with nothing every time: the swap loads it the usual way, as before, and nothing stands in for it
+     * again. The stage says why none does.
      */
     @Test
     fun aPlayerIsStoodInForOnce() {
@@ -433,12 +481,63 @@ class AppServiceCoreCachedTest {
         core.getPlayerDataExtractor(AppClient.TV)
         core.ageAppInfo(HOURS_10_5)
         core.youTubePlayerUrl = PLAYER_B
+        core.aheadFails += PLAYER_B
         core.getPlayerDataExtractor(AppClient.TV)
         core.runBackground()
 
+        for (i in 2..AppServiceCoreCached.STAND_IN_AHEAD_TRIES) {
+            assertEquals(0, core.refreshRequests)
+            core.ageStandInFailure(MINUTES_11)
+            core.getPlayerDataExtractor(AppClient.TV)
+            core.runBackground()
+        }
+
+        assertEquals(1, core.refreshRequests)
+        assertEquals(AppServiceCoreCached.STAND_IN_AHEAD_TRIES, core.preprocessedAhead.size)
+
+        FetchStages.open(VIDEO_ID)
         core.refreshPlayerData(AppClient.TV)
+        FetchStages.close()
 
         assertEquals(listOf(PLAYER_A, PLAYER_B), core.loaded)
+        assertEquals(emptyList<Runnable>(), core.background)
+        assertEquals(listOf(AppServiceCoreCached.STAND_IN_NONE_USED), takeStandIns())
+    }
+
+    /**
+     * The player in use is a fallback for one that failed: it doesn't stand in for the next new one, and the stage says so. FQDZE97J
+     * 12-10 20:39:57: a new TV player preprocessed 9.25 s inside an open, with nothing to tell why none stood in.
+     */
+    @Test
+    fun aFailedPlayerOnRecordSaysWhyNoneStandsIn() {
+        core.timestamps[PLAYER_A] = daysAgo(1)
+        core.preprocessed += PLAYER_A
+        core.getPlayerDataExtractor(AppClient.TV)
+        core.ageAppInfo(HOURS_10_5)
+        core.youTubePlayerUrl = PLAYER_B
+        core.invalid += PLAYER_B
+        core.aheadFails += PLAYER_B
+        core.getPlayerDataExtractor(AppClient.TV)
+        core.runBackground()
+
+        for (i in 2..AppServiceCoreCached.STAND_IN_AHEAD_TRIES) {
+            core.ageStandInFailure(MINUTES_11)
+            core.getPlayerDataExtractor(AppClient.TV)
+            core.runBackground()
+        }
+
+        // The swap: it doesn't work, and the one before goes on as its fallback
+        core.refreshPlayerData(AppClient.TV)
+        assertEquals(PLAYER_B, MediaServiceData.instance().failedAppInfo.playerUrl)
+
+        core.ageAppInfo(HOURS_10_5)
+        core.youTubePlayerUrl = PLAYER_C
+
+        FetchStages.open(VIDEO_ID)
+        assertEquals(PLAYER_C, core.getPlayerDataExtractor(AppClient.TV).playerUrl)
+        FetchStages.close()
+
+        assertEquals(listOf(AppServiceCoreCached.STAND_IN_NONE_FAILED), takeStandIns())
         assertEquals(emptyList<Runnable>(), core.background)
     }
 
@@ -529,18 +628,103 @@ class AppServiceCoreCachedTest {
     }
 
     /**
-     * The web player has no preprocess ahead: it's loaded at once, as before
+     * KWBGDHPX 12-15 09:23:40: a reload's VISIONOS attempt waited 33.4 s for a new web player, 28.6 s of it its preprocess. The web
+     * player loaded goes on, as the TV one does, while the new one is preprocessed in the background, till the swap.
      */
     @Test
-    fun theWebPlayerHasNoStandIn() {
+    fun theLoadedWebPlayerStandsInWhileANewOneIsPreprocessed() {
+        core.timestamps[PLAYER_A] = daysAgo(2)
+        core.preprocessed += PLAYER_A
+        core.getPlayerDataExtractor(AppClient.WEB)
+        core.ageAppInfo(HOURS_10_5)
+        core.youTubePlayerUrl = PLAYER_B
+
+        FetchStages.open(VIDEO_ID)
+        val standIn = core.getPlayerDataExtractor(AppClient.WEB)
+        FetchStages.close()
+
+        assertEquals(PLAYER_A, standIn.playerUrl)
+        assertEquals(listOf("${AppServiceCoreCached.STAND_IN_LOADED}, 2 days old"), takeStandIns())
+        assertEquals(listOf(PLAYER_A), core.loaded)
+        assertSame(standIn, core.getPlayerDataExtractor(AppClient.WEB_DUMMY))
+
+        core.runBackground()
+
+        assertEquals(listOf(PLAYER_B), core.preprocessedAhead)
+        assertEquals(1, core.refreshRequests)
+        assertTrue(core.isPlayerDataToRefresh())
+        assertSame(standIn, core.getPlayerDataExtractor(AppClient.WEB))
+
+        core.refreshPlayerData(AppClient.WEB)
+
+        assertEquals(listOf(PLAYER_A, PLAYER_B), core.loaded)
+        assertEquals(PLAYER_B, core.getPlayerDataExtractor(AppClient.WEB).playerUrl)
+        assertFalse(core.isPlayerDataToRefresh())
+    }
+
+    /**
+     * The web player's stand-in is its own: the TV player of the same new url is loaded as before, with its own (none here, the run's
+     * first TV player)
+     */
+    @Test
+    fun theWebPlayersStandInIsNotTheTvPlayers() {
         core.timestamps[PLAYER_A] = daysAgo(1)
         core.preprocessed += PLAYER_A
         core.getPlayerDataExtractor(AppClient.WEB)
         core.ageAppInfo(HOURS_10_5)
         core.youTubePlayerUrl = PLAYER_B
 
+        assertEquals(PLAYER_A, core.getPlayerDataExtractor(AppClient.WEB).playerUrl)
+        assertEquals(PLAYER_B, core.getPlayerDataExtractor(AppClient.TV).playerUrl)
+        assertEquals(PLAYER_A, core.getPlayerDataExtractor(AppClient.WEB).playerUrl)
+        assertEquals(listOf(PLAYER_A, PLAYER_B), core.loaded)
+    }
+
+    /**
+     * A client tried first that's a TV one: the swap loads the web player stood in for all the same
+     */
+    @Test
+    fun theSwapLoadsTheWebPlayerForATvClientFirst() {
+        core.timestamps[PLAYER_A] = daysAgo(1)
+        core.preprocessed += PLAYER_A
+        core.getPlayerDataExtractor(AppClient.WEB)
+        core.ageAppInfo(HOURS_10_5)
+        core.youTubePlayerUrl = PLAYER_B
+        core.getPlayerDataExtractor(AppClient.WEB)
+        core.runBackground()
+
+        core.refreshPlayerData(AppClient.TV)
+
+        // The web player's, then the TV client's own
+        assertEquals(listOf(PLAYER_A, PLAYER_B, PLAYER_B), core.loaded)
         assertEquals(PLAYER_B, core.getPlayerDataExtractor(AppClient.WEB).playerUrl)
-        assertEquals(emptyList<Runnable>(), core.background)
+        assertEquals(listOf(PLAYER_A, PLAYER_B, PLAYER_B), core.loaded)
+    }
+
+    /**
+     * The last web player that worked, kept on disk with its solvers preprocessed, stands in at the first of the run
+     */
+    @Test
+    fun theLastWorkingWebPlayerStandsInAtTheFirstOfTheRun() {
+        core.lastWorkingWebPlayerUrl = PLAYER_A
+        core.timestamps[PLAYER_A] = daysAgo(1)
+        core.preprocessed += PLAYER_A
+        core.youTubePlayerUrl = PLAYER_B
+
+        FetchStages.open(VIDEO_ID)
+        val standIn = core.getPlayerDataExtractor(AppClient.WEB)
+        FetchStages.close()
+
+        assertEquals(PLAYER_A, standIn.playerUrl)
+        assertEquals(listOf("${AppServiceCoreCached.STAND_IN_LAST_WORKING}, 1 days old"), takeStandIns())
+        assertEquals(listOf(PLAYER_A), core.loaded)
+        // The new one's preprocess, started in the background
+        assertEquals(1, core.background.size)
+
+        core.runBackground()
+        core.refreshPlayerData(AppClient.WEB)
+
+        assertEquals(listOf(PLAYER_A, PLAYER_B), core.loaded)
     }
 
     @Test
@@ -626,8 +810,14 @@ class AppServiceCoreCachedTest {
          * The players whose n-function is there to load without a preprocess
          */
         val preprocessed: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        /**
+         * The players whose preprocess ahead ends with nothing (e.g. their download fails)
+         */
+        val aheadFails: MutableSet<String> = ConcurrentHashMap.newKeySet()
         @Volatile
         var lastWorkingTclPlayerUrl: String? = null
+        @Volatile
+        var lastWorkingWebPlayerUrl: String? = null
         /**
          * Started in the background, run by the test
          */
@@ -647,8 +837,12 @@ class AppServiceCoreCachedTest {
             }
         }
 
-        public override fun preprocessPlayerAhead(playerUrl: String) {
+        public override fun preprocessPlayerAhead(isTcl: Boolean, playerUrl: String) {
             preprocessedAhead += playerUrl
+
+            if (playerUrl !in aheadFails) {
+                preprocessed += playerUrl
+            }
         }
 
         public override fun newPlayerDataExtractor(client: AppClient?, playerUrl: String): PlayerDataExtractor {
@@ -668,9 +862,9 @@ class AppServiceCoreCachedTest {
                 .also { extractors[playerUrl] = it }
         }
 
-        public override fun isPlayerPreprocessed(playerUrl: String): Boolean = playerUrl in preprocessed
+        public override fun isPlayerPreprocessed(isTcl: Boolean, playerUrl: String): Boolean = playerUrl in preprocessed
 
-        public override fun getLastTclPlayerUrl(): String? = lastWorkingTclPlayerUrl
+        public override fun getLastPlayerUrl(isTcl: Boolean): String? = if (isTcl) lastWorkingTclPlayerUrl else lastWorkingWebPlayerUrl
 
         public override fun runInBackground(task: Runnable) {
             background += task
@@ -696,6 +890,17 @@ class AppServiceCoreCachedTest {
             val sinceMs = holder.javaClass.getDeclaredField("sinceMs").apply { isAccessible = true }
 
             sinceMs.setLong(holder, sinceMs.getLong(holder) - ageMs)
+        }
+
+        /**
+         * The preprocess ahead of the TV player stood in for ended with nothing so that long ago (see
+         * AppServiceCoreCached#onStandInPreprocessed)
+         */
+        fun ageStandInFailure(ageMs: Long) {
+            val standIn = AppServiceCoreCached::class.java.getDeclaredField("mTclStandIn").apply { isAccessible = true }.get(this)
+            val failedMs = standIn.javaClass.getDeclaredField("aheadFailedMs").apply { isAccessible = true }
+
+            failedMs.setLong(standIn, failedMs.getLong(standIn) - ageMs)
         }
 
         /**
@@ -743,6 +948,7 @@ class AppServiceCoreCachedTest {
         const val DAY = 24 * 60 * 60 * 1_000L
         const val PLAYER_A = "https://www.youtube.com/s/player/aaaaaaaa/tv-player-ias.vflset/tv-player-ias.js"
         const val PLAYER_B = "https://www.youtube.com/s/player/bbbbbbbb/tv-player-ias.vflset/tv-player-ias.js"
+        const val PLAYER_C = "https://www.youtube.com/s/player/cccccccc/tv-player-ias.vflset/tv-player-ias.js"
         const val HOUR = 60 * 60 * 1_000L
         const val HOURS_8_5 = 8 * HOUR + HOUR / 2
         const val HOURS_9_5 = 9 * HOUR + HOUR / 2

@@ -3,6 +3,7 @@ package com.liskovsoft.youtubeapi.videoinfo.V2;
 import androidx.annotation.Nullable;
 
 import com.liskovsoft.googlecommon.common.helpers.ConnectionErrors;
+import com.liskovsoft.youtubeapi.service.internal.FormatInfoWrapper;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -36,6 +37,7 @@ public final class ClientAttempts {
      */
     static final String MEMBERS = "members";
     static final String AGE_GATED = "age_gated";
+    static final String REGION_BLOCKED = "region_blocked";
     /**
      * Of the reason in an attempt's description (see Attempt#describe)
      */
@@ -102,13 +104,19 @@ public final class ClientAttempts {
          * the reason, and that a bot check with the same status (LOGIN_REQUIRED) doesn't have.
          */
         public final boolean ageGated;
+        /**
+         * Of an unplayable one: not played in the country the request came from (see VideoInfo#isRegionBlocked). Found by fields that
+         * aren't translated, unlike the reason. A video may be both this and age gated (21ex9zU6iWg).
+         */
+        public final boolean regionBlocked;
 
         private Attempt(String client, String result, @Nullable String status, @Nullable String reason, @Nullable String error) {
-            this(client, result, status, reason, error, false, null, null, false);
+            this(client, result, status, reason, error, false, null, null, false, false);
         }
 
         private Attempt(String client, String result, @Nullable String status, @Nullable String reason, @Nullable String error,
-                        boolean members, @Nullable String cause, @Nullable String connectionError, boolean ageGated) {
+                        boolean members, @Nullable String cause, @Nullable String connectionError, boolean ageGated,
+                        boolean regionBlocked) {
             this.client = client;
             this.result = result;
             this.status = status;
@@ -118,6 +126,7 @@ public final class ClientAttempts {
             this.cause = cause;
             this.connectionError = connectionError;
             this.ageGated = ageGated;
+            this.regionBlocked = regionBlocked;
         }
 
         /**
@@ -140,6 +149,7 @@ public final class ClientAttempts {
             text = cause != null ? text + " " + cause : text;
             text = members ? text + " " + MEMBERS : text;
             text = ageGated ? text + " " + AGE_GATED : text;
+            text = regionBlocked ? text + " " + REGION_BLOCKED : text;
             String shortReason = shortReason(reason);
 
             return shortReason != null ? text + ": " + shortReason : text;
@@ -189,7 +199,15 @@ public final class ClientAttempts {
          */
         public static Attempt unplayable(String client, @Nullable String status, @Nullable String reason, boolean members,
                                          @Nullable String cause, boolean ageGated) {
-            return new Attempt(client, RESULT_UNPLAYABLE, status, reason, null, members, cause, null, ageGated);
+            return unplayable(client, status, reason, members, cause, ageGated, false);
+        }
+
+        /**
+         * @param regionBlocked not played in the request's country (see #regionBlocked)
+         */
+        public static Attempt unplayable(String client, @Nullable String status, @Nullable String reason, boolean members,
+                                         @Nullable String cause, boolean ageGated, boolean regionBlocked) {
+            return new Attempt(client, RESULT_UNPLAYABLE, status, reason, null, members, cause, null, ageGated, regionBlocked);
         }
 
         public static Attempt noLiveManifest(String client) {
@@ -206,7 +224,7 @@ public final class ClientAttempts {
          */
         public static Attempt exception(String client, Throwable error) {
             return new Attempt(client, RESULT_EXCEPTION, null, null, error.getClass().getSimpleName() + ": " + error.getMessage(), false,
-                    null, ConnectionErrors.describe(error), false);
+                    null, ConnectionErrors.describe(error), false, false);
         }
     }
 
@@ -223,22 +241,34 @@ public final class ClientAttempts {
     /**
      * The formats of the video are fetched again: the attempts of the previous fetch are dropped
      */
-    public static synchronized void clear(String videoId) {
+    public static void clear(String videoId) {
         if (videoId == null) {
             return;
         }
 
+        // Not by a fetch another one went on beside: as record
+        FormatInfoWrapper.writeUnlessSuperseded(() -> remove(videoId));
+    }
+
+    private static synchronized void remove(String videoId) {
         sAttempts.remove(videoId);
     }
 
     /**
      * Past {@link #MAX_ATTEMPTS} for the video, it isn't kept
      */
-    public static synchronized void record(String videoId, Attempt attempt) {
+    public static void record(String videoId, Attempt attempt) {
         if (videoId == null || attempt == null) {
             return;
         }
 
+        // Not of a fetch another one went on beside (see FormatInfoWrapper#takeLock): its requests are cancelled, and the video's
+        // attempts are the ones of the fetch somebody waits for, which may be the same video's. Asked and added as one step (see
+        // FormatInfoWrapper#writeUnlessSuperseded), that lock taken first.
+        FormatInfoWrapper.writeUnlessSuperseded(() -> add(videoId, attempt));
+    }
+
+    private static synchronized void add(String videoId, Attempt attempt) {
         List<Attempt> attempts = sAttempts.get(videoId);
 
         if (attempts == null) {

@@ -43,6 +43,7 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
     private boolean mIsLiveContent;
     private boolean mIsLiveDvrDisabled;
     private boolean mIsLowLatencyLiveStream;
+    private String mLiveLatencyClass;
     private boolean mIsStreamSeekable;
     private List<MediaFormat> mAdaptiveFormats;
     private List<MediaFormat> mUrlFormats;
@@ -63,6 +64,11 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
     private String mStartTimestamp;
     private String mUploadDate;
     private long mStartTimeMs;
+    /**
+     * See MediaItemFormatInfo#getLiveHeadFailure, #isLiveHeadProbed
+     */
+    private String mLiveHeadFailure;
+    private boolean mIsLiveHeadProbed;
     private int mStartSegmentNum;
     private long mStartSegmentTimeUs = -1;
     private int mSegmentDurationUs;
@@ -139,6 +145,7 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
             formatInfo.mIsLiveContent = videoDetails.isLiveContent();
             formatInfo.mIsLiveDvrDisabled = videoDetails.isLiveDvrDisabled();
             formatInfo.mIsLowLatencyLiveStream = videoDetails.isLowLatencyLiveStream();
+            formatInfo.mLiveLatencyClass = videoDetails.isLive() ? videoDetails.getLatencyClass() : null;
         }
 
         formatInfo.mDashManifestUrl = videoInfo.getDashManifestUrl();
@@ -158,6 +165,8 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
         formatInfo.mStartTimestamp = videoInfo.getStartTimestamp();
         formatInfo.mUploadDate = videoInfo.getUploadDate();
         formatInfo.mStartTimeMs = videoInfo.getStartTimeMs();
+        formatInfo.mLiveHeadFailure = videoInfo.getLiveHeadFailure();
+        formatInfo.mIsLiveHeadProbed = videoInfo.isLiveHeadProbed();
         formatInfo.mStartSegmentNum = videoInfo.getStartSegmentNum();
         formatInfo.mStartSegmentTimeUs = videoInfo.getStartSegmentTimeUs();
         formatInfo.mSegmentDurationUs = videoInfo.getSegmentDurationUs();
@@ -259,6 +268,11 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
     
     public boolean isLowLatencyStream() {
         return mIsLowLatencyLiveStream;
+    }
+
+    @Override
+    public String getLiveLatencyClass() {
+        return mLiveLatencyClass;
     }
 
     @Override
@@ -437,6 +451,16 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
     @Override
     public long getStartTimeMs() {
         return mStartTimeMs;
+    }
+
+    @Override
+    public String getLiveHeadFailure() {
+        return mLiveHeadFailure;
+    }
+
+    @Override
+    public boolean isLiveHeadProbed() {
+        return mIsLiveHeadProbed;
     }
 
     @Override

@@ -547,6 +547,81 @@ public class FetchStagesTest {
         });
     }
 
+    /**
+     * 3ZDV41CQ: "fetch StJS0XYqiCM, abandoned, 5046 ms in" held the lock 22 s and didn't say in what. The stages still going of a
+     * fetch, outer to inner, and how long the innermost has run, asked from another thread.
+     */
+    @Test
+    public void aFetchSaysTheStagesItIsIn() throws Exception {
+        FetchStages.open("video");
+        Object fetch = FetchStages.current();
+        FetchStages.Span attempt = FetchStages.begin("TV attempt");
+        mNow.addAndGet(60);
+        FetchStages.time("poToken", "TV", () -> mNow.addAndGet(600));
+        FetchStages.Span request = FetchStages.begin("request");
+        mNow.addAndGet(4_980);
+
+        String[] told = new String[1];
+        Thread other = new Thread(() -> told[0] = FetchStages.describeOpen(fetch));
+        other.start();
+        other.join(5_000);
+
+        assertEquals("TV attempt > request, 4980 ms", told[0]);
+
+        request.end(null);
+        attempt.end("ok");
+
+        // Between two stages: none to tell
+        assertNull(FetchStages.describeOpen(fetch));
+
+        FetchStages.close();
+    }
+
+    /**
+     * What a stage told of itself while it runs (e.g. why a player is loaded) is told with it
+     */
+    @Test
+    public void aStageStillGoingIsToldWithItsDetail() {
+        FetchStages.open("video");
+        FetchStages.begin("player JS");
+        FetchStages.Span load = FetchStages.begin("player JS load");
+        load.describe("new player");
+        FetchStages.begin("player preprocess");
+        mNow.addAndGet(9_120);
+
+        assertEquals("player JS > player JS load (new player) > player preprocess, 9120 ms",
+                FetchStages.describeOpen(FetchStages.current()));
+
+        FetchStages.close();
+    }
+
+    /**
+     * Another fetch's stages (e.g. the same video's, on another thread) aren't this one's, and no fetch has none
+     */
+    @Test
+    public void aFetchTellsItsOwnStagesOnly() throws Exception {
+        Object[] other = new Object[1];
+        Thread thread = new Thread(() -> {
+            FetchStages.open("video");
+            other[0] = FetchStages.current();
+            FetchStages.begin("sign-in");
+        });
+        thread.start();
+        thread.join(5_000);
+
+        FetchStages.open("video");
+        FetchStages.begin("TV attempt");
+        mNow.addAndGet(30);
+
+        assertEquals("TV attempt, 30 ms", FetchStages.describeOpen(FetchStages.current()));
+        assertEquals("sign-in, 30 ms", FetchStages.describeOpen(other[0]));
+        assertNull(FetchStages.describeOpen(null));
+
+        FetchStages.close();
+
+        assertNull(FetchStages.current());
+    }
+
     @Test
     public void aWarmUpStepTellsItsFirstStagesOnly() {
         FetchStages.runWarmUp(() -> {

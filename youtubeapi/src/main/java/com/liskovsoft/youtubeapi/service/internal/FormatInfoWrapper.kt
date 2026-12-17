@@ -57,9 +57,11 @@ internal object FormatInfoWrapper {
             ClientAttempts.recordException(videoId, INNERTUBE_CLIENT) {
                 getFormatInfoInnertube(videoId, clickTrackingParams)
             }.also {
-                mInnertubeResult.isUnplayable = it?.isUnplayable ?: true
-                mInnertubeResult.client = it?.clientInfo as? AppClient
-                persistFormatInfoType(it)
+                unlessSuperseded {
+                    mInnertubeResult.isUnplayable = it?.isUnplayable ?: true
+                    mInnertubeResult.client = it?.clientInfo as? AppClient
+                    persistFormatInfoType(it)
+                }
 
                 if (!isCached) {
                     ClientAttempts.record(videoId, toAttempt(it))
@@ -68,7 +70,11 @@ internal object FormatInfoWrapper {
         }
     private val mLegacyProvider: (String, String?) -> MediaItemFormatInfo? =
         { videoId, clickTrackingParams -> getFormatInfoLegacy(videoId, clickTrackingParams) }
-    private val lock = Any()
+    /**
+     * Of the fetches' lock: who holds it is mLockOwner, set under this monitor, which a wait for the lock lets go (see takeLock)
+     */
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+    private val lock = Object()
     /**
      * The steps of the warm-up (see warmUp), as a fetch's stages that wait for them say (see warmUpDetail)
      */
@@ -142,9 +148,60 @@ internal object FormatInfoWrapper {
     @Volatile
     private var mLockHolderScope: RequestScope? = null
     /**
+     * Of the holder's stages (see FetchStages#current), null for none: what it's at, told of one nobody waits for (see getLockHolder)
+     */
+    @Volatile
+    private var mLockHolderStages: Any? = null
+    /**
      * Of the holder's fields (see setLockHolder), apart from the fetches' lock: a fetch that waits for that one reads them
      */
     private val mHolderLock = Any()
+    /**
+     * Who holds the fetches' lock, null for nobody. Under the lock's monitor.
+     */
+    private var mLockOwner: LockOwner? = null
+    /**
+     * Of this thread: the lock it took last and still has, or had till another fetch went on beside it (see isSuperseded)
+     */
+    private val mThreadOwner = ThreadLocal<LockOwner?>()
+    /**
+     * A fetch waits this long for a holder nobody waits for any more (its task was cancelled) to end by itself, as a cancelled one
+     * mostly does within ms, its requests cancelled with it. Then it goes on beside it (see takeLock).
+     */
+    private const val ABANDONED_WAIT_MS = 1_000L
+    /**
+     * A wait for the lock looks at its holder again this often: the cancel of a holder's task tells nobody
+     */
+    private const val LOCK_POLL_MS = 50L
+    /**
+     * In the detail of the lock wait of a fetch that went on beside the holder (see takeLock), with how long it waited first: e.g.
+     * "fetch abc123, abandoned, 9140 ms in, at TV attempt > request, 9020 ms, not waited for past 1000 ms"
+     */
+    const val LOCK_NOT_WAITED_FOR = "not waited for"
+
+    /**
+     * A holder of the fetches' lock (see takeLock)
+     *
+     * @param holder its name, e.g. "fetch abc123" (see the LOCK_ constants)
+     * @param scope of the task it runs in, null for none: cancelled, nobody waits for what it fetches
+     * @param outer what this thread held when it took it, null for nothing: the lock is reentrant
+     */
+    internal class LockOwner(val holder: String, val takenMs: Long, val scope: RequestScope?, val thread: Thread, val outer: LockOwner?) {
+        /**
+         * Another fetch went on beside it: the lock isn't its any more (see takeLock). Set under the lock's monitor.
+         */
+        @Volatile
+        var isSuperseded = false
+        /**
+         * The holder it went on beside, as its lock wait tells it (see LOCK_NOT_WAITED_FOR), null when it waited for the lock
+         */
+        var wentBeside: String? = null
+        /**
+         * Of its stages (see FetchStages#current), null for none yet
+         */
+        @Volatile
+        var stages: Any? = null
+    }
     /**
      * After a fetch, the poToken that expires soon is made again this much later: its WebView runs on the main thread, so it's made
      * once the video plays, not while it starts (see refreshPoTokenLater)
@@ -185,11 +242,13 @@ internal object FormatInfoWrapper {
         val scope = RequestScope.current()
         // Its wait for another video's fetch (see yieldLock), over once it has the lock or ends
         var yieldLater: Disposable? = null
+        // Its hold of the lock, once it has it
+        var lockOwner: LockOwner? = null
 
         try {
             val lockWait = FetchStages.begin("lock wait")
             // Another fetch, the next video's prefetch or the player data's refresh (the warm-up doesn't hold the lock). Read before the
-            // wait: it's let go after.
+            // wait: it's let go after. One nobody waits for any more says what it's at.
             val holder = getLockHolder()
             // Told before the wait too: a start left inside it says what it waited for (97Z1YWD3 start 42 and WVE7ZKDD's two at
             // 22:18:28/33 gave up in a "lock wait, still going" that named nothing)
@@ -201,14 +260,18 @@ internal object FormatInfoWrapper {
             yieldLock(videoId)
             yieldLater = RxHelper.runAsync({ yieldLock(videoId, true) }, getYieldDelayMs(videoId))
 
-            return withLock("$LOCK_FETCH $videoId") {
+            // A holder nobody waits for any more isn't waited for long (see takeLock)
+            return withLock("$LOCK_FETCH $videoId", canGoBeside = true) { owner ->
+                lockOwner = owner
                 yieldLater?.dispose()
+                // Gone on beside the holder: the wait says so, and what the holder was at then
+                val waitedFor = owner.wentBeside ?: holder
 
                 // Its own prefetch's: what it did meanwhile is the wait's (see FetchStages#runPrefetch)
                 if (isPrefetchOf(holder, videoId))
-                    lockWait.endAfterPrefetch(holder)
+                    lockWait.endAfterPrefetch(waitedFor)
                 else
-                    lockWait.end(holder)
+                    lockWait.end(waitedFor)
 
                 // Nobody waits for them any more: not fetched, the lock goes to the next fetch at once. A video opened as the app started
                 // waited behind "fetch -MFigmQupa8, 23444 ms in", a video no start was recorded for (CGHFJ3BZ).
@@ -221,7 +284,11 @@ internal object FormatInfoWrapper {
             yieldLater?.dispose()
             fetch.end(null)
             FetchStages.close()
-            ReloadPlaybackGate.reset(videoId)
+
+            // Not by a fetch another one went on beside (see takeLock): the video's token may be that one's to send
+            if (lockOwner?.isSuperseded != true)
+                ReloadPlaybackGate.reset(videoId)
+
             refreshPoTokenLater()
             refreshPlayerDataLater()
         }
@@ -250,10 +317,15 @@ internal object FormatInfoWrapper {
             val playing = getFetchState()
 
             try {
-                FetchStages.runPrefetch(videoId) { mCache.prefetch(videoId) { selectPlaybackFormatInfo(videoId, null) } }
-                mPrefetchedState = getFetchState()
+                FetchStages.runPrefetch(videoId) {
+                    // Its stages are timed from here: what it's at, should nobody wait for it any more (see getLockHolder)
+                    noteHolderStages()
+                    mCache.prefetch(videoId, { write -> writeUnlessSuperseded(write) }) { selectPlaybackFormatInfo(videoId, null) }
+                }
+                unlessSuperseded { mPrefetchedState = getFetchState() }
             } finally {
-                setFetchState(playing)
+                // Not over what a fetch that went on beside it left for its video (see takeLock)
+                unlessSuperseded { setFetchState(playing) }
             }
         }
     }
@@ -387,44 +459,231 @@ internal object FormatInfoWrapper {
     }
 
     /**
-     * The holder's name, when it took the lock and its task's scope, as one: a fetch that waits reads them together (see yieldLock)
+     * The holder's name, when it took the lock, its task's scope and its stages, as one: a fetch that waits reads them together (see
+     * yieldLock)
      */
-    private fun setLockHolder(holder: String?, takenMs: Long, scope: RequestScope?) = synchronized(mHolderLock) {
+    private fun setLockHolder(holder: String?, takenMs: Long, scope: RequestScope?, stages: Any?) = synchronized(mHolderLock) {
         mLockHolder = holder
         mLockTakenMs = takenMs
         mLockHolderScope = scope
+        mLockHolderStages = stages
+    }
+
+    /**
+     * The lock's holder, told to a fetch that waits for it (see setLockHolder): null for nobody
+     */
+    private fun tellLockOwner(owner: LockOwner?) {
+        setLockHolder(owner?.holder, owner?.takenMs ?: -1, owner?.scope, owner?.stages)
+    }
+
+    /**
+     * The stages timed on this thread from now are the ones of its hold of the lock: of a prefetch, whose stages begin after it took
+     * the lock (see FetchStages#runPrefetch, getLockHolder)
+     */
+    private fun noteHolderStages() {
+        val owner = mThreadOwner.get() ?: return
+        owner.stages = FetchStages.current()
+
+        synchronized(lock) {
+            if (mLockOwner === owner) {
+                tellLockOwner(owner)
+            }
+        }
     }
 
     /**
      * Holding the fetches' lock, named for a fetch that waits for it (see getLockHolder)
      *
      * @param holder e.g. "fetch abc123" (see the LOCK_ constants)
+     * @param canGoBeside see takeLock
      */
-    private inline fun <T> withLock(holder: String, block: () -> T): T = synchronized(lock) {
-        // It's reentrant: the outer holder's again after
-        val outerHolder = mLockHolder
-        val outerTakenMs = mLockTakenMs
-        val outerScope = mLockHolderScope
-        setLockHolder(holder, SystemClock.elapsedRealtime(), RequestScope.current())
+    private inline fun <T> withLock(holder: String, canGoBeside: Boolean = false, block: (LockOwner) -> T): T {
+        val owner = takeLock(holder, canGoBeside)
 
         try {
-            block()
+            return block(owner)
         } finally {
-            setLockHolder(outerHolder, outerTakenMs, outerScope)
+            releaseLock(owner)
+        }
+    }
+
+    /**
+     * Takes the fetches' lock, waiting for its holder to let it go. It's reentrant.<br/>
+     * A holder nobody waits for any more (its task was cancelled, e.g. the video was left: see getLockHolder) is waited for
+     * ABANDONED_WAIT_MS at most, by a fetch (canGoBeside): its requests were cancelled with its task (see RequestScope#cancel) and it
+     * mostly ends within ms, but one stuck in what a cancel doesn't reach (a name's lookup, another thread's work it waits for, a
+     * player's preprocess) held the lock for as long, the click behind it waiting. 3ZDV41CQ: two opens of 20.7 s, 13.5 s and 17.1 s of
+     * them behind "fetch …, abandoned", each such fetch about 22 s in all; KWBGDHPX 12-14 07:33:59: 2.1 s. The fetch then goes on
+     * beside it, the lock its own: the holder is superseded (see isSuperseded), and what it still does leaves nothing for its video
+     * (see unlessSuperseded), its formats kept nowhere.<br/>
+     * The other holders are waited for as before: a prefetch has nobody waiting, and the poToken's and the player's swaps aren't made
+     * while a fetch runs, one nobody waits for either.
+     *
+     * @param canGoBeside a fetch's (see getFormatInfo)
+     */
+    internal fun takeLock(holder: String, canGoBeside: Boolean): LockOwner = synchronized(lock) {
+        val thread = Thread.currentThread()
+        val scope = RequestScope.current()
+        val mine = mThreadOwner.get()
+
+        // Of a fetch another one went on beside: the lock is that one's, and nothing waits for this one
+        if (mine != null && mine.isSuperseded) {
+            val beside = LockOwner(holder, SystemClock.elapsedRealtime(), scope, thread, mine)
+            beside.isSuperseded = true
+            mThreadOwner.set(beside)
+
+            return@synchronized beside
+        }
+
+        var abandoned: LockOwner? = null
+        var abandonedSinceNs = 0L
+        var wentBeside: String? = null
+        var isInterrupted = false
+
+        while (true) {
+            val owner = mLockOwner
+
+            // Free, or this thread's own
+            if (owner == null || owner.thread === thread) {
+                break
+            }
+
+            // Not by a fetch nobody waits for either: it ends once it has the lock (see getFormatInfo)
+            if (canGoBeside && owner.scope?.isCancelled() == true && scope?.isCancelled() != true) {
+                val nowNs = System.nanoTime()
+
+                if (abandoned !== owner) {
+                    abandoned = owner
+                    abandonedSinceNs = nowNs
+                }
+
+                if (nowNs - abandonedSinceNs >= ABANDONED_WAIT_MS * 1_000_000L) {
+                    wentBeside = "${getLockHolder()}, $LOCK_NOT_WAITED_FOR past $ABANDONED_WAIT_MS ms"
+                    Log.d(TAG, "%s doesn't wait for %s", holder, wentBeside)
+                    supersede(owner)
+                    break
+                }
+            }
+
+            try {
+                lock.wait(LOCK_POLL_MS)
+            } catch (e: InterruptedException) {
+                // As the wait for a monitor it was: not ended by its thread's interrupt (e.g. its task's cancel), which is kept
+                isInterrupted = true
+            }
+        }
+
+        if (isInterrupted) {
+            thread.interrupt()
+        }
+
+        val taken = LockOwner(holder, SystemClock.elapsedRealtime(), scope, thread, mine)
+        taken.wentBeside = wentBeside
+        taken.stages = FetchStages.current()
+        mLockOwner = taken
+        mThreadOwner.set(taken)
+        tellLockOwner(taken)
+
+        taken
+    }
+
+    /**
+     * The holder, and what its thread held when it took the lock: none of them holds it any more. Under the lock's monitor.
+     */
+    private fun supersede(owner: LockOwner) {
+        var held: LockOwner? = owner
+
+        while (held != null) {
+            held.isSuperseded = true
+            held = held.outer
+        }
+    }
+
+    /**
+     * Lets go of the lock taken (see takeLock): what its thread held before is the holder again, and a fetch that waits is told. Nothing
+     * to let go of when another fetch went on beside it.
+     */
+    internal fun releaseLock(owner: LockOwner) {
+        if (owner.outer != null) {
+            mThreadOwner.set(owner.outer)
+        } else {
+            mThreadOwner.remove()
+        }
+
+        synchronized(lock) {
+            if (mLockOwner === owner) {
+                mLockOwner = owner.outer
+                tellLockOwner(owner.outer)
+                lock.notifyAll()
+            }
+        }
+    }
+
+    /**
+     * The fetch running on this thread took the lock, and another fetch went on beside it since (see takeLock): nobody waits for what it
+     * gets, and what it leaves isn't its video's to keep (see unlessSuperseded). Read by what a fetch sets outside this class too (see
+     * AppService#resetClientPlaybackNonce).
+     */
+    @JvmStatic
+    fun isSuperseded(): Boolean = mThreadOwner.get()?.isSuperseded == true
+
+    /**
+     * What a fetch leaves for its video (its formats cached, the state its player reads), unless another fetch went on beside it (see
+     * takeLock): that one's stay. Under the lock's monitor, so not as that one takes the lock.
+     */
+    private inline fun unlessSuperseded(block: () -> Unit) = synchronized(lock) {
+        if (!isSuperseded()) {
+            block()
+        }
+    }
+
+    /**
+     * As unlessSuperseded, for what a fetch writes outside this class: the playback nonce (see AppService#resetClientPlaybackNonce), a
+     * video's attempts (see ClientAttempts#record), and what VideoInfoService keeps of a fetch (the client in use, whether its requests
+     * go with the account, the clients that refuse the session). The check and the write are one step, under the lock's monitor, as the
+     * taking of the lock by the fetch that goes on beside is (see takeLock): the write is made before that fetch has the lock, which
+     * sets its own as it starts, or it isn't made. Asked first and written after, a fetch superseded between the two wrote over that
+     * fetch's.<br/>
+     * Only what it writes: nothing that waits (a request, another lock that may be held for long) runs under the monitor.
+     *
+     * @return whether it was written: false for a fetch another one went on beside, which stops there
+     */
+    @JvmStatic
+    fun writeUnlessSuperseded(write: Runnable): Boolean {
+        // It holds no lock (e.g. the subtitles' thread, the app's): nothing went on beside it
+        if (mThreadOwner.get() == null) {
+            write.run()
+            return true
+        }
+
+        return synchronized(lock) {
+            if (isSuperseded()) {
+                false
+            } else {
+                write.run()
+                true
+            }
         }
     }
 
     /**
      * What holds the fetches' lock and since when, e.g. "fetch abc123, 1240 ms in", with "abandoned" after its name when nobody waits
-     * for what it fetches any more (its task was cancelled, e.g. the video was left), as a fetch can't be stopped once it began. Null when
-     * nothing does.
+     * for what it fetches any more (its task was cancelled, e.g. the video was left), and the stages it's in then (see
+     * FetchStages#describeOpen): e.g. "fetch abc123, abandoned, 5046 ms in, at TV attempt > request, 4980 ms". A fetch can't be stopped
+     * once it began, and one that goes on that long is stuck in what a cancel doesn't reach: 3ZDV41CQ's two held the lock about 22 s
+     * each, and "fetch StJS0XYqiCM, abandoned, 5046 ms in" didn't say in what. Null when nothing holds it.
      */
     private fun getLockHolder(): String? {
-        val holder = mLockHolder ?: return null
-        val takenMs = mLockTakenMs
-        val name = if (mLockHolderScope?.isCancelled() == true) "$holder, abandoned" else holder
+        // Read together: not another holder's stages
+        val (held, stages) = synchronized(mHolderLock) { Pair(Triple(mLockHolder, mLockTakenMs, mLockHolderScope), mLockHolderStages) }
+        val (heldBy, takenMs, scope) = held
+        val holder = heldBy ?: return null
+        val isAbandoned = scope?.isCancelled() == true
+        val name = if (isAbandoned) "$holder, abandoned" else holder
+        val timed = if (takenMs >= 0) "$name, ${SystemClock.elapsedRealtime() - takenMs} ms in" else name
+        val stage = if (isAbandoned) FetchStages.describeOpen(stages) else null
 
-        return if (takenMs >= 0) "$name, ${SystemClock.elapsedRealtime() - takenMs} ms in" else name
+        return if (stage != null) "$timed, at $stage" else timed
     }
 
     /**
@@ -890,12 +1149,16 @@ internal object FormatInfoWrapper {
     }
 
     private fun selectPlaybackFormatInfo(videoId: String, clickTrackingParams: String?): MediaItemFormatInfo? {
+        // Nobody waits for it, and another fetch went on beside it (see takeLock): nothing more is asked for it
+        if (isSuperseded())
+            return null
+
         // A clear while it runs (from any thread) drops what it gets (see setCachedFormatInfo)
-        mFetchClears = mCache.clears
+        unlessSuperseded { mFetchClears = mCache.clears }
 
         // Its attempts were recorded when it was fetched ahead, and what that fetch left is its now
-        mCache.takePrefetched(videoId)?.let {
-            mPrefetchedState?.let { state -> setFetchState(state) }
+        mCache.takePrefetched(videoId) { write -> writeUnlessSuperseded(write) }?.let {
+            unlessSuperseded { mPrefetchedState?.let { state -> setFetchState(state) } }
             FetchStages.mark("cached", describePrefetched(ClientAttempts.get(videoId)))
             return it
         }
@@ -1028,7 +1291,9 @@ internal object FormatInfoWrapper {
     }
 
     private fun setCachedFormatInfo(formatInfo: MediaItemFormatInfo?, clickTrackingParams: String?) {
-        mCache.put(formatInfo, mFetchClears)
+        // Not those of a fetch another one went on beside (see takeLock): the poToken or the player may have been swapped under it
+        // since, and the fetch beside it may have cached its own
+        unlessSuperseded { mCache.put(formatInfo, mFetchClears) }
 
         if (formatInfo != null && !formatInfo.isUnplayable()) {
             formatInfo.setClickTrackingParams(clickTrackingParams)

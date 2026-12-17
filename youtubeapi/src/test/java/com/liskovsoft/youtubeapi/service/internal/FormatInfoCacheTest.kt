@@ -149,6 +149,61 @@ class FormatInfoCacheTest {
         assertNull(cache.get("next"))
     }
 
+    /**
+     * Another fetch went on beside the fetch ahead (see FormatInfoWrapper#takeLock) and cached its own: the fetch ahead, ending later,
+     * keeps nothing and doesn't put the ones cached before it back over them
+     */
+    @Test
+    fun aFetchAheadThatIsNoLongerTheCachesLeavesItAsItIs() {
+        val cache = FormatInfoCache()
+        val opened = formatInfo("opened")
+        var isOwn = true
+        cache.put(formatInfo("playing"))
+
+        cache.prefetch("next", { write -> isOwn.also { if (it) write.run() } }) {
+            // Another fetch goes on beside it, and caches its own
+            isOwn = false
+            cache.put(opened)
+        }
+
+        assertSame(opened, cache.get("opened"))
+        assertNull(cache.get("playing"))
+        assertFalse(cache.contains("next"))
+    }
+
+    /**
+     * No longer the cache's before it began: nothing is fetched, and the ones fetched ahead before stay
+     */
+    @Test
+    fun aFetchAheadThatIsNotTheCachesFetchesNothing() {
+        val cache = FormatInfoCache()
+        val next = formatInfo("next")
+        var isFetched = false
+        cache.prefetch("next") { cache.put(next) }
+
+        cache.prefetch("other", { false }) { isFetched = true }
+
+        assertFalse(isFetched)
+        assertSame(next, cache.peekPrefetched("next"))
+    }
+
+    /**
+     * The ones fetched ahead aren't taken by a fetch that's no longer the cache's: they stay for the one that is
+     */
+    @Test
+    fun theOnesFetchedAheadArentTakenByAFetchThatIsNotTheCaches() {
+        val cache = FormatInfoCache()
+        val playing = formatInfo("playing")
+        val next = formatInfo("next")
+        cache.put(playing)
+        cache.prefetch("next") { cache.put(next) }
+
+        assertNull(cache.takePrefetched("next") { false })
+
+        assertSame(playing, cache.get("playing"))
+        assertSame(next, cache.takePrefetched("next"))
+    }
+
     private fun formatInfo(videoId: String, isActual: Boolean = true, isUnplayable: Boolean = false): MediaItemFormatInfo =
         Proxy.newProxyInstance(MediaItemFormatInfo::class.java.classLoader, arrayOf(MediaItemFormatInfo::class.java)) { proxy, method, args ->
             when (method.name) {
