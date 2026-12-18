@@ -12,6 +12,7 @@ import com.liskovsoft.youtubeapi.innertube.models.SessionArgs
 import com.liskovsoft.youtubeapi.innertube.models.SessionData
 import com.liskovsoft.youtubeapi.innertube.models.SessionDataResult
 import com.liskovsoft.youtubeapi.innertube.utils.CLIENTS
+import com.liskovsoft.youtubeapi.service.internal.FormatInfoWrapper
 import retrofit2.Call
 import retrofit2.http.Body
 import retrofit2.http.GET
@@ -61,7 +62,9 @@ internal class Session private constructor(
             val session =
                 Session(context, apiKey, apiVersion, appClient, accountIndex, configData, userAgent, Player.create(options?.poToken, options?.playerId))
 
-            cached = Pair(options?.playerId, session)
+            // Not kept by a fetch another one went on beside (see FormatInfoWrapper#writeUnlessSuperseded): the session kept is the one
+            // of the fetch somebody waits for. The only thing an innertube fetch keeps of its own, with invalidate.
+            FormatInfoWrapper.writeUnlessSuperseded(Runnable { cached = Pair(options?.playerId, session) })
 
             return session
         }
@@ -114,7 +117,8 @@ internal class Session private constructor(
         }
 
         fun invalidate() {
-            cached = null
+            // Not by a fetch another one went on beside: as create
+            FormatInfoWrapper.writeUnlessSuperseded(Runnable { cached = null })
         }
 
         private fun buildContext(sessionData: SessionDataResult, options: SessionArgs): InnertubeContext? {

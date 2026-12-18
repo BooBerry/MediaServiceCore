@@ -57,34 +57,49 @@ internal class FormatInfoCache {
 
     /**
      * The ones fetched ahead for the video become the cached ones, in place of the ones before: the video plays now
+     *
+     * @param guard see prefetch: none are taken when it doesn't run the write
      */
-    fun takePrefetched(videoId: String?): MediaItemFormatInfo? {
+    fun takePrefetched(videoId: String?, guard: (Runnable) -> Boolean = RUN): MediaItemFormatInfo? {
         val prefetched = synchronized(this) { mPrefetched }?.takeIf { isUsableFor(it, videoId) } ?: return null
+        var isTaken = false
 
-        synchronized(this) {
-            // Cleared meanwhile
-            if (mPrefetched !== prefetched)
-                return null
+        guard(Runnable {
+            synchronized(this) {
+                // Not when they were cleared meanwhile
+                if (mPrefetched === prefetched) {
+                    mPrefetched = null
+                    mCached = prefetched
+                    isTaken = true
+                }
+            }
+        })
 
-            mPrefetched = null
-            mCached = prefetched
-        }
-
-        return prefetched
+        return prefetched.takeIf { isTaken }
     }
 
     /**
      * Fetched ahead: what the fetch puts (see put) is kept apart for the video, and the cached ones are put back. Not while the fetch
      * runs: it's not a lock to hold for a request.
+     *
+     * @param guard runs each write the fetch ahead makes of the cache (as it begins, and as it ends), or doesn't when the cache isn't
+     * this fetch's any more: another fetch went on beside it and cached its own (see FormatInfoWrapper#writeUnlessSuperseded, which
+     * makes the check and the write one step). Nothing is fetched, kept or put back then. False when it didn't run the write.
      */
-    fun prefetch(videoId: String, fetch: () -> Unit) {
-        val cached: MediaItemFormatInfo?
-        val clears: Int
+    fun prefetch(videoId: String, guard: (Runnable) -> Boolean = RUN, fetch: () -> Unit) {
+        var cached: MediaItemFormatInfo? = null
+        var clears = 0
 
-        synchronized(this) {
-            cached = mCached
-            clears = mClears
-            mPrefetched = null
+        val isBegun = guard(Runnable {
+            synchronized(this) {
+                cached = mCached
+                clears = mClears
+                mPrefetched = null
+            }
+        })
+
+        if (!isBegun) {
+            return
         }
 
         var isFetched = false
@@ -93,16 +108,18 @@ internal class FormatInfoCache {
             fetch()
             isFetched = true
         } finally {
-            synchronized(this) {
-                if (mClears == clears) {
-                    mPrefetched = if (isFetched) mCached?.takeIf { it.getVideoId() == videoId } else null
-                    mCached = cached
-                } else {
-                    // Cleared meanwhile (e.g. another account): neither is used
-                    mPrefetched = null
-                    mCached = null
+            guard(Runnable {
+                synchronized(this) {
+                    if (mClears == clears) {
+                        mPrefetched = if (isFetched) mCached?.takeIf { it.getVideoId() == videoId } else null
+                        mCached = cached
+                    } else {
+                        // Cleared meanwhile (e.g. another account): neither is used
+                        mPrefetched = null
+                        mCached = null
+                    }
                 }
-            }
+            })
         }
     }
 
@@ -115,4 +132,14 @@ internal class FormatInfoCache {
 
     private fun isUsableFor(formatInfo: MediaItemFormatInfo, videoId: String?): Boolean =
         videoId != null && formatInfo.getVideoId() == videoId && formatInfo.isCacheActual()
+
+    private companion object {
+        /**
+         * The guard of a cache nothing else writes beside (see prefetch): each write is run
+         */
+        val RUN: (Runnable) -> Boolean = { write ->
+            write.run()
+            true
+        }
+    }
 }

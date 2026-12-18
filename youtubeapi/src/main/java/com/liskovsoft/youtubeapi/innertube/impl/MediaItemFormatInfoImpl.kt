@@ -158,6 +158,9 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
     private var _startSegmentNum: Int = 0
     private var _startSegmentTimeUs: Long = -1
     private var _isStreamSeekable: Boolean = false
+    // See MediaItemFormatInfo#getLiveHeadFailure, #isLiveHeadProbed
+    private var _liveHeadFailure: String? = null
+    private var _isLiveHeadProbed: Boolean = false
 
     private var _isSynced: Boolean = false
     private var _eventId: String? = null
@@ -217,6 +220,8 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
 
     // Only when the answer says so (see MediaItemFormatInfo#isLiveDvrDisabled)
     override fun isLiveDvrDisabled() = _isLive && videoDetails?.isLiveDvrEnabled == false
+
+    override fun getLiveLatencyClass() = if (_isLive) videoDetails?.latencyClass else null
 
     override fun containsMedia() = containsDashUrl() || containsHlsUrl() || containsAdaptiveVideoFormats() || containsUrlFormats()
 
@@ -302,6 +307,18 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
     override fun getUploadDate() = _uploadDate
 
     override fun getStartTimeMs() = _startTimeMs
+
+    override fun getLiveHeadFailure() = _liveHeadFailure
+
+    override fun isLiveHeadProbed() = _isLiveHeadProbed
+
+    /**
+     * No head for want of an answer from its server in time (see Player#decipher, LiveHeadProbe#getTimeout)
+     */
+    fun setLiveHeadFailure(failure: String?, isProbed: Boolean) {
+        _liveHeadFailure = failure
+        _isLiveHeadProbed = isProbed
+    }
 
     override fun getStartSegmentNum() = _startSegmentNum
 

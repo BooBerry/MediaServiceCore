@@ -412,7 +412,7 @@ public class RetrofitHelper {
         if (response.code() == 400 || response.code() == 401 || response.code() == 403 || response.code() == 428) {
             Gson gson = new GsonBuilder().create();
             try (ResponseBody body = response.errorBody()) {
-                String errorMsg;
+                String errorMsg = null;
                 String errorDescription = null;
                 String errorData = body != null ? body.string() : null;
 
@@ -420,10 +420,19 @@ public class RetrofitHelper {
                     ErrorResponse error = errorData != null ? gson.fromJson(errorData, ErrorResponse.class) : null;
                     errorMsg = error != null && error.getError() != null ? ErrorResponse.class.getSimpleName() + ": " + error.getError().getMessage() : null;
                 } catch (JsonSyntaxException e) {
-                    AuthErrorResponse authError = gson.fromJson(errorData, AuthErrorResponse.class);
-                    errorMsg = "AuthError: " + authError.getError();
-                    // Why, e.g. invalid_grant: "Token has been expired or revoked." or "Bad Request"
-                    errorDescription = authError.getError_description();
+                    try {
+                        AuthErrorResponse authError = gson.fromJson(errorData, AuthErrorResponse.class);
+
+                        if (authError != null) {
+                            errorMsg = "AuthError: " + authError.getError();
+                            // Why, e.g. invalid_grant: "Token has been expired or revoked." or "Bad Request"
+                            errorDescription = authError.getError_description();
+                        }
+                    } catch (JsonSyntaxException notJson) {
+                        // No JSON: e.g. the lounge's text/plain "Invalid or missing screen id secret.", or a proxy's or Google's front
+                        // end's HTML page. It threw a parse error ("Expected BEGIN_OBJECT but was STRING") that named no host, and that
+                        // the callers' catches of IllegalStateException (e.g. PlaylistServiceWrapper's) missed: the HTTP code is told.
+                    }
                 }
 
                 errorMsg = withHost(errorMsg != null ? errorMsg : "HTTP " + response.code(), response.raw().request().url().host());

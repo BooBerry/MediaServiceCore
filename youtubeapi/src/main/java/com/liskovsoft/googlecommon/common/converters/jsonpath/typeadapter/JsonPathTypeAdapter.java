@@ -3,11 +3,14 @@ package com.liskovsoft.googlecommon.common.converters.jsonpath.typeadapter;
 import androidx.annotation.Nullable;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.jayway.jsonpath.DocumentContext;
 import com.jayway.jsonpath.ParseContext;
 import com.jayway.jsonpath.PathNotFoundException;
+import com.jayway.jsonpath.spi.json.GsonJsonProvider;
+import com.jayway.jsonpath.spi.json.JsonProvider;
 import com.liskovsoft.googlecommon.common.converters.jsonpath.JsonPathObj;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
@@ -117,7 +120,8 @@ public class JsonPathTypeAdapter<T> {
         int parts;
         long partsNs;
         /**
-         * The fields' paths read, the ones not there (each a PathNotFoundException thrown), and the time the reads took
+         * The fields' paths read, the ones not there, and the time the reads took. One not there was a PathNotFoundException thrown
+         * each: now only for a path JsonPath reads (see SimpleJsonPath).
          */
         int paths;
         int missing;
@@ -186,11 +190,43 @@ public class JsonPathTypeAdapter<T> {
         @Nullable
         final Class<?> itemType;
 
+        /**
+         * Of each path: read from Gson's tree without JsonPath (see SimpleJsonPath), null for one only JsonPath reads
+         */
+        final SimpleJsonPath[] simplePaths;
+        /**
+         * Of each path JsonPath read: compiled once, at its first read (see #compiled). Read by its text, each read looked it up in
+         * JsonPath's cache of 400 paths, under its lock, and compiled it again once the other requests' paths had pushed it out.
+         */
+        private final com.jayway.jsonpath.JsonPath[] compiledPaths;
+
         FieldInfo(Field field, String[] paths) {
             this.field = field;
             this.paths = paths;
             isPathObj = JsonPathObj.class.isAssignableFrom(field.getType());
             itemType = getItemType(field);
+            simplePaths = new SimpleJsonPath[paths.length];
+            compiledPaths = new com.jayway.jsonpath.JsonPath[paths.length];
+
+            for (int i = 0; i < paths.length; i++) {
+                simplePaths[i] = SimpleJsonPath.parse(paths[i]);
+            }
+        }
+
+        /**
+         * Any thread: two that compile it at once keep either's, the same
+         *
+         * @throws com.jayway.jsonpath.InvalidPathException for a path that can't be compiled, as its read by its text threw
+         */
+        com.jayway.jsonpath.JsonPath compiled(int index) {
+            com.jayway.jsonpath.JsonPath path = compiledPaths[index];
+
+            if (path == null) {
+                path = com.jayway.jsonpath.JsonPath.compile(paths[index]);
+                compiledPaths[index] = path;
+            }
+
+            return path;
         }
 
         /**
@@ -283,13 +319,21 @@ public class JsonPathTypeAdapter<T> {
         Field field = info.field;
         Object jsonVal = null;
 
-        for (String path : info.paths) {
+        for (int i = 0; i < info.paths.length; i++) {
             long readStartNs = System.nanoTime();
             cost.paths++;
 
             try {
-                jsonVal = parser.read(path);
+                jsonVal = readPath(info, i, parser);
                 cost.pathsNs += System.nanoTime() - readStartNs;
+
+                // Not there, told without a throw (see SimpleJsonPath): the next path, as after one
+                if (jsonVal == SimpleJsonPath.MISSING) {
+                    jsonVal = null;
+                    cost.missing++;
+                    continue;
+                }
+
                 break;
             } catch (PathNotFoundException e) {
                 cost.pathsNs += System.nanoTime() - readStartNs;
@@ -351,6 +395,33 @@ public class JsonPathTypeAdapter<T> {
         }
 
         return done;
+    }
+
+    /**
+     * The field's path read from the document: straight from Gson's tree when it only names properties and indexes and isn't there, or
+     * is a plain value (see SimpleJsonPath); by JsonPath otherwise, compiled once (see FieldInfo#compiled).
+     *
+     * @return the value, or {@link SimpleJsonPath#MISSING}
+     * @throws PathNotFoundException from JsonPath, for one that isn't there
+     */
+    private static Object readPath(FieldInfo info, int index, DocumentContext parser) {
+        SimpleJsonPath simple = info.simplePaths[index];
+
+        if (simple != null) {
+            Object json = parser.json();
+            JsonProvider provider = parser.configuration().jsonProvider();
+
+            // What a simple path gives and misses is told for Gson's provider only: another one's is JsonPath's to read
+            if (json instanceof JsonElement && provider instanceof GsonJsonProvider) {
+                Object value = simple.read((JsonElement) json, provider);
+
+                if (value != SimpleJsonPath.NOT_READ) {
+                    return value;
+                }
+            }
+        }
+
+        return parser.read(info.compiled(index));
     }
 
     private String[] getJsonPath(Class<?> type) {

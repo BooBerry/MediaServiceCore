@@ -13,6 +13,7 @@ import com.liskovsoft.youtubeapi.app.models.cached.AppInfoCached;
 import com.liskovsoft.youtubeapi.app.models.cached.ClientDataCached;
 import com.liskovsoft.youtubeapi.app.playerdata.PlayerDataExtractor;
 import com.liskovsoft.youtubeapi.app.playerdata.TclPlayerDataExtractor;
+import com.liskovsoft.youtubeapi.app.playerdata.WebPlayerDataExtractor;
 import com.liskovsoft.youtubeapi.common.helpers.AppClient;
 import com.liskovsoft.youtubeapi.common.helpers.AppConstants;
 import com.liskovsoft.youtubeapi.service.internal.FormatInfoWrapper;
@@ -54,8 +55,8 @@ class AppServiceCoreCached extends AppServiceCore {
     static final String LOAD_LAST_WORKING = "fallback: last working";
     static final String LOAD_BUILT_IN = "fallback: built-in";
     /**
-     * A moment of the fetch, in its player JS: a TV player stood in for the app info's new one (see getStandIn). Its detail says which
-     * and how old it is, e.g. "loaded, 3 days old", "last working, 9 days old".
+     * A moment of the fetch, in its player JS: a player stood in for the app info's new one, the TV's or the web's (see getStandIn). Its
+     * detail says which and how old it is, e.g. "loaded, 3 days old", "last working, 9 days old".
      */
     static final String STAGE_STAND_IN = "player stand-in";
     static final String STAND_IN_LOADED = "loaded";
@@ -71,27 +72,80 @@ class AppServiceCoreCached extends AppServiceCore {
     static final String STAND_IN_NONE_INVALID = "none, the last one invalid";
     static final String STAND_IN_NONE_OLD = "none, %d days old";
     /**
+     * None stood in for a player that isn't preprocessed, with one in use (see getStandIn): this player was stood in for once already
+     * (its preprocess ahead failed every time, or its load did), or the one in use is a fallback for a player that failed. FQDZE97J
+     * 12-10 20:39:57: a new TV player preprocessed 9.25 s inside an open, with no stand-in stage to tell which of the two it was.
+     */
+    static final String STAND_IN_NONE_USED = "none, stood in for it already";
+    static final String STAND_IN_NONE_FAILED = "none, a failed player on record";
+    /**
+     * The stand-in goes on, and the player it stands in for is preprocessed in the background again, its preprocess before having
+     * ended with nothing (see retryStandInAhead), e.g. "preprocessed again, try 2 of 3"
+     */
+    static final String STAND_IN_RETRY = "preprocessed again, try %d of %d";
+    /**
      * The oldest a stand-in may be, by its signature timestamp: the day YouTube built it (see getStandIn)
      */
     @VisibleForTesting
     static final int STAND_IN_MAX_AGE_DAYS = 14;
+    /**
+     * A player stood in for is preprocessed ahead this many times at most, REFRESH_RETRY_MS apart (see onStandInPreprocessed)
+     */
+    @VisibleForTesting
+    static final int STAND_IN_AHEAD_TRIES = 3;
     private static final long DAY_MS = 24 * 60 * 60 * 1_000L;
+
     /**
-     * The url of the TV player stood in for (see getStandIn), null for none. Set under mTclPlayerSync, cleared by the swap.
+     * A player standing in for the app info's new one (see getStandIn), one per player. Set under its player's lock, and read
+     * without it.
      */
-    private volatile String mStandInFor;
-    /**
-     * The client the stand-in was for: the swap loads its player (see refreshPlayerData)
-     */
-    private volatile AppClient mStandInClient;
-    /**
-     * The url stood in for last: its load isn't put off twice (see getStandIn)
-     */
-    private volatile String mStandInUsedFor;
-    /**
-     * The url whose preprocess ahead ended, for the stand-in (see getStandIn): its swap is due while it's the one stood in for
-     */
-    private volatile String mStandInReadyFor;
+    private static final class StandIn {
+        final boolean isTcl;
+        /**
+         * The url of the player stood in for, null for none. Cleared by the swap.
+         */
+        @Nullable
+        volatile String forUrl;
+        /**
+         * The client the stand-in was for: the swap loads its player (see refreshPlayerData)
+         */
+        @Nullable
+        volatile AppClient client;
+        /**
+         * The url stood in for last: its load isn't put off twice
+         */
+        @Nullable
+        volatile String usedFor;
+        /**
+         * The url whose preprocess ahead ended: its swap is due while it's the one stood in for
+         */
+        @Nullable
+        volatile String readyFor;
+        /**
+         * How many times the player stood in for was preprocessed ahead (see preprocessStandInAhead). Under the player's lock.
+         */
+        int aheadTries;
+        /**
+         * When its last preprocess ahead ended with nothing, -1 for none, or one running (see onStandInPreprocessed)
+         */
+        volatile long aheadFailedMs = -1;
+
+        StandIn(boolean isTcl) {
+            this.isTcl = isTcl;
+        }
+
+        /**
+         * The new player stood in for was preprocessed ahead: it's swapped in by the refresh
+         */
+        boolean isToSwap() {
+            String standInFor = forUrl;
+
+            return standInFor != null && standInFor.equals(readyFor);
+        }
+    }
+
+    private final StandIn mTclStandIn = new StandIn(true);
+    private final StandIn mWebStandIn = new StandIn(false);
     private final Object mAppInfoSync = new Object();
     /**
      * One lock per player: a load of the TV (TCL) one and of the web one don't wait for each other. On the emulator's cold start with a
@@ -173,17 +227,15 @@ class AppServiceCoreCached extends AppServiceCore {
     }
 
     /**
-     * The new TV player stood in for was preprocessed ahead (see getStandIn): it's swapped in by the refresh
+     * A new player stood in for, the TV's or the web's, was preprocessed ahead (see getStandIn): it's swapped in by the refresh
      */
     private boolean isStandInToSwap() {
-        String standInFor = mStandInFor;
-
-        return standInFor != null && standInFor.equals(mStandInReadyFor);
+        return mTclStandIn.isToSwap() || mWebStandIn.isToSwap();
     }
 
     /**
      * The app info is got again before it expires, and the player of a new url is loaded now. The one in use is kept when it can't be
-     * got. A new TV player stood in for (see getStandIn) is swapped in once it's preprocessed: as the refresh runs holding the fetches'
+     * got. A new player stood in for (see getStandIn) is swapped in once it's preprocessed: as the refresh runs holding the fetches'
      * lock (see FormatInfoWrapper#refreshPlayerDataLater), between fetches.
      */
     @Override
@@ -217,12 +269,17 @@ class AppServiceCoreCached extends AppServiceCore {
             }
         }
 
-        AppClient standInClient = endStandIn();
+        AppClient tclStandInClient = endStandIn(mTclStandIn, mTclPlayerSync);
+        AppClient webStandInClient = endStandIn(mWebStandIn, mWebPlayerSync);
 
-        // The new TV player's: a client tried first that's a web one loads only the web player. Before it, so the client's is the
-        // recent one after, as before (see mRecentClient).
-        if (standInClient != null && !isTcl(client)) {
-            warmUpPlayer(standInClient);
+        // The new player's of the other kind: a client tried first that's a web one loads only the web player, a TV one only the TV
+        // player. Before it, so the client's is the recent one after, as before (see mRecentClient).
+        if (tclStandInClient != null && !isTcl(client)) {
+            warmUpPlayer(tclStandInClient);
+        }
+
+        if (webStandInClient != null && isTcl(client)) {
+            warmUpPlayer(webStandInClient);
         }
 
         warmUpPlayer(client);
@@ -267,16 +324,24 @@ class AppServiceCoreCached extends AppServiceCore {
 
         // The same player: nothing to make ready
         if (isTcl(actual) && (loaded == null || !Helpers.equals(loaded.getPlayerUrl(), appInfo.getPlayerUrl()))) {
-            preprocessPlayerAhead(appInfo.getPlayerUrl());
+            preprocessPlayerAhead(true, appInfo.getPlayerUrl());
         }
     }
 
     /**
-     * Its n-function preprocessed for the solver to load, the player itself not loaded (see preparePlayerDataRefresh, getStandIn)
+     * Its n-function (the web player's solvers) preprocessed for the solver to load, the player itself not loaded (see
+     * preparePlayerDataRefresh, getStandIn). Never throws: one that ends with nothing leaves the player not preprocessed (see
+     * isPlayerPreprocessed).
+     *
+     * @param isTcl the TV player, else the web one
      */
     @VisibleForTesting
-    protected void preprocessPlayerAhead(String playerUrl) {
-        TclPlayerDataExtractor.preprocessAhead(playerUrl);
+    protected void preprocessPlayerAhead(boolean isTcl, String playerUrl) {
+        if (isTcl) {
+            TclPlayerDataExtractor.preprocessAhead(playerUrl);
+        } else {
+            WebPlayerDataExtractor.preprocessAhead(playerUrl);
+        }
     }
 
     @Override
@@ -412,8 +477,9 @@ class AppServiceCoreCached extends AppServiceCore {
             return playerDataExtractor;
         }
 
-        // A new TV player that would be preprocessed now: one that's ready goes on meanwhile
-        PlayerDataExtractor standIn = isTcl(client) ? getStandIn(client, playerUrls[MAIN], playerDataExtractor) : null;
+        // A new player that would be preprocessed now: one that's ready goes on meanwhile. The web player's too: KWBGDHPX 12-15 09:23:40,
+        // a reload's VISIONOS attempt waited 33.4 s for a new web player (preprocess 28.6 s); F5D7BVNY 12-14 18:52:22, 4.9 s.
+        PlayerDataExtractor standIn = getStandIn(client, playerUrls[MAIN], playerDataExtractor);
 
         if (standIn != null) {
             return standIn;
@@ -461,9 +527,11 @@ class AppServiceCoreCached extends AppServiceCore {
                                 missing.url = playerUrls[MAIN];
                                 missing.sinceMs = System.currentTimeMillis();
 
-                                // Under the TV player's lock, as it's set
-                                if (isTcl(client) && Helpers.equals(playerUrls[MAIN], mStandInUsedFor)) {
-                                    mStandInUsedFor = null;
+                                // Under the player's lock, as it's set
+                                StandIn standInState = isTcl(client) ? mTclStandIn : mWebStandIn;
+
+                                if (Helpers.equals(playerUrls[MAIN], standInState.usedFor)) {
+                                    standInState.usedFor = null;
                                 }
                             } else {
                                 getData().setFailedAppInfo(mAppInfo);
@@ -492,47 +560,58 @@ class AppServiceCoreCached extends AppServiceCore {
     }
 
     /**
-     * A TV player that's ready stands in for the app info's new one while that one's n-function is preprocessed in the background,
+     * A player that's ready stands in for the app info's new one while that one's n-function is preprocessed in the background,
      * 20-100 s on a slow TV that a start waited for: 7ESEXE3B's first video gave up 12.4 s into a wait for the warm-up's "player
      * preprocess", then 21.8 s in (the device's take 22-27 s, H5B64KBE, Y1D66CNW); WVE7ZKDD's three starts at 22:18 and 97Z1YWD3's
      * starts 41-42 never played behind one. The stand-in is the player loaded, else at the first of the run the last one that worked,
      * kept on disk with its preprocessed n-function. Every call goes by it till the swap, made between fetches once the new one is
      * preprocessed (see refreshPlayerData), as the refresh does: a fetch's request and its decipher go by the same player, and the
      * signature timestamp it sends is the stand-in's own, the one its n-function answers to.<br/>
+     * The TV player's, and the web player's the same way, each with its own stand-in (see StandIn) under its own lock: the web one's
+     * solvers are preprocessed ahead in a runtime of their own (see V8ChallengeProvider#preprocessAhead).<br/>
      * YouTube serves the timestamp of a player it replaced for a while (a TV runs the player it loaded for days): only a player built in
      * the last STAND_IN_MAX_AGE_DAYS stands in. A request with the timestamp of one YouTube has retired would be answered unplayable, or
      * with stream urls its n-function doesn't decipher, refused (403) or throttled when the player loads them: the next client, or the
      * player's error fixing, goes on from it as from any such failure, till the swap a preprocess later.<br/>
-     * Not a fallback (see firstValidExtractor), and once per url: when its preprocess ahead failed, the swap loads it the usual way.
-     * Under mTclPlayerSync.
+     * Not a fallback (see firstValidExtractor), and once per url: when its preprocess ahead failed every time (see
+     * onStandInPreprocessed), the swap loads it the usual way. Under the player's lock (mTclPlayerSync, mWebPlayerSync).
      *
      * @param loaded the one in use, null for none (e.g. the first of the run)
      * @return null for none: the new one is loaded now
      */
     @Nullable
-    private PlayerDataExtractor getStandIn(AppClient client, @Nullable String playerUrl, @Nullable PlayerDataExtractor loaded) {
+    private PlayerDataExtractor getStandIn(@Nullable AppClient client, @Nullable String playerUrl, @Nullable PlayerDataExtractor loaded) {
         if (playerUrl == null) {
             return null;
         }
 
+        boolean isTcl = isTcl(client);
+        StandIn state = isTcl ? mTclStandIn : mWebStandIn;
+
         // Standing in already: till the swap
-        if (loaded != null && playerUrl.equals(mStandInFor)) {
+        if (loaded != null && playerUrl.equals(state.forUrl)) {
+            retryStandInAhead(state, playerUrl);
             return loaded;
         }
 
-        if (playerUrl.equals(mStandInUsedFor) || getFailedPlayerUrl() != null) {
-            return null;
-        }
-
         // The new one's n-function is there to load (e.g. preprocessed ahead of the refresh, see preparePlayerDataRefresh): no wait
-        if (isPlayerPreprocessed(playerUrl)) {
+        if (isPlayerPreprocessed(isTcl, playerUrl)) {
             return null;
         }
 
-        String standInUrl = loaded != null ? loaded.getPlayerUrl() : getLastTclPlayerUrl();
+        boolean isUsed = playerUrl.equals(state.usedFor);
+
+        // Stood in for once already, or the one in use is a fallback for a player that failed: it's preprocessed now, and the stage
+        // says which (FQDZE97J 12-10 20:39:57: 9.25 s of an open, and nothing told why none stood in)
+        if (isUsed || getFailedPlayerUrl() != null) {
+            FetchStages.mark(STAGE_STAND_IN, isUsed ? STAND_IN_NONE_USED : STAND_IN_NONE_FAILED);
+            return null;
+        }
+
+        String standInUrl = loaded != null ? loaded.getPlayerUrl() : getLastPlayerUrl(isTcl);
 
         // Nothing ready to stand in, or the same player: it's preprocessed now, and the stage says why
-        if (standInUrl == null || standInUrl.equals(playerUrl) || !isPlayerPreprocessed(standInUrl)) {
+        if (standInUrl == null || standInUrl.equals(playerUrl) || !isPlayerPreprocessed(isTcl, standInUrl)) {
             FetchStages.mark(STAGE_STAND_IN, standInUrl == null ? STAND_IN_NONE_KEPT :
                     standInUrl.equals(playerUrl) ? STAND_IN_NONE_SAME : STAND_IN_NONE_NOT_PREPROCESSED);
             return null;
@@ -548,10 +627,12 @@ class AppServiceCoreCached extends AppServiceCore {
             return null;
         }
 
-        mStandInFor = playerUrl;
-        mStandInUsedFor = playerUrl;
-        mStandInClient = client;
-        mStandInReadyFor = null;
+        state.forUrl = playerUrl;
+        state.usedFor = playerUrl;
+        // The swap loads the player of its kind: a web one with no client told (see getPlayerDataExtractorSync) is any web client's
+        state.client = client != null ? client : AppClient.WEB;
+        state.readyFor = null;
+        state.aheadTries = 0;
 
         if (loaded == null) {
             persistExtractor(client, standIn);
@@ -559,45 +640,103 @@ class AppServiceCoreCached extends AppServiceCore {
 
         String source = loaded != null ? STAND_IN_LOADED : STAND_IN_LAST_WORKING;
         FetchStages.mark(STAGE_STAND_IN, String.format(Locale.US, "%s, %d days old", source, ageDays));
-        Log.d(TAG, "The TV player %s (%s) stands in for %s while it's preprocessed", standInUrl, source, playerUrl);
+        Log.d(TAG, "The %s player %s (%s) stands in for %s while it's preprocessed", isTcl ? "TV" : "web", standInUrl, source, playerUrl);
 
-        runInBackground(() -> {
-            try {
-                preprocessPlayerAhead(playerUrl);
-            } finally {
-                // Not one stood in for since (e.g. YouTube changed the player again meanwhile)
-                if (playerUrl.equals(mStandInFor)) {
-                    mStandInReadyFor = playerUrl;
-                    requestPlayerDataRefresh();
-                }
-            }
-        });
+        preprocessStandInAhead(state, playerUrl);
 
         return standIn;
     }
 
     /**
+     * The player stood in for is preprocessed in the background, for its swap (see getStandIn). Under the player's lock.
+     */
+    private void preprocessStandInAhead(StandIn state, String playerUrl) {
+        int tries = ++state.aheadTries;
+        state.aheadFailedMs = -1;
+
+        runInBackground(() -> {
+            try {
+                preprocessPlayerAhead(state.isTcl, playerUrl);
+            } finally {
+                onStandInPreprocessed(state, playerUrl, tries);
+            }
+        });
+    }
+
+    /**
+     * The preprocess ahead of the player stood in for ended: its swap is due, made by the refresh (see refreshPlayerData).<br/>
+     * Not when it ended with nothing (its download failed, the solver gave none: see TclChallengeProvider#preprocessAhead, which never
+     * throws): the swap would load the player the usual way, its preprocess run again under the fetches' lock, 20-100 s on a slow TV
+     * that a start then waits for. The stand-in goes on, and it's preprocessed again REFRESH_RETRY_MS later (see retryStandInAhead),
+     * as a player whose source couldn't be got is held (see MissingPlayer). The STAND_IN_AHEAD_TRIES'th time the swap is made all the
+     * same, as before: a player that can't be preprocessed fails its load there, and a fallback takes its place (see
+     * firstValidExtractor), the stand-in not kept for good.
+     *
+     * @param tries how many times it was preprocessed ahead, this one counted
+     */
+    private void onStandInPreprocessed(StandIn state, String playerUrl, int tries) {
+        // Not one stood in for since (e.g. YouTube changed the player again meanwhile)
+        if (!playerUrl.equals(state.forUrl)) {
+            return;
+        }
+
+        if (tries < STAND_IN_AHEAD_TRIES && !isPlayerPreprocessed(state.isTcl, playerUrl)) {
+            Log.e(TAG, "The preprocess ahead of %s ended with nothing (try %d of %d): its stand-in goes on", playerUrl, tries,
+                    STAND_IN_AHEAD_TRIES);
+            state.aheadFailedMs = System.currentTimeMillis();
+            return;
+        }
+
+        state.readyFor = playerUrl;
+        requestPlayerDataRefresh();
+    }
+
+    /**
+     * The preprocess ahead of the player stood in for ended with nothing REFRESH_RETRY_MS ago (see onStandInPreprocessed): it's run
+     * again, in the background as before, and the stage says so. Under the player's lock.
+     */
+    private void retryStandInAhead(StandIn state, String playerUrl) {
+        long failedMs = state.aheadFailedMs;
+
+        if (failedMs < 0) {
+            return;
+        }
+
+        long sinceMs = System.currentTimeMillis() - failedMs;
+
+        // Not held longer when the clock was set back since (see MissingPlayer#isOnHold)
+        if (sinceMs >= 0 && sinceMs < REFRESH_RETRY_MS) {
+            return;
+        }
+
+        FetchStages.mark(STAGE_STAND_IN, String.format(Locale.US, STAND_IN_RETRY, state.aheadTries + 1, STAND_IN_AHEAD_TRIES));
+        preprocessStandInAhead(state, playerUrl);
+    }
+
+    /**
      * The stand-in's time is up, its player preprocessed (see getStandIn): the next call loads the player it stood in for
      *
+     * @param sync its player's lock
      * @return the client it was for, null for no stand-in due its swap
      */
     @Nullable
-    private AppClient endStandIn() {
-        // Mostly none: the refresh doesn't wait for a TV player's load (e.g. of a web client's refresh)
-        if (!isStandInToSwap()) {
+    private AppClient endStandIn(StandIn state, Object sync) {
+        // Mostly none: the refresh doesn't wait for a player's load (e.g. the TV one's, of a web client's refresh)
+        if (!state.isToSwap()) {
             return null;
         }
 
         // As getStandIn sets them: a stand-in begun meanwhile for the app info's next player isn't cleared with this one
-        synchronized (mTclPlayerSync) {
-            if (!isStandInToSwap()) {
+        synchronized (sync) {
+            if (!state.isToSwap()) {
                 return null;
             }
 
-            AppClient client = mStandInClient;
-            mStandInFor = null;
-            mStandInReadyFor = null;
-            mStandInClient = null;
+            AppClient client = state.client;
+            state.forUrl = null;
+            state.readyFor = null;
+            state.client = null;
+            state.aheadFailedMs = -1;
 
             return client;
         }
@@ -621,20 +760,25 @@ class AppServiceCoreCached extends AppServiceCore {
     }
 
     /**
-     * Its n-function is there to load without a preprocess: loaded, cached or preprocessed ahead (see getStandIn)
+     * Its n-function (the web player's solvers) is there to load without a preprocess: loaded, cached or preprocessed ahead (see
+     * getStandIn)
+     *
+     * @param isTcl the TV player, else the web one
      */
     @VisibleForTesting
-    protected boolean isPlayerPreprocessed(String playerUrl) {
-        return TclPlayerDataExtractor.isPreprocessed(playerUrl);
+    protected boolean isPlayerPreprocessed(boolean isTcl, String playerUrl) {
+        return isTcl ? TclPlayerDataExtractor.isPreprocessed(playerUrl) : WebPlayerDataExtractor.isPreprocessed(playerUrl);
     }
 
     /**
-     * Of the last TV player that worked, its timestamp and nonce kept on disk (see getStandIn). Null for none.
+     * Of the last player that worked, its timestamp and nonce kept on disk (see getStandIn). Null for none.
+     *
+     * @param isTcl the TV player, else the web one
      */
     @VisibleForTesting
     @Nullable
-    protected String getLastTclPlayerUrl() {
-        return TclPlayerDataExtractor.getLastWorkingPlayerUrl();
+    protected String getLastPlayerUrl(boolean isTcl) {
+        return isTcl ? TclPlayerDataExtractor.getLastWorkingPlayerUrl() : WebPlayerDataExtractor.getLastWorkingPlayerUrl();
     }
 
     @VisibleForTesting

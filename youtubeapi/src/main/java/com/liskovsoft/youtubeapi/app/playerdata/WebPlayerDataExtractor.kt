@@ -203,4 +203,28 @@ internal class WebPlayerDataExtractor(override val playerUrl: String): PlayerDat
             }
         }
     }
+
+    companion object {
+        /**
+         * The solvers of the player of the url made ready ahead of the player's load, with no extractor of it yet: its preprocess, for
+         * the solver to load, as the TV player's is (see V8ChallengeProvider#preprocessAhead, AppServiceCoreCached#getStandIn)
+         */
+        @JvmStatic
+        fun preprocessAhead(playerUrl: String) {
+            V8ChallengeProvider.preprocessAhead(playerUrl)
+        }
+
+        /**
+         * The solvers of the player of the url are there to load without a preprocess: loaded, cached or preprocessed ahead (see
+         * AppServiceCoreCached#getStandIn)
+         */
+        @JvmStatic
+        fun isPreprocessed(playerUrl: String): Boolean = V8ChallengeProvider.isReady(playerUrl)
+
+        /**
+         * Of the last player loaded that worked, whose timestamp and nonce are kept (see persistAllData). Null for none.
+         */
+        @JvmStatic
+        fun getLastWorkingPlayerUrl(): String? = MediaServiceData.instance().playerExtractorCache?.playerUrl
+    }
 }

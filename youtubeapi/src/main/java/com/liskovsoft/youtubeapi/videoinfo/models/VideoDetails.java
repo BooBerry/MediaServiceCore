@@ -35,6 +35,12 @@ public class VideoDetails {
      */
     @JsonPath("$.isLiveDvrEnabled")
     private Boolean mIsLiveDvrEnabled;
+    /**
+     * Of a live stream, e.g. MDE_STREAM_OPTIMIZATIONS_RENDERER_LATENCY_NORMAL, _LOW or _ULTRA_LOW. Null when the answer doesn't say
+     * (e.g. a video's).
+     */
+    @JsonPath("$.latencyClass")
+    private String mLatencyClass;
 
     public String getLengthSeconds() {
         return mLengthSeconds;
@@ -100,5 +106,13 @@ public class VideoDetails {
      */
     public boolean isLiveDvrDisabled() {
         return mIsLive && Boolean.FALSE.equals(mIsLiveDvrEnabled);
+    }
+
+    /**
+     * How close to its head a live stream is made to be played, as the answer has it (see MediaItemFormatInfo#getLiveLatencyClass).
+     * Null when it doesn't say.
+     */
+    public String getLatencyClass() {
+        return mLatencyClass;
     }
 }

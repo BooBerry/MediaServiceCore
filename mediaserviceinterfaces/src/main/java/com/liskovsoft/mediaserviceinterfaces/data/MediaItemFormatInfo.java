@@ -82,6 +82,14 @@ public interface MediaItemFormatInfo extends FormatInfoProvision {
     default boolean isLiveDvrDisabled() {
         return false;
     }
+    /**
+     * How close to its head a live stream is made to be played, as the answer has it: MDE_STREAM_OPTIMIZATIONS_RENDERER_LATENCY_NORMAL,
+     * _LOW or _ULTRA_LOW (its segments 5 s, 2 s or 1 s). For a start's record: a stream's stalls at its head read by it. Null for a
+     * video, or when the answer doesn't say.
+     */
+    default String getLiveLatencyClass() {
+        return null;
+    }
     boolean containsMedia();
     boolean containsSabrFormats();
     boolean containsDashFormats();
@@ -112,6 +120,22 @@ public interface MediaItemFormatInfo extends FormatInfoProvision {
      * Stream start time in UNIX format.<br/>
      */
     long getStartTimeMs();
+    /**
+     * Of a live stream with no start time (see {@link #getStartTimeMs()}): why, when the probe of its head got no answer from its
+     * server in time, with that server, e.g. "timed out (rr5---sn-4g5e6nzl.googlevideo.com)". Null otherwise. Its formats can't be
+     * played without a head, but the client has the stream: it's the network's failure, not an answer with nothing to play (VCKH1W13
+     * #1, Z16EV9TS #1: taken for one, and three more clients tried over 40 s).
+     */
+    default String getLiveHeadFailure() {
+        return null;
+    }
+    /**
+     * The probe that failed (see {@link #getLiveHeadFailure()}) was made in this fetch. False for one left out because its server
+     * had just timed out before.
+     */
+    default boolean isLiveHeadProbed() {
+        return false;
+    }
     /**
      * Number of the stream first segment
      */

@@ -580,9 +580,11 @@ public class MediaServiceData {
         //mIsLegacyUIEnabled = Helpers.parseBoolean(split, 23);
         mFailedAppInfo = Helpers.parseItem(split, 24, AppInfoCached::fromString);
         mIsLegacyUIEnabled = Helpers.parseBoolean(split, 25);
-        mDataApiKey = Helpers.parseStr(split, 26);
-        mIsShortsQuickToggleEnabled = Helpers.parseBoolean(split, 27);
-        mIsShortsQuickToggleHiding = Helpers.parseBoolean(split, 28);
+        // SmartTube's fields from 26 on aren't these (see isSmartTubeData): they're left out
+        boolean isSmartTube = isSmartTubeData(split);
+        mDataApiKey = isSmartTube ? null : Helpers.parseStr(split, 26);
+        mIsShortsQuickToggleEnabled = !isSmartTube && Helpers.parseBoolean(split, 27);
+        mIsShortsQuickToggleHiding = !isSmartTube && Helpers.parseBoolean(split, 28);
         boolean isShortsSectionsMigrated = Helpers.parseBoolean(split, 29);
         mClientOrder = Helpers.parseStrList(split, 30);
         mKeptAuthHeader = Helpers.parseStr(split, 31);
@@ -603,6 +605,18 @@ public class MediaServiceData {
         }
 
         mOldAppVersion = appVersion;
+    }
+
+    /**
+     * The data SmartTube wrote, from a backup of it restored here (its media_service_data is copied as it is): its fields from 26 on are
+     * its own, 26 its live SABR switch ("true" or "false"), 27 and 28 the tokens it keeps. Read as this app's, the switch was a Data
+     * API key that seemed set, which the Data API refused on every request, and the tokens were the Shorts quick toggle's. A key is
+     * never a boolean.
+     */
+    static boolean isSmartTubeData(String[] split) {
+        String field = Helpers.parseStr(split, 26);
+
+        return "true".equals(field) || "false".equals(field);
     }
 
     /**

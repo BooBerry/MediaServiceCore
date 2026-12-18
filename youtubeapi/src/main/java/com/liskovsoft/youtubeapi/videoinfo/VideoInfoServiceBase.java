@@ -8,6 +8,7 @@ import com.liskovsoft.youtubeapi.app.AppService;
 import com.liskovsoft.googlecommon.common.api.FileApi;
 import com.liskovsoft.youtubeapi.app.PoTokenGate;
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
+import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
 import com.liskovsoft.youtubeapi.formatbuilders.utils.MediaFormatUtils;
 import com.liskovsoft.youtubeapi.service.internal.FormatInfoWrapper;
 import com.liskovsoft.youtubeapi.service.internal.MediaServiceData;
@@ -15,20 +16,13 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.DashInfoApi;
 import com.liskovsoft.youtubeapi.videoinfo.V2.FetchStages;
 import com.liskovsoft.youtubeapi.videoinfo.models.VideoUrlHolder;
 import com.liskovsoft.youtubeapi.videoinfo.models.DashInfo;
-import com.liskovsoft.youtubeapi.videoinfo.models.DashInfoContent;
-import com.liskovsoft.youtubeapi.videoinfo.models.DashInfoHeaders;
 import com.liskovsoft.youtubeapi.videoinfo.models.DashInfoSabr;
-import com.liskovsoft.youtubeapi.videoinfo.models.DashInfoUrl;
 import com.liskovsoft.youtubeapi.videoinfo.models.VideoInfo;
 import com.liskovsoft.youtubeapi.videoinfo.models.formats.AdaptiveVideoFormat;
 import com.liskovsoft.youtubeapi.videoinfo.models.formats.VideoFormat;
 
-import java.io.IOException;
-import java.io.InterruptedIOException;
 import java.util.ArrayList;
 import java.util.List;
-
-import retrofit2.Response;
 
 import kotlin.Pair;
 
@@ -38,23 +32,6 @@ public abstract class VideoInfoServiceBase {
      * The detail of the stages of the dash info's second try (see getDashInfo)
      */
     private static final String DASH_INFO_RETRY = "retry";
-    /**
-     * The SABR live head's first try is cut this soon, the one made again when it was gets SABR_HEAD_TRY_MS (see getDashInfoSabr).
-     * 3GA34NQZ N6Sqn8meBKQ: the first try took 6.0 s and the one after it answered in 1.7 s, a 16.5 s start.
-     */
-    private static final long SABR_HEAD_FIRST_TRY_MS = 2_500;
-    private static final long SABR_HEAD_TRY_MS = 5_000;
-    /**
-     * A media server whose SABR live head timed out on both tries isn't asked for it again this long: the fetch goes on without the
-     * head at once, as it did after the 7.5 s of the two tries (see getDashInfoSabr). electriceel VE0X8AY2, XFJS9T69, XG5MGK7R: one
-     * live stream opened three times in twenty minutes paid the 7.5 s each time, on a server that answered none of them.
-     */
-    private static final long SABR_HEAD_SKIP_MS = 5 * 60_000;
-    /**
-     * By media server (the SABR URL's host): when its live head last timed out on both tries, elapsed realtime. Guarded by itself.
-     */
-    private static final java.util.Map<String, Long> sSabrHeadTimeouts = new java.util.HashMap<>();
-    private static final int HTTP_FORBIDDEN = 403;
     private final DashInfoApi mDashInfoApi;
     private final FileApi mFileApi;
     protected final AppService mAppService;
@@ -78,7 +55,14 @@ public abstract class VideoInfoServiceBase {
 
         if (videoInfo.isLive()) {
             Log.d(TAG, "Enable seeking support on live streams...");
-            videoInfo.sync(FetchStages.time("dash info", null, () -> getDashInfo(videoInfo)));
+            LiveHeadProbe probe = new LiveHeadProbe();
+            videoInfo.sync(FetchStages.time("dash info", null, () -> getDashInfo(videoInfo, probe)));
+
+            // No head because its server didn't answer in time: the answer says so, it isn't one with nothing to play (see
+            // VideoInfo#getLiveHeadFailure)
+            if (videoInfo.getStartTimeMs() <= 0 && probe.getTimeout() != null) {
+                videoInfo.setLiveHeadFailure(probe.getTimeout(), probe.isProbed());
+            }
         }
 
         videoInfo.setVisitorCookie(getData().getVisitorCookie());
@@ -172,50 +156,16 @@ public abstract class VideoInfoServiceBase {
         }
     }
 
-    private DashInfoUrl getDashInfoUrl(String url) {
-        if (url == null) {
-            return null;
-        }
-
-        return RetrofitHelper.get(mDashInfoApi.getDashInfoUrl(url));
-    }
-
-    private DashInfoContent getDashInfoContent(String url) {
-        if (url == null) {
-            return null;
-        }
-
-        return RetrofitHelper.get(mDashInfoApi.getDashInfoContent(url));
-    }
-
-    private DashInfoHeaders getDashInfoHeaders(String url) {
-        if (url == null) {
-            return null;
-        }
-
-        // Range doesn't work???
-        //return RetrofitHelper.getHeaders(mFileApi.getHeaders(url + SMALL_RANGE));
-        Response<Void> response = RetrofitHelper.getResponse(mFileApi.getHeaders(url));
-
-        if (response != null && response.code() == HTTP_FORBIDDEN) {
-            throw new FormatUrlRefusedException(response.code());
-        }
-
-        return new DashInfoHeaders(response != null ? response.headers() : null);
-    }
-
-    private DashInfo getDashInfo(VideoInfo videoInfo) {
+    private DashInfo getDashInfo(VideoInfo videoInfo, LiveHeadProbe probe) {
         if (videoInfo == null || videoInfo.getAdaptiveFormats() == null || videoInfo.getAdaptiveFormats().isEmpty()) {
             return null;
         }
 
-        SabrHeadProbe probe = new SabrHeadProbe();
         DashInfo info = getCumulativeDashInfo(videoInfo, null, probe);
 
         // Do retry. Sometimes the previous try failed? Not after a SABR head that timed out: it made its own second try already (see
-        // getDashInfoSabr), and a third doesn't answer either (4ZGGSAYY wzyn3HDnymg: two probes of 5 s each before the start went on
-        // without it, left at 22.8 s).
-        if (!probe.isTimedOut
+        // LiveHeadProbe#isSabrHeadUnanswered)
+        if (!probe.isSabrHeadUnanswered()
                 && (info == null || info.getSegmentDurationUs() <= 0 || info.getStartTimeMs() <= 0 || info.getStartSegmentNum() < 0)) {
             info = getCumulativeDashInfo(videoInfo, DASH_INFO_RETRY, probe);
         }
@@ -224,19 +174,14 @@ public abstract class VideoInfoServiceBase {
     }
 
     /**
-     * Of a fetch's dash info: whether its SABR head probe timed out (see getDashInfoSabr)
-     */
-    private static final class SabrHeadProbe {
-        boolean isTimedOut;
-    }
-
-    /**
      * Each request is a stage of the fetch's "dash info" (one took 1.2 s, against 0.2 s for the others): the headers, then the segment
-     * when they don't say, then its content
+     * when they don't say, then its content. Each is waited for 7.5 s at most, asked again alongside after 2.5 s (see LiveHeadProbe):
+     * the headers' had the client's timeouts (VCKH1W13 #2: 20.5 s), and so had the segment's and its content's after them, where a
+     * server that didn't answer cost 20 s each.
      *
      * @param detail of the stages: {@link #DASH_INFO_RETRY} for the second try
      */
-    private DashInfo getCumulativeDashInfo(VideoInfo videoInfo, @Nullable String detail, SabrHeadProbe probe) {
+    private DashInfo getCumulativeDashInfo(VideoInfo videoInfo, @Nullable String detail, LiveHeadProbe probe) {
         AdaptiveVideoFormat format = getSmallestAudio(videoInfo);
 
         if (format == null) {
@@ -251,68 +196,16 @@ public abstract class VideoInfoServiceBase {
         }
 
         try {
-            return FetchStages.time("headers", detail, () -> getDashInfoHeaders(url));
+            return probe.getHeaders(url, () -> mFileApi.getHeaders(url), detail);
         } catch (FormatUrlRefusedException ex) {
             return getDashInfoRefused(videoInfo, format, detail, probe);
         } catch (ArithmeticException | NumberFormatException | IllegalStateException ex) {
             try {
-                return FetchStages.time("segment", detail, () -> getDashInfoUrl(url));
+                return probe.getInTime(LiveHeadProbe.STAGE_SEGMENT, url, () -> mDashInfoApi.getDashInfoUrl(url), detail);
             } catch (ArithmeticException | NumberFormatException exc) {
                 // Empty results received. Url isn't available or something like that
-                return FetchStages.time("segment content", detail, () -> getDashInfoContent(url));
+                return probe.getInTime(LiveHeadProbe.STAGE_SEGMENT_CONTENT, url, () -> mDashInfoApi.getDashInfoContent(url), detail);
             }
-        }
-    }
-
-    /**
-     * How long ago the server's SABR live head timed out on both tries, within SABR_HEAD_SKIP_MS: -1 for not within it, or no server
-     */
-    private static long getSabrHeadTimedOutAgoMs(@Nullable String host) {
-        if (host == null) {
-            return -1;
-        }
-
-        synchronized (sSabrHeadTimeouts) {
-            Long atMs = sSabrHeadTimeouts.get(host);
-            long agoMs = atMs != null ? android.os.SystemClock.elapsedRealtime() - atMs : -1;
-
-            if (agoMs >= SABR_HEAD_SKIP_MS) {
-                sSabrHeadTimeouts.remove(host);
-                return -1;
-            }
-
-            return agoMs;
-        }
-    }
-
-    private static void noteSabrHeadTimedOut(@Nullable String host) {
-        if (host == null) {
-            return;
-        }
-
-        synchronized (sSabrHeadTimeouts) {
-            // A few servers a run: the ones before were of streams long gone
-            if (sSabrHeadTimeouts.size() >= 16) {
-                sSabrHeadTimeouts.clear();
-            }
-
-            sSabrHeadTimeouts.put(host, android.os.SystemClock.elapsedRealtime());
-        }
-    }
-
-    /**
-     * The URL's host, null when it has none or can't be read
-     */
-    @Nullable
-    private static String getHost(@Nullable String url) {
-        if (url == null) {
-            return null;
-        }
-
-        try {
-            return new java.net.URI(url).getHost();
-        } catch (java.net.URISyntaxException e) {
-            return null;
         }
     }
 
@@ -324,7 +217,7 @@ public abstract class VideoInfoServiceBase {
      * @return null when the SABR URL doesn't tell it either: then as before
      */
     @Nullable
-    private DashInfo getDashInfoRefused(VideoInfo videoInfo, AdaptiveVideoFormat audio, @Nullable String detail, SabrHeadProbe probe) {
+    private DashInfo getDashInfoRefused(VideoInfo videoInfo, AdaptiveVideoFormat audio, @Nullable String detail, LiveHeadProbe probe) {
         DashInfo info = getDashInfoSabr(videoInfo, audio, detail, probe);
 
         if (info != null) {
@@ -339,66 +232,27 @@ public abstract class VideoInfoServiceBase {
     }
 
     /**
-     * Each try is a "sabr head" stage, its detail how it ended when it didn't with the head: e.g. "timed out 2500 ms", "HTTP 403", "no
-     * head" (3GA34NQZ: a 6.0 s try, and nothing said how it ended). A first try that times out is made again at once, with longer
-     * (see SABR_HEAD_FIRST_TRY_MS); once one has timed out, the fetch's own second try isn't made (see getDashInfo).
+     * The SABR URL's head, waited for 7.5 s at most, a second try made alongside the first after 2.5 s (see LiveHeadProbe#getSabrHead):
+     * each of the two waits is a "sabr head" stage, its detail what an unanswered try waited in and its server. Once the first try has
+     * gone unanswered, the fetch's own second try isn't made (see getDashInfo).
      *
      * @param detail of the stages: {@link #DASH_INFO_RETRY} for the fetch's second try
      */
     @Nullable
-    private DashInfo getDashInfoSabr(VideoInfo videoInfo, AdaptiveVideoFormat audio, @Nullable String detail, SabrHeadProbe probe) {
-        SabrLiveHead.Source source = SabrLiveHead.getSource();
+    private DashInfo getDashInfoSabr(VideoInfo videoInfo, AdaptiveVideoFormat audio, @Nullable String detail, LiveHeadProbe probe) {
         String sabrUrl = videoInfo.getServerAbrStreamingUrl();
         String ustreamerConfig = videoInfo.getVideoPlaybackUstreamerConfig();
+        MediaItemFormatInfo.ClientInfo client = videoInfo.getClient();
 
-        if (source == null || sabrUrl == null || ustreamerConfig == null || videoInfo.getClient() == null) {
+        if (sabrUrl == null || ustreamerConfig == null || client == null) {
             return null;
         }
 
         AdaptiveVideoFormat video = getSmallestVideo(videoInfo);
-        String host = getHost(sabrUrl);
-        long timedOutAgoMs = getSabrHeadTimedOutAgoMs(host);
+        SabrLiveHead head = probe.getSabrHead(sabrUrl, ustreamerConfig, videoInfo.getPoToken(), client, toSabrFormat(audio),
+                video != null ? toSabrFormat(video) : null, detail);
 
-        // Its server answered neither try a moment ago (see SABR_HEAD_SKIP_MS): without the head, as after they timed out
-        if (timedOutAgoMs >= 0) {
-            FetchStages.mark("sabr head", "not asked: timed out " + timedOutAgoMs / 1_000 + " s ago");
-            probe.isTimedOut = true;
-            return null;
-        }
-
-        for (int i = 0; i < 2 && !Thread.currentThread().isInterrupted(); i++) {
-            long timeoutMs = i == 0 ? SABR_HEAD_FIRST_TRY_MS : SABR_HEAD_TRY_MS;
-            FetchStages.Span span = FetchStages.begin("sabr head");
-            String ending = null;
-
-            try {
-                SabrLiveHead head = source.fetch(sabrUrl, ustreamerConfig, videoInfo.getPoToken(), videoInfo.getClient(),
-                        toSabrFormat(audio), video != null ? toSabrFormat(video) : null, timeoutMs);
-                Log.d(TAG, "SABR live %s", head);
-                ending = head != null ? null : "no head";
-
-                return head != null ? new DashInfoSabr(head) : null;
-            } catch (InterruptedIOException e) {
-                // The probe never fails the fetch: without the head, the answer is as before (another client's is fetched)
-                Log.e(TAG, "SABR live head timed out after %s ms: %s", timeoutMs, e.getMessage());
-                ending = "timed out " + timeoutMs + " ms";
-                probe.isTimedOut = true;
-
-                // Not a try the fetch's cancel cut short (its thread interrupted, as the loop reads it): the server wasn't waited out
-                if (i == 1 && !Thread.currentThread().isInterrupted()) {
-                    noteSabrHeadTimedOut(host);
-                }
-            } catch (IOException | RuntimeException e) {
-                Log.e(TAG, "SABR live head: %s", e.getMessage());
-                ending = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-
-                return null;
-            } finally {
-                span.end(detail == null ? ending : ending == null ? detail : detail + ", " + ending);
-            }
-        }
-
-        return null;
+        return head != null ? new DashInfoSabr(head) : null;
     }
 
     private static SabrLiveHead.Format toSabrFormat(AdaptiveVideoFormat format) {
