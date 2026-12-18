@@ -109,6 +109,11 @@ public final class ClientAttempts {
          * aren't translated, unlike the reason. A video may be both this and age gated (21ex9zU6iWg).
          */
         public final boolean regionBlocked;
+        /**
+         * Its request went with the account: the TV sign-in's, or a VR client's own (see VideoInfoService#getVrVideoInfo). A sign-in asked
+         * for then isn't a bot check of a session without one.
+         */
+        public final boolean signedIn;
 
         private Attempt(String client, String result, @Nullable String status, @Nullable String reason, @Nullable String error) {
             this(client, result, status, reason, error, false, null, null, false, false);
@@ -117,6 +122,12 @@ public final class ClientAttempts {
         private Attempt(String client, String result, @Nullable String status, @Nullable String reason, @Nullable String error,
                         boolean members, @Nullable String cause, @Nullable String connectionError, boolean ageGated,
                         boolean regionBlocked) {
+            this(client, result, status, reason, error, members, cause, connectionError, ageGated, regionBlocked, false);
+        }
+
+        private Attempt(String client, String result, @Nullable String status, @Nullable String reason, @Nullable String error,
+                        boolean members, @Nullable String cause, @Nullable String connectionError, boolean ageGated,
+                        boolean regionBlocked, boolean signedIn) {
             this.client = client;
             this.result = result;
             this.status = status;
@@ -127,6 +138,15 @@ public final class ClientAttempts {
             this.connectionError = connectionError;
             this.ageGated = ageGated;
             this.regionBlocked = regionBlocked;
+            this.signedIn = signedIn;
+        }
+
+        /**
+         * The same attempt, whose request went with the account or not (see #signedIn)
+         */
+        public Attempt withSignedIn(boolean signedIn) {
+            return signedIn == this.signedIn ? this : new Attempt(client, result, status, reason, error, members, cause, connectionError,
+                    ageGated, regionBlocked, signedIn);
         }
 
         /**

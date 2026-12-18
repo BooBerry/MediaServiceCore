@@ -11,6 +11,18 @@ public class AuthApiHelper {
     private static final String GRANT_TYPE_DEFAULT = "http://oauth.net/grant_type/device/1.0";
     private static final String GRANT_TYPE_REFRESH = "refresh_token";
     private static final String MODEL_NAME = "ytlr::";
+    /**
+     * The YouTube VR app's OAuth client, fixed in it (morphe's OAuth2Requester has the same). The ANDROID_VR clients refuse the TV one's
+     * tokens (HTTP 400 INVALID_ARGUMENT), which is read from youtube.com/tv (see AppService#getClientId).
+     */
+    static final String VR_CLIENT_ID = "652469312169-4lvs9bnhr9lpns9v451j5oivd81vjvu1.apps.googleusercontent.com";
+    static final String VR_CLIENT_SECRET = "3fTWrBJI5Uojm1TK7_iJCW5Z";
+    private static final String VR_USER_CODE = "{\"client_id\":\"%s\",\"device_id\":\"%s\",\"device_model\":\"%s\",\"scope\":\"%s\"}";
+    private static final String VR_SCOPE = "https://www.googleapis.com/auth/youtube";
+    /**
+     * The VR app's name for the device it runs on: a Pico 4, as ANDROID_VR_PICO says
+     */
+    private static final String VR_DEVICE_MODEL = "PICO4";
 
     public static String getAccountsListQuery() {
         return PostDataHelper.createQueryTV("\"accountReadMask\":{\"returnOwner\":true,\"returnBrandAccounts\":true,\"returnPersonaAccounts\":false}");
@@ -18,6 +30,10 @@ public class AuthApiHelper {
 
     public static String getUserCodeQuery(String clientId) {
         return String.format(USER_CODE, clientId, MediaServiceData.instance().getDeviceId(), MODEL_NAME, APP_SCOPE);
+    }
+
+    public static String getVrUserCodeQuery() {
+        return String.format(VR_USER_CODE, VR_CLIENT_ID, MediaServiceData.instance().getDeviceId(), VR_DEVICE_MODEL, VR_SCOPE);
     }
 
     public static String getRefreshTokenQuery(String deviceCode, String clientId, String clientSecret) {

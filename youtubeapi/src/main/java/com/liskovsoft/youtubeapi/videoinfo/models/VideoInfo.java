@@ -166,6 +166,10 @@ public class VideoInfo {
     private boolean mIsStreamSeekable;
     private List<CaptionTrack> mMergedCaptionTracks;
     private boolean mIsAuth;
+    /**
+     * Asked with the account: the TV sign-in's (see isAuth), or the VR one's for a VR client (see AppClient#isVrClient)
+     */
+    private boolean mIsSignedIn;
     private String mPoToken;
     private String mVisitorCookie;
     private AppClient mClient;
@@ -601,6 +605,18 @@ public class VideoInfo {
 
     public boolean isAuth() {
         return mIsAuth;
+    }
+
+    public void setSignedIn(boolean signedIn) {
+        mIsSignedIn = signedIn;
+    }
+
+    /**
+     * Asked with the account (see mIsSignedIn). A VR client's answer isn't the TV sign-in's (see isAuth): the history goes with that one's
+     * (see FormatInfoWrapper#shouldBeSynced).
+     */
+    public boolean isSignedIn() {
+        return mIsSignedIn;
     }
 
     private void parseTrackingParams() {

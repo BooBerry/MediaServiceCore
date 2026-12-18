@@ -24,4 +24,11 @@ public interface Account {
      * The account has a YouTube channel. Without one YouTube refuses to create a playlist through the TV sign-in.
      */
     boolean hasChannel();
+
+    /**
+     * The account is signed in to the YouTube VR app as well (see SignInService#vrSignInObserve)
+     */
+    default boolean isVrSignedIn() {
+        return false;
+    }
 }

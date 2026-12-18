@@ -76,6 +76,7 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
     private float mLoudnessDb;
     private boolean mContainsAdaptiveVideoFormats;
     private boolean mIsAuth;
+    private boolean mIsSignedIn;
     private boolean mIsSynced;
     private boolean mIsUnknownError;
     private String mPaidContentText;
@@ -158,6 +159,7 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
         formatInfo.mStoryboardSpec = videoInfo.getStoryboardSpec();
         formatInfo.mIsUnplayable = videoInfo.isUnplayable() && !formatInfo.containsUrlFormats();
         formatInfo.mIsAuth = videoInfo.isAuth();
+        formatInfo.mIsSignedIn = videoInfo.isSignedIn();
         formatInfo.mIsUnknownError = videoInfo.isUnknownRestricted();
         formatInfo.mPlayabilityReason = videoInfo.getPlayabilityStatus();
         formatInfo.mPlayabilityStatus = videoInfo.getPlayabilityStatusName();
@@ -411,6 +413,15 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
     @Override
     public boolean isAuth() {
         return mIsAuth;
+    }
+
+    /**
+     * Its formats were asked with the account: the TV sign-in's, or a VR client's own (see VideoInfo#isSignedIn). Not changed by a sync
+     * with the TV sign-in's answer (see sync), which is of the history only.
+     */
+    @Override
+    public boolean isSignedIn() {
+        return mIsSignedIn;
     }
 
     @Override

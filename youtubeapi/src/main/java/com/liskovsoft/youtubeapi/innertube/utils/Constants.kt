@@ -112,6 +112,8 @@ internal object CLIENTS {
 
     // "Made for kids" videos aren't available with this client
     // Using a clientVersion>1.65 may return SABR streams only
+    // The YouTube VR app on a Quest 3: direct URLs and AV1, the original audio only (2026-12-18). A bot check or an age check stops it
+    // signed out; signed in to the VR app (see AuthService#getVrUserCode) it plays them. It refuses the TV sign-in's token (HTTP 400).
     val ANDROID_VR = CLIENT(
         NAME = "ANDROID_VR",
         VERSION = "1.65.10",
@@ -121,6 +123,19 @@ internal object CLIENTS {
         DEVICE_MAKE = "Oculus",
         DEVICE_MODEL = "Quest 3",
         USER_AGENT = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+    )
+
+    // The YouTube VR app on a Pico 4, as morphe's Android VR: SABR only, no direct URLs and no AV1, every audio track of a dubbed video
+    // (0e3GPea1Tyg: 24, ANDROID_VR's 1). The same client to YouTube as ANDROID_VR (28), and its sign-in.
+    val ANDROID_VR_PICO = CLIENT(
+        NAME = "ANDROID_VR",
+        VERSION = "1.73.21",
+        SDK_VERSION = 29,
+        OS_NAME = "Android",
+        OS_VERSION = "10",
+        DEVICE_MAKE = "Pico",
+        DEVICE_MODEL = "A8110",
+        USER_AGENT = "com.google.android.apps.youtube.vr.pico/1.73.21 (Linux; U; Android 10; A8110 Build/5.13.7) gzip"
     )
 
     val YTSTUDIO_ANDROID = CLIENT(

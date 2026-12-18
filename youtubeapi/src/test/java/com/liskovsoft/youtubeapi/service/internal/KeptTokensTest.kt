@@ -30,7 +30,40 @@ class KeptTokensTest {
     @After
     fun tearDown() {
         MediaServiceData.instance().keptAuthHeader = null
+        MediaServiceData.instance().keptVrAuthHeader = null
         MediaServiceData.instance().keptTvPoToken = null
+    }
+
+    /**
+     * The VR sign-in's header is kept apart from the TV one's: each comes back for its own refresh token
+     */
+    @Test
+    fun theVrHeaderComesBackApartFromTheTvOne() {
+        val createdMs = System.currentTimeMillis() - 10 * 60 * 1_000L
+        KeptTokens.storeAuthHeader("refresh1", AuthHeader.of("Bearer tv", createdMs, 3599))
+        KeptTokens.storeVrAuthHeader("vr1", AuthHeader.of("Bearer vr", createdMs, 3599))
+
+        assertEquals("Bearer tv", KeptTokens.loadAuthHeader("refresh1")!!.header)
+        assertEquals("Bearer vr", KeptTokens.loadVrAuthHeader("vr1")!!.header)
+        assertNull(KeptTokens.loadVrAuthHeader("refresh1"))
+        assertNull(KeptTokens.loadAuthHeader("vr1"))
+        assertEquals(false, MediaServiceData.instance().keptVrAuthHeader.contains("vr1"))
+
+        // A 401 with it: the next run doesn't take it
+        KeptTokens.clearVrAuthHeader("Bearer vr")
+
+        assertNull(KeptTokens.loadVrAuthHeader("vr1"))
+        assertEquals("Bearer tv", KeptTokens.loadAuthHeader("refresh1")!!.header)
+    }
+
+    /**
+     * Within its last ten minutes (a sixth of its hour) it's made again rather than taken
+     */
+    @Test
+    fun aVrHeaderNoLongerFreshIsMadeAgain() {
+        KeptTokens.storeVrAuthHeader("vr1", AuthHeader.of("Bearer vr", System.currentTimeMillis() - 51 * 60 * 1_000L, 3600))
+
+        assertNull(KeptTokens.loadVrAuthHeader("vr1"))
     }
 
     @Test
