@@ -471,7 +471,8 @@ public class YouTubeSignInService implements SignInService {
 
         String vr = account != null && account.isVrSignedIn() ? "ok" : "none";
 
-        return String.format("name=%s;header=%s;token=%s;vr=%s", name, header, token, vr);
+        // For the stats overlay's Account info: joined with ", ", as its other lists
+        return String.format("name=%s, header=%s, token=%s, vr=%s", name, header, token, vr);
     }
 
     /**
