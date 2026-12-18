@@ -260,7 +260,8 @@ public class YouTubeSignInService implements SignInService {
             }
         }
 
-        return String.format("name=%s;header=%s;token=%s", name, header, token);
+        // For the stats overlay's Account info: joined with ", ", as its other lists
+        return String.format("name=%s, header=%s, token=%s", name, header, token);
     }
 
     /**
