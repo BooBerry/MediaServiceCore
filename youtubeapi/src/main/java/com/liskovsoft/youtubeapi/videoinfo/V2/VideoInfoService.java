@@ -15,6 +15,8 @@ import com.liskovsoft.youtubeapi.app.PoTokenGate;
 import com.liskovsoft.youtubeapi.common.helpers.AppClient;
 import com.liskovsoft.googlecommon.common.helpers.ConnectionErrors;
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
+import com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper;
+import com.liskovsoft.youtubeapi.service.YouTubeSignInService;
 import com.liskovsoft.youtubeapi.service.internal.FormatInfoWrapper;
 import com.liskovsoft.youtubeapi.service.internal.MediaServiceData;
 import com.liskovsoft.youtubeapi.innertube.initialresponse.InitialResponseService;
@@ -63,12 +65,18 @@ public class VideoInfoService extends VideoInfoServiceBase {
     // The default order. The one chosen in the settings is the one used (see getVideoInfoTypes)
     private final static AppClient[] VIDEO_INFO_TYPE_LIST = {
             AppClient.TV, // Supports auth. Fixes "please sign in" bug! (the best for Premium users)
+            // With the VR app's own sign-in (see YouTubeSignInService#getVrAuthHeaders): every audio track, SABR only, no poToken, and the
+            // videos a bot check or an age check stops signed out. Without it, it and ANDROID_VR aren't asked (see withoutVrClients).
+            // Never a made-for-kids video ("This video is not available", signed in too).
+            AppClient.ANDROID_VR_PICO,
             // DASH formats. No account and no poToken, so it isn't refused for TV's reasons. In the 425 submissions analyzed to
             // 2026-12-08, 95.6% of its formats played while it was second (114 tries), 81.2% of TV_SAMSUNG's while that was (144).
             // Signed out, its formats were taken in all 33 fetches TV got the bot check in; TV_SAMSUNG, asked in 5 of them, got it too.
             AppClient.VISIONOS,
             // Supports auth. Still contains DASH formats. Signed in, it's asked where VISIONOS gets the bot check: VISIONOS goes after
             // the others then (see BOT_CHECK_SKIP_MS)
+            // ANDROID_VR_PICO's sign-in, on a Quest 3: direct URLs and AV1, the original audio only
+            AppClient.ANDROID_VR,
             AppClient.TV_SAMSUNG,
             AppClient.TV_DOWNGRADED, // works with old UAs like old Cobalt and old Xbox (non-tcl players)
             AppClient.WEB, // Fix video clip blocked in current location
@@ -80,7 +88,6 @@ public class VideoInfoService extends VideoInfoServiceBase {
             AppClient.MWEB, // single audio language
             //AppClient.TV_LEGACY,
             //AppClient.TV_EMBED, // single audio language
-            AppClient.ANDROID_VR, // doesn't require pot and cipher (often hangs?)
             //AppClient.TV_SIMPLY, // hangs?
             //AppClient.ANDROID_SDK_LESS, // doesn't require pot (hangs on Cronet!)
     };
@@ -190,6 +197,11 @@ public class VideoInfoService extends VideoInfoServiceBase {
      * none
      */
     private final ThreadLocal<String> mLastErrorAnswer = new ThreadLocal<>();
+    /**
+     * Of the last video info request on the thread: it went with the account, the TV sign-in's or the VR one's (see getVrVideoInfo).
+     * Its attempt says so (see toAttempt), whatever it got.
+     */
+    private final ThreadLocal<Boolean> mLastSignedIn = new ThreadLocal<>();
     /**
      * Of an error answer's text, at most: Google's "Sorry... automated queries" page says what it is in its first 200 characters
      */
@@ -481,6 +493,11 @@ public class VideoInfoService extends VideoInfoServiceBase {
                 return null;
             }
 
+            // Not without the account (see withoutVrClients): no attempt
+            if (isVrSkipped(type)) {
+                continue;
+            }
+
             VideoInfo answer = answers.get(type);
 
             if (answer != null) {
@@ -508,6 +525,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
             mLastResponseCode.set(0);
             mLastErrorAnswer.remove();
+            mLastSignedIn.remove();
             // Of a request before (e.g. another client's): this attempt's is its own
             RetrofitHelper.takeConnectException();
             PoTokenGate.takePoTokenConnectionFailure();
@@ -534,6 +552,13 @@ public class VideoInfoService extends VideoInfoServiceBase {
                     Log.e(TAG, "%s's poToken couldn't connect (%s): the next client is asked", type, connectionError);
                     webPoTokenFailure.error = e;
                     webPoTokenFailure.clients.add(type);
+                    continue;
+                }
+
+                // Only its VR sign-in's authorization couldn't be made (see getVrVideoInfo), e.g. "AuthError: invalid_grant": the client's
+                // failure, as its attempt says, and the next one is asked. Thrown on, it ended the fetch, TV failing before it.
+                if (e instanceof VrSignInException) {
+                    Log.e(TAG, "%s's VR sign-in failed (%s): asking the next client", type, e.getMessage());
                     continue;
                 }
 
@@ -811,6 +836,13 @@ public class VideoInfoService extends VideoInfoServiceBase {
     }
 
     private Attempt toAttempt(AppClient client, @Nullable VideoInfo result, boolean accepted) {
+        // An answer given before (see firstPlayable's second round) says how it was asked
+        boolean isSignedIn = result != null ? result.isSignedIn() : Boolean.TRUE.equals(mLastSignedIn.get());
+
+        return toAttemptOf(client, result, accepted).withSignedIn(isSignedIn);
+    }
+
+    private Attempt toAttemptOf(AppClient client, @Nullable VideoInfo result, boolean accepted) {
         if (accepted) {
             return Attempt.ok(client.name());
         }
@@ -911,7 +943,8 @@ public class VideoInfoService extends VideoInfoServiceBase {
             return picked;
         }
 
-        if (mNextInfoType != null) {
+        // A VR client the run went on to with the VR sign-in, which it doesn't have now (see withoutVrClients): the order's first instead
+        if (mNextInfoType != null && !isVrSkipped(mNextInfoType)) {
             return mNextInfoType;
         }
 
@@ -1248,7 +1281,117 @@ public class VideoInfoService extends VideoInfoServiceBase {
     }
 
     private VideoInfo getVideoInfo(AppClient client, String videoInfoQuery) {
+        if (client.isVrClient()) {
+            return getVrVideoInfo(client, videoInfoQuery);
+        }
+
         return getVideoInfo(client, videoInfoQuery, client.isAuthSupported() && mUseAuth);
+    }
+
+    /**
+     * Asked with the account of the VR app's sign-in (see YouTubeSignInService#getVrAuthHeaders), never without it: a VR client refuses the
+     * TV sign-in's (HTTP 400 INVALID_ARGUMENT), and without the account it's skipped (see isVrSkipped). Its answer isn't the TV sign-in's
+     * (see VideoInfo#isAuth): the history goes with that one's, as a VISIONOS answer's does (see FormatInfoWrapper#shouldBeSynced).
+     *
+     * @return null without the VR sign-in, asking nothing (it was taken back since the client was picked)
+     * @throws RuntimeException when the VR authorization can't be made (e.g. "AuthError: invalid_grant (www.youtube.com)"): the attempt
+     * fails so
+     */
+    @Nullable
+    private VideoInfo getVrVideoInfo(AppClient client, String videoInfoQuery) {
+        Map<String, String> vrHeaders;
+
+        try {
+            vrHeaders = mUseAuth ? FetchStages.time("vr sign-in", null, () -> getSignInService().getVrAuthHeaders()) : null;
+        } catch (RuntimeException e) {
+            throw new VrSignInException(e);
+        }
+
+        if (vrHeaders == null) {
+            Log.d(TAG, "%s isn't asked: no VR sign-in", client);
+            return null;
+        }
+
+        VideoInfo result;
+
+        try {
+            result = RetrofitOkHttpHelper.callWithAuthHeaders(vrHeaders, () -> getVideoInfo(client, videoInfoQuery, true));
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+
+        if (result != null) {
+            result.setAuth(false);
+        }
+
+        return result;
+    }
+
+    private static YouTubeSignInService getSignInService() {
+        return YouTubeSignInService.instance();
+    }
+
+    /**
+     * A VR client's attempt failed making its VR sign-in's authorization (see getVrVideoInfo), with why, e.g. "AuthError: invalid_grant
+     * (www.youtube.com)": not the network's failure, nor the fetch's
+     */
+    private static final class VrSignInException extends IllegalStateException {
+        private VrSignInException(RuntimeException cause) {
+            super(cause.getMessage(), cause);
+        }
+    }
+
+    /**
+     * The order without the VR clients when they'd go without the account (see getVrVideoInfo): signed out, none of their 108 attempts in
+     * the 112 submissions to 2026-12-18 played (each a made-for-kids video, which they never play), and a bot check or an age check stops
+     * them where signed in they play. With the VR sign-in, in their place. The order of the settings keeps them (see
+     * MediaServiceData#getChosenClientOrder).
+     */
+    public static List<String> withoutVrClients(List<String> order) {
+        return withoutVrClients(order, isVrSignedIn());
+    }
+
+    @VisibleForTesting
+    static List<String> withoutVrClients(List<String> order, boolean isVrSignedIn) {
+        if (isVrSignedIn) {
+            return order;
+        }
+
+        List<String> result = new ArrayList<>();
+
+        for (String client : order) {
+            if (!isVrClient(client)) {
+                result.add(client);
+            }
+        }
+
+        return result;
+    }
+
+    /**
+     * A VR client this fetch would ask without the account (see withoutVrClients): e.g. the run's client from before the VR sign-in was
+     * forgotten, or one of the order the fetch began with before Child mode went on (see mUseAuth)
+     */
+    private boolean isVrSkipped(AppClient client) {
+        return client.isVrClient() && !(mUseAuth && getSignInService().isVrSignedIn());
+    }
+
+    /**
+     * The VR clients go with the account (see getVrVideoInfo): it has the VR app's sign-in, and the videos aren't fetched without it (e.g.
+     * Child mode, see allowRestrictedVideos)
+     */
+    public static boolean isVrSignedIn() {
+        return instance().mIsRestrictedVideosAllowed && getSignInService().isVrSignedIn();
+    }
+
+    private static boolean isVrClient(String client) {
+        try {
+            return AppClient.valueOf(client).isVrClient();
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     private VideoInfo getVideoInfo(AppClient client, String videoInfoQuery, boolean auth) {
@@ -1288,6 +1431,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
     }
 
     private @Nullable VideoInfo getVideoInfo(Call<VideoInfo> wrapper, boolean auth) {
+        mLastSignedIn.set(auth);
         VideoInfo videoInfo = getBody(RetrofitHelper.getAuthResponse(wrapper, auth));
 
         if (videoInfo == null) {
@@ -1295,6 +1439,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
         }
 
         videoInfo.setAuth(auth);
+        videoInfo.setSignedIn(auth);
 
         return videoInfo;
     }

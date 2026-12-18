@@ -179,11 +179,40 @@ public interface MediaItemFormatInfo extends FormatInfoProvision {
     String getVisitorCookie();
     ClientInfo getClientInfo();
 
+    /**
+     * Its formats were asked with the account: the TV sign-in's (see isAuth), or a VR client's own sign-in's
+     */
+    default boolean isSignedIn() {
+        return isAuth();
+    }
+
     interface ClientInfo {
         String getClientName();
         String getClientVersion();
         String getOsName();
         String getOsVersion();
         String getUserAgent();
+
+        /**
+         * Of a client that says what device it runs on (e.g. ANDROID_VR's "Oculus"), as its player request does: its SABR stream says
+         * the same. Null for one that doesn't.
+         */
+        default String getDeviceMake() {
+            return null;
+        }
+
+        /**
+         * E.g. ANDROID_VR's "Quest 3", see getDeviceMake
+         */
+        default String getDeviceModel() {
+            return null;
+        }
+
+        /**
+         * Of an Android client, as its player request says, see getDeviceMake. 0 for another one.
+         */
+        default int getAndroidSdkVersion() {
+            return 0;
+        }
     }
 }

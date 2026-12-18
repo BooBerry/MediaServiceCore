@@ -12,6 +12,8 @@ import com.liskovsoft.youtubeapi.auth.V2.AuthService;
 import com.liskovsoft.googlecommon.common.models.auth.AccessToken;
 import com.liskovsoft.googlecommon.common.models.auth.AuthHeader;
 import com.liskovsoft.googlecommon.common.models.auth.info.AccountInt;
+import com.liskovsoft.googlecommon.common.helpers.ConnectionErrors;
+import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
 import com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper;
 import com.liskovsoft.googlecommon.service.oauth.YouTubeAccount;
 import com.liskovsoft.youtubeapi.service.internal.KeptTokens;
@@ -23,6 +25,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class YouTubeSignInService implements SignInService {
     private static final String TAG = YouTubeSignInService.class.getSimpleName();
@@ -74,6 +78,32 @@ public class YouTubeSignInService implements SignInService {
      */
     private long mUnauthorizedTimeMs;
     private final Object mCallAuthorizationsLock = new Object();
+    /**
+     * Of each VR sign-in's refresh token, the authorization header of the VR clients' requests (see getVrAuthHeaders). Read without a
+     * lock by onUnauthorized, which a request of the TV sign-in's waits for while a VR one is made.
+     */
+    private final Map<String, AuthHeader> mVrAuthorizations = new ConcurrentHashMap<>();
+    /**
+     * One VR header made at a time: the fetches that need it meanwhile wait for it
+     */
+    private final Object mVrAuthorizationsLock = new Object();
+    /**
+     * Why the last VR header couldn't be made, with the host (e.g. "AuthError: invalid_grant (www.youtube.com)"), null after one was
+     */
+    @Nullable
+    private volatile String mVrSignInError;
+    /**
+     * A VR header is being made ahead of the VR clients' requests (see prefetchVrAuthHeader): one at a time
+     */
+    private final AtomicBoolean mIsVrPrefetching = new AtomicBoolean();
+    /**
+     * A VR header made ahead failed this long ago at most: not made ahead again till then (see prefetchVrAuthHeader)
+     */
+    private static final long VR_PREFETCH_RETRY_MS = 60 * 1_000;
+    /**
+     * When making a VR header ahead last failed (see prefetchVrAuthHeader), 0 for never
+     */
+    private volatile long mVrPrefetchFailedMs;
 
     private static final class CallAccount {
         @Nullable
@@ -90,6 +120,8 @@ public class YouTubeSignInService implements SignInService {
 
         GlobalPreferences.setOnInit(() -> {
             mAccountManager.init();
+            // On a thread of its own, while the TV header is made on this one
+            prefetchVrAuthHeader();
             try {
                 updateAuthHeadersIfNeeded();
             } catch (Exception e) {
@@ -112,8 +144,185 @@ public class YouTubeSignInService implements SignInService {
         return mAccountManager.signInObserve();
     }
 
+    @Override
+    public Observable<String> vrSignInObserve(Account account) {
+        return mAccountManager.vrSignInObserve(account);
+    }
+
+    @Override
+    public void removeVrSignIn(Account account) {
+        mAccountManager.removeVrSignIn(account);
+    }
+
+    @Nullable
+    @Override
+    public String getVrSignInError() {
+        return mVrSignInError;
+    }
+
+    /**
+     * A VR sign-in replaced or forgotten (see YouTubeAccountManager#vrSignInObserve): the header made with its token isn't used
+     * @param oldToken the one it had, null for none
+     */
+    public void onVrSignInChanged(@Nullable String oldToken) {
+        if (oldToken != null) {
+            mVrAuthorizations.remove(oldToken);
+        }
+
+        mVrSignInError = null;
+        // A new sign-in is made ahead at once (see prefetchVrAuthHeader)
+        mVrPrefetchFailedMs = 0;
+    }
+
+    /**
+     * The account of this thread's requests (see callAs) has a VR sign-in: the VR clients send it (see getVrAuthHeaders)
+     */
+    public boolean isVrSignedIn() {
+        YouTubeAccount account = getThreadAccount();
+
+        return account != null && account.getVrRefreshToken() != null;
+    }
+
+    /**
+     * The headers of the VR clients' requests (see AppClient#isVrClient): the authorization of the VR sign-in of the account of this
+     * thread (see callAs), else of the selected one, and its page id, as the TV sign-in's goes with it (see syncWithRetrofit). Made again
+     * before it expires: it lasts an hour (3599 s, 2026-12-18), the TV one's 16.
+     * @return null without a VR sign-in: the VR clients go without the account
+     * @throws RuntimeException when it can't be made, why with the host (e.g. "refused (www.youtube.com)"): the VR client's attempt fails
+     * so, as one whose request failed. A sign-in taken back ("AuthError: invalid_grant") is forgotten: they go without the account after it.
+     */
+    @Nullable
+    public Map<String, String> getVrAuthHeaders() {
+        YouTubeAccount account = getThreadAccount();
+        String vrToken = account != null ? account.getVrRefreshToken() : null;
+
+        if (vrToken == null) {
+            return null;
+        }
+
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Authorization", getVrAuthorizationHeader(vrToken));
+
+        if (account.getPageIdToken() != null) {
+            headers.put("X-Goog-Pageid", account.getPageIdToken());
+        }
+
+        return headers;
+    }
+
+    private String getVrAuthorizationHeader(String vrToken) {
+        synchronized (mVrAuthorizationsLock) {
+            AuthHeader authorization = mVrAuthorizations.get(vrToken);
+
+            if (isFresh(authorization)) {
+                return authorization.header;
+            }
+
+            // The one a run before made, while it's fresh
+            AuthHeader kept = KeptTokens.loadVrAuthHeader(vrToken);
+
+            if (kept != null) {
+                mVrAuthorizations.put(vrToken, kept);
+                return kept.header;
+            }
+
+            long createdMs = System.currentTimeMillis();
+            AuthHeader authHeader;
+
+            try {
+                authHeader = AuthHeader.from(getAuthService().updateVrAccessToken(vrToken), createdMs);
+            } catch (RuntimeException e) {
+                String reason = ConnectionErrors.describe(e);
+                mVrSignInError = reason != null ? reason : e.getMessage();
+
+                if (e.getMessage() != null && e.getMessage().startsWith("AuthError: invalid_grant")) {
+                    Log.e(TAG, "The VR sign-in was taken back (%s): forgotten", e.getMessage());
+                    mVrAuthorizations.remove(vrToken);
+                    mAccountManager.forgetVrRefreshToken(vrToken);
+                }
+
+                throw e;
+            }
+
+            if (authHeader == null) {
+                // E.g. "HTTP 500 (www.youtube.com)"
+                String reason = RetrofitHelper.takeNoAnswerReason();
+                mVrSignInError = reason;
+                throw new IllegalStateException(reason);
+            }
+
+            mVrAuthorizations.put(vrToken, authHeader);
+            KeptTokens.storeVrAuthHeader(vrToken, authHeader);
+            mVrSignInError = null;
+
+            return authHeader.header;
+        }
+    }
+
+    /**
+     * The account of this thread's requests: its own (see callAs), else the selected one. Null when signed out.
+     */
+    @Nullable
+    private YouTubeAccount getThreadAccount() {
+        CallAccount callAccount = mCallAccount.get();
+        Account account = callAccount != null ? callAccount.mAccount : getSelectedAccount();
+
+        return account instanceof YouTubeAccount ? (YouTubeAccount) account : null;
+    }
+
     public void checkAuth() {
+        // Started first, on a thread of its own: its request runs alongside the TV header's, not after it
+        prefetchVrAuthHeader();
         updateAuthHeadersIfNeeded();
+    }
+
+    /**
+     * The selected account's VR header made ahead of the VR clients' requests, alongside the TV one (see checkAuth): taken from the run
+     * before while it's fresh (see KeptTokens), else made on a thread of its own, so a fetch that gets to a VR client doesn't wait for it
+     * (119 ms on Android_TV_4K, 2026-12-18), nor one that doesn't for nothing. Made again a sixth of its hour before it expires (see
+     * AuthHeader#isFresh). A VR request meanwhile waits for this one rather than make its own (see getVrAuthorizationHeader).
+     */
+    public void prefetchVrAuthHeader() {
+        Account account = getSelectedAccount();
+        String vrToken = account instanceof YouTubeAccount ? ((YouTubeAccount) account).getVrRefreshToken() : null;
+
+        // Failed lately (e.g. the token server answers HTTP 500): checkAuth runs before every content request, and each would ask again
+        long sinceFailedMs = System.currentTimeMillis() - mVrPrefetchFailedMs;
+        boolean isFailedLately = sinceFailedMs >= 0 && sinceFailedMs < VR_PREFETCH_RETRY_MS;
+
+        if (vrToken == null || isFresh(mVrAuthorizations.get(vrToken)) || isFailedLately || !mIsVrPrefetching.compareAndSet(false, true)) {
+            return;
+        }
+
+        RxHelper.runAsync(() -> {
+            try {
+                getVrAuthorizationHeader(vrToken);
+                mVrPrefetchFailedMs = 0;
+            } catch (RuntimeException e) {
+                // Made again by the next VR request, which fails with why (see getVrAuthHeaders)
+                Log.e(TAG, "Can't make the VR header ahead: %s", e.getMessage());
+                mVrPrefetchFailedMs = System.currentTimeMillis();
+            } finally {
+                mIsVrPrefetching.set(false);
+            }
+        });
+    }
+
+    /**
+     * Of a VR sign-in just made (see YouTubeAccountManager#vrSignInObserve): its first header, without a request
+     * @param createdMs when its token was asked for
+     */
+    public void onVrSignedIn(String vrRefreshToken, AccessToken token, long createdMs) {
+        AuthHeader authHeader = AuthHeader.from(token, createdMs);
+
+        if (authHeader != null) {
+            mVrAuthorizations.put(vrRefreshToken, authHeader);
+            KeptTokens.storeVrAuthHeader(vrRefreshToken, authHeader);
+        }
+    }
+
+    private static boolean isFresh(@Nullable AuthHeader authHeader) {
+        return authHeader != null && authHeader.isFresh();
     }
 
     private void updateAuthHeadersIfNeeded() {
@@ -260,7 +469,9 @@ public class YouTubeSignInService implements SignInService {
             }
         }
 
-        return String.format("name=%s;header=%s;token=%s", name, header, token);
+        String vr = account != null && account.isVrSignedIn() ? "ok" : "none";
+
+        return String.format("name=%s;header=%s;token=%s;vr=%s", name, header, token, vr);
     }
 
     /**
@@ -412,6 +623,15 @@ public class YouTubeSignInService implements SignInService {
      */
     @Nullable
     private String onUnauthorized(String header) {
+        // A VR one (see getVrAuthHeaders): made again by the next VR request, not retried with the TV sign-in's
+        for (Map.Entry<String, AuthHeader> entry : mVrAuthorizations.entrySet()) {
+            if (header.equals(entry.getValue().header)) {
+                mVrAuthorizations.remove(entry.getKey());
+                KeptTokens.clearVrAuthHeader(header);
+                return null;
+            }
+        }
+
         String refreshToken;
         boolean isRejected;
 

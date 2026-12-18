@@ -2,6 +2,7 @@ package com.liskovsoft.youtubeapi.service.internal;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 
 import com.liskovsoft.googlecommon.common.models.auth.AccessToken;
 import com.liskovsoft.mediaserviceinterfaces.SignInService.OnAccountChange;
@@ -73,6 +74,112 @@ public class YouTubeAccountManager {
                 // NOP
             }
         });
+    }
+
+    /**
+     * Signs the account in to the YouTube VR app (see SignInService#vrSignInObserve). The sign-in's Google account has to be the
+     * account's: else its token would go with this account's videos as another one's. Kept with this account only, not its brand
+     * accounts, which sign in on their own.
+     */
+    public Observable<String> vrSignInObserve(Account account) {
+        return RxHelper.createLong(emitter -> {
+            if (!(account instanceof YouTubeAccount)) {
+                RxHelper.onError(emitter, "No account to sign in to the VR app");
+                return;
+            }
+
+            UserCode userCode = getAuthService().getVrUserCode();
+
+            emitter.onNext(userCode.getUserCode());
+
+            try {
+                AccessToken token = getAuthService().getVrAccessTokenWait(userCode);
+                // Its lifetime counts from the answer: a few seconds late at most, within the margin it's made again in (see AuthHeader)
+                long createdMs = System.currentTimeMillis();
+                String authorization = String.format("%s %s", token.getTokenType(), token.getAccessToken());
+                checkVrAccount(account, getAuthService().getAccounts(authorization));
+                setVrRefreshToken((YouTubeAccount) account, token.getRefreshToken());
+                // Its first VR request doesn't make another
+                mSignInService.onVrSignedIn(token.getRefreshToken(), token, createdMs);
+
+                emitter.onComplete();
+            } catch (InterruptedException e) {
+                // NOP
+            }
+        });
+    }
+
+    /**
+     * The VR sign-in's accounts (see vrSignInObserve) have the account's email. One without an email isn't checked: a stored account
+     * has one since its first start.
+     * @throws IllegalStateException when they don't, naming the emails it was signed in with
+     */
+    @VisibleForTesting
+    static void checkVrAccount(Account account, List<AccountInt> vrAccounts) {
+        if (account.getEmail() == null) {
+            return;
+        }
+
+        StringBuilder emails = new StringBuilder();
+
+        for (AccountInt vrAccount : vrAccounts) {
+            if (account.getEmail().equalsIgnoreCase(vrAccount.getEmail())) {
+                return;
+            }
+
+            if (vrAccount.getEmail() != null && emails.indexOf(vrAccount.getEmail()) == -1) {
+                emails.append(emails.length() > 0 ? ", " : "").append(vrAccount.getEmail());
+            }
+        }
+
+        throw new IllegalStateException(String.format("The VR app was signed in to %s, not %s",
+                emails.length() > 0 ? emails : "another account", account.getEmail()));
+    }
+
+    /**
+     * Of the account only: the stored one (the one given may be a copy the accounts were read again over, see syncStorage)
+     * @param token null: forgotten
+     */
+    private void setVrRefreshToken(YouTubeAccount account, @Nullable String token) {
+        String oldToken = account.getVrRefreshToken();
+
+        for (Account stored : mAccounts) {
+            YouTubeAccount youTubeAccount = (YouTubeAccount) stored;
+
+            if (youTubeAccount.equals(account)) {
+                youTubeAccount.setVrRefreshToken(token);
+            }
+        }
+
+        account.setVrRefreshToken(token);
+        persistAccounts();
+        mSignInService.onVrSignInChanged(oldToken);
+    }
+
+    public void removeVrSignIn(Account account) {
+        if (account instanceof YouTubeAccount) {
+            setVrRefreshToken((YouTubeAccount) account, null);
+        }
+    }
+
+    /**
+     * The VR sign-in was taken back (e.g. "AuthError: invalid_grant"): forgotten by each account that has it, which then go without it
+     */
+    public void forgetVrRefreshToken(String token) {
+        boolean isForgotten = false;
+
+        for (Account stored : mAccounts) {
+            YouTubeAccount youTubeAccount = (YouTubeAccount) stored;
+
+            if (token.equals(youTubeAccount.getVrRefreshToken())) {
+                youTubeAccount.setVrRefreshToken(null);
+                isForgotten = true;
+            }
+        }
+
+        if (isForgotten) {
+            persistAccounts();
+        }
     }
 
     @Nullable
@@ -303,6 +410,8 @@ public class YouTubeAccountManager {
 
     private void onAccountChanged() {
         mSignInService.invalidateCache();
+        // The new account's VR header, ahead of its first video (see YouTubeSignInService#prefetchVrAuthHeader)
+        mSignInService.prefetchVrAuthHeader();
         AppService.instance().invalidateCache(); // regenerate visitor data
         FormatInfoWrapper.resetFormatForAccount();
 

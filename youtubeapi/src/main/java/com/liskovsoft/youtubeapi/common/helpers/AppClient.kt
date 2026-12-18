@@ -79,7 +79,13 @@ internal enum class AppClient(
     GEO(WEB),
     // Last, so the others keep their ordinals: the client in use is saved as one (see VideoInfoService#persistVideoInfoType)
     TV_SAMSUNG(CLIENTS.TV_SAMSUNG.NAME, CLIENTS.TV_SAMSUNG.VERSION, CLIENT_NAME_IDS[CLIENTS.TV_SAMSUNG.NAME],
-        userAgent = CLIENTS.TV_SAMSUNG.USER_AGENT!!, referer = CLIENTS.TV_SAMSUNG.REFERER, postDataBrowse = POST_DATA_BROWSE_TV);
+        userAgent = CLIENTS.TV_SAMSUNG.USER_AGENT!!, referer = CLIENTS.TV_SAMSUNG.REFERER, postDataBrowse = POST_DATA_BROWSE_TV),
+    // After TV_SAMSUNG, for the same reason. ANDROID_VR on a Pico 4: every audio track, SABR only (see CLIENTS.ANDROID_VR_PICO).
+    ANDROID_VR_PICO(CLIENTS.ANDROID_VR_PICO.NAME, CLIENTS.ANDROID_VR_PICO.VERSION, CLIENT_NAME_IDS[CLIENTS.ANDROID_VR_PICO.NAME],
+        userAgent = CLIENTS.ANDROID_VR_PICO.USER_AGENT!!, referer = null,
+        postData = String.format(POST_DATA_ANDROID_SDK, CLIENTS.ANDROID_VR_PICO.SDK_VERSION)
+                + String.format(POST_DATA_ANDROID_OS, CLIENTS.ANDROID_VR_PICO.OS_VERSION)
+                + String.format(POST_DATA_ANDROID_MODEL, CLIENTS.ANDROID_VR_PICO.DEVICE_MODEL, CLIENTS.ANDROID_VR_PICO.DEVICE_MAKE));
 
     constructor(baseClient: AppClient, clientVersion: String? = null, userAgent: String? = null, postData: String? = null, postDataBrowse: String? = null):
             this(baseClient.clientName, clientVersion ?: baseClient.clientVersion, baseClient.innerTubeName,
@@ -88,10 +94,23 @@ internal enum class AppClient(
 
     override fun getClientName() = clientName
     override fun getClientVersion() = clientVersion
-    // WEB's (and so INITIAL's and GEO's) are its user agent's (see BotGuardIdentity)
-    override fun getOsName() = if (userAgent == BotGuardIdentity.userAgent) "Android" else "Macintosh" // TODO: change later
-    override fun getOsVersion() = if (userAgent == BotGuardIdentity.userAgent) BotGuardIdentity.ANDROID_VERSION else "10_15_7" // TODO: change later
+    // WEB's (and so INITIAL's and GEO's) are its user agent's (see BotGuardIdentity). A VR client's are its player request's: its SABR
+    // stream says the device it asked as.
+    override fun getOsName() = vrDevice?.OS_NAME ?: if (userAgent == BotGuardIdentity.userAgent) "Android" else "Macintosh" // TODO: change later
+    override fun getOsVersion() = vrDevice?.OS_VERSION ?: if (userAgent == BotGuardIdentity.userAgent) BotGuardIdentity.ANDROID_VERSION else "10_15_7" // TODO: change later
     override fun getUserAgent() = userAgent
+    override fun getDeviceMake() = vrDevice?.DEVICE_MAKE
+    override fun getDeviceModel() = vrDevice?.DEVICE_MODEL
+    override fun getAndroidSdkVersion() = vrDevice?.SDK_VERSION ?: 0
+
+    /**
+     * The device a VR client's player request says it runs on, null for another client
+     */
+    private val vrDevice get() = when (this) {
+        ANDROID_VR -> CLIENTS.ANDROID_VR
+        ANDROID_VR_PICO -> CLIENTS.ANDROID_VR_PICO
+        else -> null
+    }
 
     fun getRefererUrl(videoId: String?): String? {
         if (videoId == null || referer == null)
@@ -118,7 +137,12 @@ internal enum class AppClient(
     val isWebPotRequired by lazy { Helpers.equalsAny(this, WEB, MWEB, WEB_EMBED, WEB_SAFARI, INITIAL, GEO) }
     val isTvPotRequired by lazy { Helpers.equalsAny(this, TV, TV_SAMSUNG) }
     // TODO: remove after implement SABR
-    val isPlaybackBroken by lazy { Helpers.equalsAny(this, INITIAL, WEB, WEB_CREATOR, WEB_MUSIC, WEB_SAFARI, ANDROID_VR, GEO, MWEB, WEB_EMBED, TV_EMBED, IOS) }
+    val isPlaybackBroken by lazy { Helpers.equalsAny(this, INITIAL, WEB, WEB_CREATOR, WEB_MUSIC, WEB_SAFARI, GEO, MWEB, WEB_EMBED, TV_EMBED, IOS) }
+    /**
+     * The YouTube VR app's: sent the account of its own sign-in (see YouTubeSignInService#getVrAuthHeaders), never the TV one's, which
+     * it refuses (HTTP 400 INVALID_ARGUMENT)
+     */
+    val isVrClient by lazy { Helpers.equalsAny(this, ANDROID_VR, ANDROID_VR_PICO) }
     val isReelClient by lazy { Helpers.equalsAny(this, ANDROID_REEL) }
     val isTVClient by lazy { name.startsWith("TV") }
     val isWebClient by lazy { Helpers.startsWithAny(name, "WEB", "MWEB", "INITIAL", "GEO") }

@@ -9,7 +9,8 @@ import java.security.MessageDigest
 
 /**
  * The tokens a run made that the next one may take while they're valid, rather than wait for new ones at its first video: the
- * authorization header of the selected account (see YouTubeSignInService) and the TV client's poToken (see TvPoTokenProvider).
+ * authorization header of the selected account (see YouTubeSignInService), its VR sign-in's (see YouTubeSignInService#getVrAuthHeaders)
+ * and the TV client's poToken (see TvPoTokenProvider).
  * Kept in MediaServiceData, which writes them at once: a run can end (e.g. be killed) seconds after making them.
  */
 internal object KeptTokens {
@@ -33,21 +34,51 @@ internal object KeptTokens {
      * The header made for the account, while it's fresh (see YouTubeSignInService#updateAuthHeaders)
      */
     @JvmStatic
-    fun loadAuthHeader(refreshToken: String?): AuthHeader? {
+    fun loadAuthHeader(refreshToken: String?): AuthHeader? = loadHeader(getData()?.keptAuthHeader, refreshToken)
+
+    @JvmStatic
+    fun storeAuthHeader(refreshToken: String?, authHeader: AuthHeader?) {
+        toKept(refreshToken, authHeader)?.let { getData()?.keptAuthHeader = it }
+    }
+
+    /**
+     * The VR clients' header made with the VR sign-in's refresh token, while it's fresh (see YouTubeSignInService#getVrAuthHeaders): it
+     * lasts an hour, so a run started within 50 minutes of the one before doesn't make it again
+     */
+    @JvmStatic
+    fun loadVrAuthHeader(vrRefreshToken: String?): AuthHeader? = loadHeader(getData()?.keptVrAuthHeader, vrRefreshToken)
+
+    @JvmStatic
+    fun storeVrAuthHeader(vrRefreshToken: String?, authHeader: AuthHeader?) {
+        toKept(vrRefreshToken, authHeader)?.let { getData()?.keptVrAuthHeader = it }
+    }
+
+    /**
+     * E.g. a request with it got 401: the next run doesn't take it. Only when it's the one kept.
+     */
+    @JvmStatic
+    fun clearVrAuthHeader(header: String) {
+        val data = getData() ?: return
+
+        if (load(data.keptVrAuthHeader, KeptAuthHeader::class.java)?.header == header) {
+            data.keptVrAuthHeader = null
+        }
+    }
+
+    private fun loadHeader(json: String?, refreshToken: String?): AuthHeader? {
         refreshToken ?: return null
-        val kept = load(getData()?.keptAuthHeader, KeptAuthHeader::class.java) ?: return null
+        val kept = load(json, KeptAuthHeader::class.java) ?: return null
         val header = kept.header ?: return null
 
         return if (kept.account == hash(refreshToken)) AuthHeader(header, kept.createdMs, kept.expiresMs).takeIf { it.isFresh() } else null
     }
 
-    @JvmStatic
-    fun storeAuthHeader(refreshToken: String?, authHeader: AuthHeader?) {
+    private fun toKept(refreshToken: String?, authHeader: AuthHeader?): String? {
         if (refreshToken == null || authHeader == null) {
-            return
+            return null
         }
 
-        getData()?.keptAuthHeader = toJson(KeptAuthHeader(authHeader.header, hash(refreshToken), authHeader.createdMs, authHeader.expiresMs))
+        return toJson(KeptAuthHeader(authHeader.header, hash(refreshToken), authHeader.createdMs, authHeader.expiresMs))
     }
 
     /**

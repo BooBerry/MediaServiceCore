@@ -23,6 +23,12 @@ public class YouTubeAccount implements Account {
     private String mChannelName;
     private String mProfileName;
     private String mSharedProfileName;
+    /**
+     * Of its sign-in to the YouTube VR app (see SignInService#vrSignInObserve), null for none. This account's only: a brand account of
+     * the same TV sign-in has its own.
+     */
+    @Nullable
+    private String mVrRefreshToken;
 
     public static YouTubeAccount from(AccountInt accountInt) {
         YouTubeAccount account = new YouTubeAccount();
@@ -58,6 +64,7 @@ public class YouTubeAccount implements Account {
         account.mChannelName = Helpers.parseStr(split, 8);
         account.mProfileName = Helpers.parseStr(split, 9);
         account.mSharedProfileName = Helpers.parseStr(split, 10);
+        account.mVrRefreshToken = Helpers.parseStr(split, 11);
 
         account.mImageUrl = YouTubeHelper.avatarBlockFix(account.mImageUrl);
 
@@ -81,7 +88,7 @@ public class YouTubeAccount implements Account {
     @Override
     public String toString() {
         return Helpers.mergeData(mId, mName, mImageUrl, mIsSelected, mRefreshToken, mEmail, mHasChannel, mPageIdToken, mChannelName,
-                mProfileName, mSharedProfileName);
+                mProfileName, mSharedProfileName, mVrRefreshToken);
     }
 
     @Override
@@ -179,6 +186,23 @@ public class YouTubeAccount implements Account {
         mIsSelected = selected;
     }
 
+    @Nullable
+    public String getVrRefreshToken() {
+        return mVrRefreshToken;
+    }
+
+    /**
+     * @param token null: its VR sign-in is forgotten
+     */
+    public void setVrRefreshToken(@Nullable String token) {
+        mVrRefreshToken = token;
+    }
+
+    @Override
+    public boolean isVrSignedIn() {
+        return mVrRefreshToken != null;
+    }
+
     /**
      * Every YouTube account has a channel<br/>
      * This method could be served as a simple testing<br/>
@@ -214,6 +238,10 @@ public class YouTubeAccount implements Account {
         if (mProfileName == null) {
             mProfileName = originAccount.mProfileName;
             mSharedProfileName = originAccount.mSharedProfileName;
+        }
+        // The accounts read again from YouTube on every start have none (see YouTubeAccountManager#syncStorage): it would be lost
+        if (mVrRefreshToken == null) {
+            mVrRefreshToken = originAccount.mVrRefreshToken;
         }
     }
 }

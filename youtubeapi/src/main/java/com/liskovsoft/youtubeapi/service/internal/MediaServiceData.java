@@ -12,6 +12,7 @@ import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
 import com.liskovsoft.sharedutils.prefs.SharedPreferencesBase;
 import com.liskovsoft.sharedutils.rx.RxHelper;
 import com.liskovsoft.youtubeapi.app.PoTokenGate;
+import com.liskovsoft.youtubeapi.common.helpers.AppClient;
 import com.liskovsoft.youtubeapi.app.models.cached.AppInfoCached;
 import com.liskovsoft.youtubeapi.app.models.cached.ClientDataCached;
 import com.liskovsoft.youtubeapi.app.playerdata.PlayerExtractorCache;
@@ -126,6 +127,7 @@ public class MediaServiceData {
     private boolean mIsWatchedQuickToggleHiding;
     private List<String> mClientOrder = new ArrayList<>();
     private String mKeptAuthHeader;
+    private String mKeptVrAuthHeader;
     private String mKeptTvPoToken;
 
     private static class MediaServiceCache extends SharedPreferencesBase {
@@ -494,6 +496,19 @@ public class MediaServiceData {
     }
 
     /**
+     * The VR clients' authorization header a run made, for the next one (see KeptTokens)
+     */
+    public String getKeptVrAuthHeader() {
+        return mKeptVrAuthHeader;
+    }
+
+    public void setKeptVrAuthHeader(String keptVrAuthHeader) {
+        mKeptVrAuthHeader = keptVrAuthHeader;
+
+        persistData();
+    }
+
+    /**
      * The TV client's poToken a run made, for the next one (see KeptTokens)
      */
     public String getKeptTvPoToken() {
@@ -511,7 +526,34 @@ public class MediaServiceData {
      * ones not in it (e.g. new ones), in their default order
      */
     public List<String> getClientOrder() {
+        // Without the VR app's sign-in, not the VR clients (see VideoInfoService#withoutVrClients)
+        return VideoInfoService.withoutVrClients(getChosenClientOrder());
+    }
+
+    /**
+     * The order chosen in the settings, the VR clients where they were put (see getClientOrder): the one the settings show and change,
+     * so that a change without the VR sign-in doesn't leave them out after it
+     */
+    public List<String> getChosenClientOrder() {
         return orderClients(mClientOrder, VideoInfoService.getDefaultClientOrder());
+    }
+
+    /**
+     * The client's requests go with the account: a TV client's with the TV sign-in's (see AppClient#isAuthSupported), a VR client's with
+     * its own when it has one (see VideoInfoService#isVrSignedIn). False for a name of no client.
+     */
+    public boolean isSignedInClient(@Nullable String client) {
+        if (client == null) {
+            return false;
+        }
+
+        try {
+            AppClient appClient = AppClient.valueOf(client);
+
+            return appClient.isAuthSupported() || (appClient.isVrClient() && VideoInfoService.isVrSignedIn());
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     /**
@@ -593,6 +635,7 @@ public class MediaServiceData {
         mIsWatchedQuickToggleHiding = Helpers.parseBoolean(split, 34);
         mAttestationWalls = Helpers.parseStr(split, 35);
         mScreenIdSecret = Helpers.parseStr(split, 36);
+        mKeptVrAuthHeader = Helpers.parseStr(split, 37);
 
         if (!isShortsSectionsMigrated) {
             mHiddenContent = migrateShortsSections(mHiddenContent);
@@ -648,7 +691,8 @@ public class MediaServiceData {
                         null, mVisitorCookie, null, null, mFailedAppInfo, mIsLegacyUIEnabled, mDataApiKey,
                         mIsShortsQuickToggleEnabled, mIsShortsQuickToggleHiding, true,
                         mClientOrder.isEmpty() ? null : mClientOrder, mKeptAuthHeader, mKeptTvPoToken,
-                        mIsWatchedQuickToggleEnabled, mIsWatchedQuickToggleHiding, mAttestationWalls, mScreenIdSecret));
+                        mIsWatchedQuickToggleEnabled, mIsWatchedQuickToggleHiding, mAttestationWalls, mScreenIdSecret,
+                        mKeptVrAuthHeader));
     }
 
     private void persistCachedDataInt() {
