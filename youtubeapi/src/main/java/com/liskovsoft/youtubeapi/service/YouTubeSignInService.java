@@ -154,6 +154,21 @@ public class YouTubeSignInService implements SignInService {
         mAccountManager.removeVrSignIn(account);
     }
 
+    /**
+     * Its Google Drive sign-in, kept with the account (see GoogleSignInService#signInObserve(Account))
+     * @param token null: forgotten
+     */
+    public void setDriveRefreshToken(Account account, @Nullable String token) {
+        mAccountManager.setDriveRefreshToken(account, token);
+    }
+
+    /**
+     * The Drive sign-in was taken back (e.g. "AuthError: invalid_grant"): forgotten by each account that has it
+     */
+    public void forgetDriveRefreshToken(String token) {
+        mAccountManager.forgetDriveRefreshToken(token);
+    }
+
     @Nullable
     @Override
     public String getVrSignInError() {
