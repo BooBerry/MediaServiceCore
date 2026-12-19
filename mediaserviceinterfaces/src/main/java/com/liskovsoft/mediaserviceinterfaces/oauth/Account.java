@@ -31,4 +31,12 @@ public interface Account {
     default boolean isVrSignedIn() {
         return false;
     }
+
+    /**
+     * The account is signed in to Google Drive as well (see GoogleSignInService#signInObserve(Account)): its backups and screenshots go
+     * to its own Drive
+     */
+    default boolean isDriveSignedIn() {
+        return false;
+    }
 }

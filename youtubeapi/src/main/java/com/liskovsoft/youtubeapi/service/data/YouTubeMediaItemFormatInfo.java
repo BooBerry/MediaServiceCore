@@ -46,6 +46,10 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
     private String mLiveLatencyClass;
     private boolean mIsStreamSeekable;
     private List<MediaFormat> mAdaptiveFormats;
+    /**
+     * See #isProtected
+     */
+    private boolean mIsProtected;
     private List<MediaFormat> mUrlFormats;
     private List<MediaSubtitle> mSubtitles;
     /**
@@ -158,6 +162,7 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
         // END Tracking params
         formatInfo.mStoryboardSpec = videoInfo.getStoryboardSpec();
         formatInfo.mIsUnplayable = videoInfo.isUnplayable() && !formatInfo.containsUrlFormats();
+        formatInfo.mIsProtected = videoInfo.isProtected();
         formatInfo.mIsAuth = videoInfo.isAuth();
         formatInfo.mIsSignedIn = videoInfo.isSignedIn();
         formatInfo.mIsUnknownError = videoInfo.isUnknownRestricted();
@@ -403,6 +408,11 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
         Storyboard storyboard = storyParser.extractStory();
 
         return YouTubeMediaItemStoryboard.from(storyboard);
+    }
+
+    @Override
+    public boolean isProtected() {
+        return mIsProtected;
     }
 
     @Override

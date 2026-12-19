@@ -29,6 +29,12 @@ public class YouTubeAccount implements Account {
      */
     @Nullable
     private String mVrRefreshToken;
+    /**
+     * Of its sign-in to Google Drive (see GoogleSignInService#signInObserve(Account)), null for none. This account's only: another
+     * account on the device, of another member of the household, never uploads to its Drive.
+     */
+    @Nullable
+    private String mDriveRefreshToken;
 
     public static YouTubeAccount from(AccountInt accountInt) {
         YouTubeAccount account = new YouTubeAccount();
@@ -65,6 +71,7 @@ public class YouTubeAccount implements Account {
         account.mProfileName = Helpers.parseStr(split, 9);
         account.mSharedProfileName = Helpers.parseStr(split, 10);
         account.mVrRefreshToken = Helpers.parseStr(split, 11);
+        account.mDriveRefreshToken = Helpers.parseStr(split, 12);
 
         account.mImageUrl = YouTubeHelper.avatarBlockFix(account.mImageUrl);
 
@@ -88,7 +95,7 @@ public class YouTubeAccount implements Account {
     @Override
     public String toString() {
         return Helpers.mergeData(mId, mName, mImageUrl, mIsSelected, mRefreshToken, mEmail, mHasChannel, mPageIdToken, mChannelName,
-                mProfileName, mSharedProfileName, mVrRefreshToken);
+                mProfileName, mSharedProfileName, mVrRefreshToken, mDriveRefreshToken);
     }
 
     @Override
@@ -203,6 +210,23 @@ public class YouTubeAccount implements Account {
         return mVrRefreshToken != null;
     }
 
+    @Nullable
+    public String getDriveRefreshToken() {
+        return mDriveRefreshToken;
+    }
+
+    /**
+     * @param token null: its Drive sign-in is forgotten
+     */
+    public void setDriveRefreshToken(@Nullable String token) {
+        mDriveRefreshToken = token;
+    }
+
+    @Override
+    public boolean isDriveSignedIn() {
+        return mDriveRefreshToken != null;
+    }
+
     /**
      * Every YouTube account has a channel<br/>
      * This method could be served as a simple testing<br/>
@@ -242,6 +266,9 @@ public class YouTubeAccount implements Account {
         // The accounts read again from YouTube on every start have none (see YouTubeAccountManager#syncStorage): it would be lost
         if (mVrRefreshToken == null) {
             mVrRefreshToken = originAccount.mVrRefreshToken;
+        }
+        if (mDriveRefreshToken == null) {
+            mDriveRefreshToken = originAccount.mDriveRefreshToken;
         }
     }
 }

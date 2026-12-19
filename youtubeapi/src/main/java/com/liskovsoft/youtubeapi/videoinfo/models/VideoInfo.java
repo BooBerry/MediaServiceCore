@@ -283,6 +283,38 @@ public class VideoInfo {
     }
 
     /**
+     * Every format the answer has is protected (see VideoFormat#isProtected): a film to rent or buy, or a free one of YouTube Movies,
+     * whose media the app has no license for on any client or format. NSY5ACZ7 slSgbbS1XCo: VISIONOS answered OK with 8 formats, every
+     * one with drmFamilies (FAIRPLAY), and the app tried three clients and five reloads before the player said "Media requires a
+     * DrmSessionManager" (#3-#6); KWBGDHPX's two films went the same way. False for an answer with no format.
+     */
+    public boolean isProtected() {
+        boolean hasFormat = false;
+
+        if (mAdaptiveFormats != null) {
+            for (AdaptiveVideoFormat format : mAdaptiveFormats) {
+                if (format == null || !format.isProtected()) {
+                    return false;
+                }
+
+                hasFormat = true;
+            }
+        }
+
+        if (mRegularFormats != null) {
+            for (RegularVideoFormat format : mRegularFormats) {
+                if (format == null || !format.isProtected()) {
+                    return false;
+                }
+
+                hasFormat = true;
+            }
+        }
+
+        return hasFormat;
+    }
+
+    /**
      * A stream that ended minutes ago and isn't processed yet: its formats are only the SABR URL's, still the live stream's segments
      * (no index range). Neither a live stream for SABR (the player's live timeline) nor a video (no segment durations): untried, so
      * another client's answer is taken, as for any SABR-only answer of a live or finished stream before 2026-11-15. A finished

@@ -18,6 +18,15 @@ object DriveService {
         return RxHelper.fromRunnable { DriveServiceInt.uploadFile(content, path) }
     }
 
+    /**
+     * A new file of its own type (e.g. a screenshot, "image/png") in the folders of the path: emits its ID (see
+     * DriveServiceInt.uploadNewFile)
+     */
+    @JvmStatic
+    fun uploadNewFile(file: File, path: Uri, mimeType: String): Observable<String> {
+        return RxHelper.fromCallable { DriveServiceInt.uploadNewFile(file, path, mimeType) }
+    }
+
     @JvmStatic
     fun getFile(path: Uri): Observable<InputStream?> {
         return RxHelper.fromCallable { DriveServiceInt.getFile(path) }

@@ -110,9 +110,58 @@ public class SectionListPagesTest {
         assertEquals(Collections.singletonList(MediaGroup.TYPE_HOME), types);
     }
 
+    /**
+     * Home's last page leads to its first one again, refreshed, under a key not read before: the section ends before its rows come
+     * round again
+     */
+    @Test
+    public void aSectionThatStartsOverEndsBeforeItsFirstPageAgain() {
+        List<List<MediaGroup>> pages = read(titled("key 1", null, "Recommended", "Trending", "Live"), (nextKey, groupType) -> {
+            mAsked.add(nextKey);
+            // Page 3 is the first one again, with a row fewer
+            return "key 1".equals(nextKey) ? titled("key 2", "Music", "Gaming") : titled("key 3", null, "Recommended", "Trending");
+        });
+
+        assertEquals(2, pages.size());
+        assertEquals(Arrays.asList("key 1", "key 2"), mAsked);
+    }
+
+    /**
+     * A later page whose first row has the first one's name isn't the start: one title is too little to tell it by
+     */
+    @Test
+    public void aRowNamedAsTheFirstOneIsntTheStart() {
+        List<List<MediaGroup>> pages = read(titled("key 1", "Shorts", "Recommended"), (nextKey, groupType) -> {
+            mAsked.add(nextKey);
+            return "key 1".equals(nextKey) ? titled("key 2", "Shorts", "Music") : titled(null, "Gaming", "Live");
+        });
+
+        assertEquals(3, pages.size());
+        assertEquals(Arrays.asList("key 1", "key 2"), mAsked);
+    }
+
+    /**
+     * A first page with fewer than two titled rows gives nothing to tell the start by: every page is read, up to the most pages
+     */
+    @Test
+    public void aFirstPageOfOneTitleIsntLookedForAgain() {
+        List<List<MediaGroup>> pages = read(titled("key 1", null, "Recommended"), (nextKey, groupType) -> {
+            mAsked.add(nextKey);
+            int number = Integer.parseInt(nextKey.substring("key ".length())) + 1;
+
+            return titled("key " + number, null, "Recommended");
+        });
+
+        assertEquals(YouTubeContentService.MAX_SECTION_LIST_PAGES, pages.size());
+    }
+
     private List<List<MediaGroup>> read(YouTubeContentService.SectionListPages source) {
+        return read(page("key 1"), source);
+    }
+
+    private List<List<MediaGroup>> read(kotlin.Pair<List<MediaGroup>, String> firstPage, YouTubeContentService.SectionListPages source) {
         return Observable.<List<MediaGroup>>create(emitter -> {
-            mService.emitGroupsPartial(emitter, page("key 1"), source);
+            mService.emitGroupsPartial(emitter, firstPage, source);
             emitter.onComplete();
         }).toList().blockingGet();
     }
@@ -133,18 +182,33 @@ public class SectionListPagesTest {
      * A page of one row, and the key of the page after it
      */
     private static kotlin.Pair<List<MediaGroup>, String> page(String nextKey) {
-        return new kotlin.Pair<>(Collections.singletonList(row()), nextKey);
+        return new kotlin.Pair<>(Collections.singletonList(row(null)), nextKey);
+    }
+
+    /**
+     * A page of rows of these titles (null: a row without one), and the key of the page after it
+     */
+    private static kotlin.Pair<List<MediaGroup>, String> titled(String nextKey, String... titles) {
+        List<MediaGroup> rows = new ArrayList<>();
+
+        for (String title : titles) {
+            rows.add(row(title));
+        }
+
+        return new kotlin.Pair<>(rows, nextKey);
     }
 
     /**
      * A row of Home with videos in it
      */
-    private static MediaGroup row() {
+    private static MediaGroup row(String title) {
         return (MediaGroup) Proxy.newProxyInstance(MediaGroup.class.getClassLoader(), new Class<?>[]{MediaGroup.class},
                 (proxy, method, args) -> {
                     switch (method.getName()) {
                         case "getType":
                             return MediaGroup.TYPE_HOME;
+                        case "getTitle":
+                            return title;
                         case "isEmpty":
                         case "isChannelRow":
                         case "isSearchTopicRow":

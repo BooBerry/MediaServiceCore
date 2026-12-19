@@ -182,6 +182,55 @@ public class YouTubeAccountManager {
         }
     }
 
+    /**
+     * Its Google Drive sign-in (see GoogleSignInService#signInObserve(Account)), of the account only: the stored one (the one given may
+     * be a copy the accounts were read again over, see syncStorage)
+     * @param token null: forgotten
+     */
+    public void setDriveRefreshToken(Account account, @Nullable String token) {
+        if (!(account instanceof YouTubeAccount)) {
+            return;
+        }
+
+        // Restored before the lock, which their restore takes after its own
+        List<Account> accounts = getAccounts();
+
+        // Not between the merge and the replace of an account read again (see AccountList#add, syncStorage, at the start as the move
+        // of the shared Drive sign-ins): the replacing one would go without it
+        synchronized (mAccounts) {
+            for (Account stored : accounts) {
+                YouTubeAccount youTubeAccount = (YouTubeAccount) stored;
+
+                if (youTubeAccount.equals(account)) {
+                    youTubeAccount.setDriveRefreshToken(token);
+                }
+            }
+        }
+
+        ((YouTubeAccount) account).setDriveRefreshToken(token);
+        persistAccounts();
+    }
+
+    /**
+     * The Drive sign-in was taken back (e.g. "AuthError: invalid_grant"): forgotten by each account that has it, which then sign in again
+     */
+    public void forgetDriveRefreshToken(String token) {
+        boolean isForgotten = false;
+
+        for (Account stored : getAccounts()) {
+            YouTubeAccount youTubeAccount = (YouTubeAccount) stored;
+
+            if (token.equals(youTubeAccount.getDriveRefreshToken())) {
+                youTubeAccount.setDriveRefreshToken(null);
+                isForgotten = true;
+            }
+        }
+
+        if (isForgotten) {
+            persistAccounts();
+        }
+    }
+
     @Nullable
     public List<Account> getAccounts() {
         restoreAccountsOnce();

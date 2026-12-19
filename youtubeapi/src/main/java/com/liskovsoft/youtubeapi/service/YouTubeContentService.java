@@ -655,7 +655,8 @@ class YouTubeContentService implements ContentService {
 
     /**
      * The section's rows, then the ones of its next pages, each page as it comes. The server says whether there's a next one, so it's
-     * taken at its word only so far: up to MAX_SECTION_LIST_PAGES of them, none it gave before, and none once nobody listens.
+     * taken at its word only so far: up to MAX_SECTION_LIST_PAGES of them, none it gave before, none that begins as the first one
+     * did (see leadingTitles), and none once nobody listens.
      */
     @VisibleForTesting
     void emitGroupsPartial(ObservableEmitter<List<MediaGroup>> emitter, kotlin.Pair<List<MediaGroup>, String> groupsAndKey,
@@ -668,9 +669,16 @@ class YouTubeContentService implements ContentService {
         List<MediaGroup> groups = groupsAndKey.getFirst();
         String nextKey = groupsAndKey.getSecond();
         Set<String> readKeys = new HashSet<>();
+        List<String> firstTitles = leadingTitles(groups);
         int pageCount = 1;
 
         while (groups != null && !groups.isEmpty()) {
+            // The section's start again, under a key not read before: its rows would be shown twice
+            if (pageCount > 1 && firstTitles != null && firstTitles.equals(leadingTitles(groups))) {
+                Log.d(TAG, "emitGroupsPartial: page %s begins as the first one did, the section has started over", pageCount);
+                break;
+            }
+
             emitGroupsPartial(emitter, groups);
 
             if (nextKey == null || emitter.isDisposed()) {
@@ -700,6 +708,34 @@ class YouTubeContentService implements ContentService {
             groups = groupsAndKey != null ? groupsAndKey.getFirst() : null;
             nextKey = groupsAndKey != null ? groupsAndKey.getSecond() : null;
         }
+    }
+
+    /**
+     * How a page begins: the titles of its rows up to its second titled one, in order (null for a row without one), or null when it
+     * has fewer than two. Home's last page leads to its first one again, refreshed, under a new key (upstream MediaServiceCore
+     * 62962704, which tells it by the first row's title). One title is too little to tell it by: a later row may have the first
+     * one's name (e.g. Shorts) without being the start.
+     */
+    @Nullable
+    private static List<String> leadingTitles(List<MediaGroup> groups) {
+        if (groups == null) {
+            return null;
+        }
+
+        List<String> titles = new ArrayList<>();
+        int titled = 0;
+
+        for (MediaGroup group : groups) {
+            String title = group != null ? group.getTitle() : null;
+            boolean hasTitle = title != null && !title.isEmpty();
+            titles.add(hasTitle ? title : null);
+
+            if (hasTitle && ++titled == 2) {
+                return titles;
+            }
+        }
+
+        return null;
     }
 
     private void emitGroups(ObservableEmitter<List<MediaGroup>> emitter, List<MediaGroup> groups) {
