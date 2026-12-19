@@ -51,6 +51,12 @@ public class VideoFormat {
     private String mProjectionType;
     @JsonPath("$.xtags")
     private String mXtags;
+    /**
+     * Of a protected format (e.g. a film of YouTube Movies): the first DRM system it can be licensed for, e.g. FAIRPLAY, WIDEVINE. Null
+     * for a clear one (see VideoInfo#isProtected).
+     */
+    @JsonPath("$.drmFamilies[0]")
+    private String mDrmFamily;
     @JsonPath("$.audioTrack.id")
     private String mAudioTrackId;
     @JsonPath("$.audioTrack.audioIsDefault")
@@ -360,5 +366,12 @@ public class VideoFormat {
 
     public boolean isBroken() {
         return Helpers.allNulls(mUrl, mCipher, mSignatureCipher);
+    }
+
+    /**
+     * The format is protected: it can't be played without a license (see #mDrmFamily)
+     */
+    public boolean isProtected() {
+        return mDrmFamily != null;
     }
 }

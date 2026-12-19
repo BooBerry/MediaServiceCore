@@ -103,6 +103,12 @@ public interface MediaItemFormatInfo extends FormatInfoProvision {
     List<String> createUrlList();
     MediaItemStoryboard createStoryboard();
     boolean isUnplayable();
+    /**
+     * Every format it has is protected (DRM): it can't be played here on any client (e.g. a film of YouTube Movies)
+     */
+    default boolean isProtected() {
+        return false;
+    }
     boolean isUnknownError();
     String getPlayabilityReason();
     /**

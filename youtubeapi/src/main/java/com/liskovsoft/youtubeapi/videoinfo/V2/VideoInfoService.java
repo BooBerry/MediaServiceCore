@@ -1033,7 +1033,10 @@ public class VideoInfoService extends VideoInfoServiceBase {
      * warm-up's thread. Nothing when the video has no subtitles.
      */
     public void warmUpTranslationLanguages(String videoId) {
-        awaitCheck(checkTranslationLanguages(videoId, null));
+        // Its request timed as the warm-up's step (see FetchStages#describeWarmUp): its detail had nothing (D0NKKXXQ: "translation
+        // languages checked (7.8 s)", TT9GX87Y 15.3 s, QZYS3XHS 9.1 s and 11.6 s), what the time went to (its request, the visitor
+        // data, the parse) not told. A check already running (e.g. a fetch's ahead) is waited for as it is.
+        awaitCheck(checkTranslationLanguages(videoId, FetchStages.fork()));
     }
 
     /**
