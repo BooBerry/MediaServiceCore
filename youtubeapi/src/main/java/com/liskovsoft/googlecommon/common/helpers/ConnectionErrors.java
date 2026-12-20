@@ -14,6 +14,7 @@ import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 
 import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLPeerUnverifiedException;
 
 /**
  * Whether a request failed on its connection: it didn't connect, its name didn't resolve, or its answer didn't come. Not an answer
@@ -75,14 +76,81 @@ public final class ConnectionErrors {
     }
 
     /**
-     * Of the first connection failure among it and its causes (see #describe), with the host of the request that failed when its
-     * exception names it, e.g. "TLS failed (www.google.com)": BotGuard's requests go to two hosts, www.youtube.com and the
+     * As #describe, for what a person reads: a TLS failure whose certificate named another party than the server says whose (see
+     * #certificateOwnerOf), e.g. "TLS failed, answered with B31s's certificate". GFPDXMFC #6, #7: a Huawei LTE router (CN=B31s)
+     * answered for www.youtube.com, and the user was told "TLS failed (www.youtube.com)". Its start is #describe's, which code goes by.
+     */
+    @Nullable
+    public static String describeForPerson(@Nullable Throwable error) {
+        String description = describe(error);
+
+        if (!TLS_FAILED.equals(description)) {
+            return description;
+        }
+
+        String owner = certificateOwnerOf(error);
+
+        return owner != null ? description + ", answered with " + owner + "'s certificate" : description;
+    }
+
+    /**
+     * Of a TLS failure whose certificate didn't name the server (OkHttp's SSLPeerUnverifiedException: "Hostname www.youtube.com not
+     * verified: … DN: CN=B31s, O=Huawei, …"), who it named instead: its common name, else its organization, e.g. B31s. Something else
+     * answered for the server: a router's portal, a filter, a proxy. Null for another failure, or none named.
+     */
+    @Nullable
+    public static String certificateOwnerOf(@Nullable Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SSLPeerUnverifiedException) {
+                return ownerOfDn(cause.getMessage());
+            }
+
+            if (cause.getCause() == cause) {
+                break;
+            }
+        }
+
+        return null;
+    }
+
+    @Nullable
+    private static String ownerOfDn(@Nullable String message) {
+        int dn = message != null ? message.indexOf("DN: ") : -1;
+
+        if (dn < 0) {
+            return null;
+        }
+
+        int end = message.indexOf('\n', dn);
+        String names = message.substring(dn + 4, end > 0 ? end : message.length());
+        String commonName = null;
+        String organization = null;
+
+        for (String part : names.split(",")) {
+            String name = part.trim();
+
+            if (name.startsWith("CN=")) {
+                commonName = name.substring(3).trim();
+            } else if (name.startsWith("O=")) {
+                organization = name.substring(2).trim();
+            }
+        }
+
+        String owner = commonName != null && !commonName.isEmpty() ? commonName : organization;
+
+        // A name, not whatever text the certificate carries: told on the screen and in reports
+        return owner != null && owner.matches("[\\w .*-]{1,64}") ? owner : null;
+    }
+
+    /**
+     * Of the first connection failure among it and its causes (see #describeForPerson), with the host of the request that failed when
+     * its exception names it, e.g. "TLS failed (www.google.com)": BotGuard's requests go to two hosts, www.youtube.com and the
      * interpreter's www.google.com, and a network may block one only (N888ND4C: www.google.com failed TLS for days while YouTube
      * played). Null as #describe is.
      */
     @Nullable
     public static String describeWithHost(@Nullable Throwable error) {
-        String description = describe(error);
+        String description = describeForPerson(error);
 
         if (description == null) {
             return null;

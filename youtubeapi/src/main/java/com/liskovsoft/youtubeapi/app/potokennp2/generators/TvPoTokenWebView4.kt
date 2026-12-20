@@ -2,6 +2,7 @@ package com.liskovsoft.youtubeapi.app.potokennp2.generators
 
 import android.content.Context
 import android.hardware.display.DisplayManager
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.View
@@ -35,6 +36,9 @@ import com.liskovsoft.youtubeapi.app.potokennp2.misc.parseIntegrityTokenData
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.parseLooseJSON
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.potLibPrefix
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.runOnMainThread
+import com.liskovsoft.youtubeapi.app.potokennp2.misc.runOnMainThreadWhenIdle
+import com.liskovsoft.youtubeapi.service.internal.FormatInfoWrapper
+import com.liskovsoft.youtubeapi.videoinfo.V2.FetchStages
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.stringToU8
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.u8ToBase64
 import com.liskovsoft.youtubeapi.common.helpers.AppClient
@@ -43,6 +47,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.regex.Pattern
 
@@ -663,6 +668,31 @@ internal class TvPoTokenWebView4 private constructor(
          * Of the generator getting ready: BotGuard's requests and its run
          */
         private const val INIT_TIMEOUT_SEC = 20L
+        /**
+         * Of the poToken's stage: how its generator got ready (see describeInit)
+         */
+        private const val STAGE_INIT = "generator"
+
+        /**
+         * E.g. "main thread after 120 ms, WebView 4210 ms, BotGuard 5810 ms": the wait for the main thread, the WebView's making on it
+         * (Chromium's first init in a process) and BotGuard's run after it (its requests and its script). PHWFHRH5: the warm-up's
+         * poToken took 5.5-6.1 s, and nothing told the WebView's part from BotGuard's, where the first run's WebView init alone held the
+         * main thread past the ANR limit. Times -1 for not reached.
+         */
+        @JvmStatic
+        internal fun describeInit(postedMs: Long, webViewStartMs: Long, webViewEndMs: Long, nowMs: Long): String {
+            if (webViewStartMs < 0) {
+                return "main thread didn't run it in ${nowMs - postedMs} ms"
+            }
+
+            val waited = "main thread after ${webViewStartMs - postedMs} ms"
+
+            if (webViewEndMs < 0) {
+                return "$waited, WebView still being made after ${nowMs - webViewStartMs} ms"
+            }
+
+            return "$waited, WebView ${webViewEndMs - webViewStartMs} ms, BotGuard ${nowMs - webViewEndMs} ms"
+        }
 
         override fun newPoTokenGenerator(context: Context): PoTokenGenerator = newPoTokenGenerator(context, { REQUEST_KEY }, null)
 
@@ -693,23 +723,37 @@ internal class TvPoTokenWebView4 private constructor(
             val isTimedOut = AtomicBoolean()
             var initError: Throwable? = null
 
-            runOnMainThread {
+            // When the main thread began and ended making the WebView (see describeInit)
+            val postedMs = SystemClock.elapsedRealtime()
+            val webViewStartMs = AtomicLong(-1)
+            val webViewEndMs = AtomicLong(-1)
+
+            val make = Runnable make@{
                 if (isTimedOut.get()) {
-                    return@runOnMainThread
+                    return@make
                 }
 
+                webViewStartMs.set(SystemClock.elapsedRealtime())
                 val potWv = try {
                     TvPoTokenWebView4(context, requestKey, presetChallenge, attClient) { latch.countDown() }
                 } catch (e: Throwable) {
                     initError = BadWebViewException("${e::class.simpleName}: ${e.message}")
                     latch.countDown()
-                    return@runOnMainThread
+                    return@make
+                } finally {
+                    webViewEndMs.set(SystemClock.elapsedRealtime())
                 }
                 potWvRef.set(potWv)
                 potWv.loadHtmlAndObtainBotguard(context)
             }
 
+            // The warm-up's, which nobody waits for: once the main thread is idle, not between the browse screen's input and drawing.
+            // PHWFHRH5 #1: made 47 s into a first launch, its Chromium init held the input past the ANR limit.
+            if (FormatInfoWrapper.isPoTokenWarmUp()) runOnMainThreadWhenIdle(make) else runOnMainThread(make)
+
             val completed = latch.await(INIT_TIMEOUT_SEC, TimeUnit.SECONDS)
+            // The WebView's making apart from BotGuard's run, in the poToken's stage (see PoTokenGate#timePoToken)
+            FetchStages.mark(STAGE_INIT, describeInit(postedMs, webViewStartMs.get(), webViewEndMs.get(), SystemClock.elapsedRealtime()))
 
             initError?.let { throw it }
             val potWv = potWvRef.get()

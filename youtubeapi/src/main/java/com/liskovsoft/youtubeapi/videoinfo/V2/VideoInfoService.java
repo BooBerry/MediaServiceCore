@@ -14,6 +14,7 @@ import com.liskovsoft.youtubeapi.app.AppService;
 import com.liskovsoft.youtubeapi.app.PoTokenGate;
 import com.liskovsoft.youtubeapi.common.helpers.AppClient;
 import com.liskovsoft.googlecommon.common.helpers.ConnectionErrors;
+import com.liskovsoft.googlecommon.common.helpers.ErrorAnswers;
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
 import com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper;
 import com.liskovsoft.youtubeapi.service.YouTubeSignInService;
@@ -43,10 +44,6 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-import java.util.regex.Pattern;
-import okhttp3.MediaType;
-import okhttp3.ResponseBody;
-import java.io.IOException;
 import retrofit2.Call;
 import retrofit2.Response;
 
@@ -193,7 +190,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
      */
     private final ThreadLocal<Integer> mLastResponseCode = new ThreadLocal<>();
     /**
-     * Of the last video info request on the thread that the server answered with an error: how (see #describeErrorAnswer), null for
+     * Of the last video info request on the thread that the server answered with an error: how (see ErrorAnswers#describe), null for
      * none
      */
     private final ThreadLocal<String> mLastErrorAnswer = new ThreadLocal<>();
@@ -202,13 +199,6 @@ public class VideoInfoService extends VideoInfoServiceBase {
      * Its attempt says so (see toAttempt), whatever it got.
      */
     private final ThreadLocal<Boolean> mLastSignedIn = new ThreadLocal<>();
-    /**
-     * Of an error answer's text, at most: Google's "Sorry... automated queries" page says what it is in its first 200 characters
-     */
-    private static final int MAX_ERROR_TEXT_CHARS = 200;
-    private static final Pattern HTML_SCRIPTS = Pattern.compile("(?is)<(script|style)\\b.*?</\\1\\s*>");
-    private static final Pattern HTML_TAGS = Pattern.compile("(?s)<[^>]*>");
-    private static final Pattern SPACES = Pattern.compile("\\s+");
 
     private VideoInfoService() {
         mVideoInfoApi = RetrofitHelper.create(VideoInfoApi.class);
@@ -591,7 +581,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
                     noteAnswers(videoId, type, types[0], isRefusal(answers.get(types[0])));
 
                     if (!played.isUnplayable()) {
-                        noteBotChecks(answers, type);
+                        noteBotChecks(videoId, answers, type);
                     }
                 });
 
@@ -684,15 +674,26 @@ public class VideoInfoService extends VideoInfoServiceBase {
      */
     @VisibleForTesting
     void noteBotChecks(Map<AppClient, VideoInfo> answers, AppClient played) {
+        noteBotChecks(null, answers, played);
+    }
+
+    /**
+     * As #noteBotChecks(Map, AppClient), each check kept for the diagnostics with its video and answer (see BotChecks)
+     */
+    private void noteBotChecks(@Nullable String videoId, Map<AppClient, VideoInfo> answers, AppClient played) {
         long untilMs = SystemClock.elapsedRealtime() + BOT_CHECK_SKIP_MS;
 
         synchronized (mBotChecks) {
             mBotChecks.remove(played);
 
             for (Map.Entry<AppClient, VideoInfo> answer : answers.entrySet()) {
-                if (answer.getKey() != played && isBotCheck(answer.getValue())) {
+                VideoInfo info = answer.getValue();
+
+                if (answer.getKey() != played && isBotCheck(info)) {
                     Log.d(TAG, "%s is at the bot check: asked after the others for %s min", answer.getKey(), BOT_CHECK_SKIP_MS / 60_000);
                     mBotChecks.put(answer.getKey(), untilMs);
+                    BotChecks.record(answer.getKey().name(), played.name(), videoId, info.getPlayabilityStatusName(),
+                            info.getPlayabilityStatus());
                 }
             }
         }
@@ -1464,52 +1465,9 @@ public class VideoInfoService extends VideoInfoServiceBase {
      */
     private @Nullable <T> T getBody(@Nullable Response<T> response) {
         mLastResponseCode.set(response != null ? response.code() : 0);
-        mLastErrorAnswer.set(response != null && !response.isSuccessful() ? describeErrorAnswer(response) : null);
+        mLastErrorAnswer.set(response != null && !response.isSuccessful() ? ErrorAnswers.describe(response) : null);
 
         return response != null ? response.body() : null;
-    }
-
-    /**
-     * How the server answered with an error: how long it took from the request sent, its media type and the start of its text (an HTML
-     * page's without markup). EFKG1JZ4: TV's /player answered 403 after 9.5 s, and whether it was Google's "Sorry... automated queries"
-     * page, as the /next ones held as long were (PEXG2QKG), couldn't be told.
-     */
-    @Nullable
-    private static String describeErrorAnswer(Response<?> response) {
-        try {
-            okhttp3.Response raw = response.raw();
-            StringBuilder result = new StringBuilder("server ").append(raw.receivedResponseAtMillis() - raw.sentRequestAtMillis()).append(" ms");
-            ResponseBody body = response.errorBody();
-            MediaType type = body != null ? body.contentType() : null;
-
-            if (type != null) {
-                result.append(", ").append(type.type()).append('/').append(type.subtype());
-            }
-
-            String text = body != null ? toText(body.source().peek().readUtf8(Math.min(body.source().getBuffer().size(), 16_384))) : null;
-
-            if (text != null) {
-                result.append(": ").append(text);
-            }
-
-            return result.toString();
-        } catch (IOException | RuntimeException e) {
-            return null;
-        }
-    }
-
-    /**
-     * An answer's text, its markup and its spaces taken out, its first MAX_ERROR_TEXT_CHARS: null for none
-     */
-    @Nullable
-    private static String toText(String body) {
-        String text = SPACES.matcher(HTML_TAGS.matcher(HTML_SCRIPTS.matcher(body).replaceAll(" ")).replaceAll(" ")).replaceAll(" ").trim();
-
-        if (text.isEmpty()) {
-            return null;
-        }
-
-        return text.length() > MAX_ERROR_TEXT_CHARS ? text.substring(0, MAX_ERROR_TEXT_CHARS) + "…" : text;
     }
 
     private VideoInfoHls getVideoInfoIOSHls(String videoId, String clickTrackingParams) {

@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import javax.net.ssl.SSLHandshakeException;
@@ -36,6 +37,7 @@ public class BotCheckTest {
     public void setUp() {
         getService().clearBotChecks();
         getService().clearPickedClient();
+        BotChecks.reset();
     }
 
     @After
@@ -57,6 +59,21 @@ public class BotCheckTest {
         // Switched to it (switch_next_client_now): the fetch begins past it
         assertEquals(Arrays.asList(AppClient.TV_DOWNGRADED, AppClient.WEB, AppClient.TV, AppClient.TV_SAMSUNG, AppClient.VISIONOS),
                 getService().getAskOrder(null, ORDER, AppClient.VISIONOS));
+    }
+
+    /**
+     * 835A3C7V, MZRKFQXG: a start on another client said only "TV at the bot check 2 s ago", and the check was in no record. It's kept
+     * for the diagnostics: which client, of the one that played after it, and its answer.
+     */
+    @Test
+    public void aBotCheckIsKeptForTheDiagnostics() throws Exception {
+        getService().noteBotChecks(answers(AppClient.VISIONOS, answer("LOGIN_REQUIRED")), AppClient.TV_DOWNGRADED);
+
+        List<BotChecks.Check> checks = BotChecks.snapshot();
+        assertEquals(1, checks.size());
+        assertEquals("VISIONOS", checks.get(0).client);
+        assertEquals("TV_DOWNGRADED", checks.get(0).playedOn);
+        assertEquals("LOGIN_REQUIRED", checks.get(0).status);
     }
 
     /**

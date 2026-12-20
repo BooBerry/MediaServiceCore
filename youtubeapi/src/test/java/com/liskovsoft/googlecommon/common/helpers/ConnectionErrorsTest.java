@@ -12,6 +12,7 @@ import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 
 import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLPeerUnverifiedException;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -77,6 +78,28 @@ public class ConnectionErrorsTest {
         assertEquals(ConnectionErrors.TLS_FAILED, ConnectionErrors.describeWithHost(new SSLHandshakeException("Connection closed by peer")));
         // Not a connection's: nothing
         assertNull(ConnectionErrors.describeWithHost(new IllegalStateException("Interrupted OkHttp request to https://www.google.com/")));
+    }
+
+    /**
+     * GFPDXMFC #6, #7: a Huawei LTE router answered for www.youtube.com with its own certificate (CN=B31s), told only "TLS failed
+     * (www.youtube.com)". Whose certificate answered is told, after the words code goes by.
+     */
+    @Test
+    public void aCertificateOfAnotherPartyIsNamed() {
+        IllegalStateException player = new IllegalStateException("OkHttp request to https://www.youtube.com/youtubei/v1/player",
+                new SSLPeerUnverifiedException("Hostname www.youtube.com not verified:\n    certificate: sha256/AbCd=\n"
+                        + "    DN: CN=B31s, O=Huawei, L=Shenzhen, C=CN\n    subjectAltNames: []"));
+
+        assertEquals("B31s", ConnectionErrors.certificateOwnerOf(player));
+        assertEquals(ConnectionErrors.TLS_FAILED, ConnectionErrors.describe(player));
+        assertEquals("TLS failed, answered with B31s's certificate (www.youtube.com)", ConnectionErrors.describeWithHost(player));
+        // Its organization with no common name
+        assertEquals("Huawei", ConnectionErrors.certificateOwnerOf(
+                new SSLPeerUnverifiedException("Hostname a not verified:\n    DN: O=Huawei, C=CN\n")));
+        // Not a name: not told
+        assertNull(ConnectionErrors.certificateOwnerOf(new SSLPeerUnverifiedException("Hostname a not verified:\n    DN: CN=<b>\n")));
+        // Another TLS failure: as before
+        assertEquals(ConnectionErrors.TLS_FAILED, ConnectionErrors.describeForPerson(new SSLHandshakeException("Connection closed")));
     }
 
     /**
