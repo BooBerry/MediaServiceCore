@@ -14,12 +14,15 @@ import com.liskovsoft.youtubeapi.common.helpers.AppConstants;
 import java.io.UnsupportedEncodingException;
 import java.net.URLDecoder;
 import java.text.DecimalFormat;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
+import java.util.TimeZone;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -187,6 +190,25 @@ public class ServiceHelper {
         }
 
         return true;
+    }
+
+    /**
+     * Unix seconds (e.g. "1797850800") as the microformat writes its timestamps ("2026-12-21T07:00:00+00:00", see
+     * DateHelper#toUnixTimeMs). Null when it isn't a whole number.
+     */
+    public static String toUtcTimestamp(String unixSeconds) {
+        if (unixSeconds == null) {
+            return null;
+        }
+
+        try {
+            long seconds = Long.parseLong(unixSeconds.trim());
+            SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'+00:00'", Locale.US);
+            format.setTimeZone(TimeZone.getTimeZone("UTC"));
+            return format.format(new Date(seconds * 1_000));
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     public static long toMillis(String currentTimeSec) {

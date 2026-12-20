@@ -341,7 +341,10 @@ internal data class ChapterItemWrapper(
     val title: TextItem?,
     val startMillis: String?,
     val durationMillis: String?,
-    val thumbnailDetails: ThumbnailItem?
+    val thumbnailDetails: ThumbnailItem?,
+
+    // A part of the most replayed graph (MARKER_TYPE_HEATMAP): how much it's watched again, from 0 to 1
+    val intensityScoreNormalized: Double?
 )
 
 internal data class MacroMarkersListItemRenderer(

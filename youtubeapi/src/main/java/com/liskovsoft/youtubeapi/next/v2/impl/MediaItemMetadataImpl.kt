@@ -213,6 +213,10 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
         }
     }
 
+    private val heatmapItem: Heatmap? by lazy {
+        watchNextResult.getHeatmapMarkers()?.let { HeatmapImpl.from(it) }
+    }
+
     private val notificationStateList by lazy {
         val currentId = notificationPreference?.getCurrentStateId()
         val result = notificationPreference?.getItems()?.mapNotNull {
@@ -378,6 +382,10 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
 
     override fun getChapters(): List<ChapterItem>? {
         return chapterList
+    }
+
+    override fun getHeatmap(): Heatmap? {
+        return heatmapItem
     }
 
     override fun getNotificationStates(): List<NotificationState?>? {

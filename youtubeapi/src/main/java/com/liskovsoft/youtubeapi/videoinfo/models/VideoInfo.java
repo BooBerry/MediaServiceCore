@@ -111,6 +111,13 @@ public class VideoInfo {
     @JsonPath("$.microformat.playerMicroformatRenderer.liveBroadcastDetails.startTimestamp")
     private String mStartTimestamp;
 
+    /**
+     * When a premiere or a live stream yet to start is to start (Unix seconds). The TV client's answer has it here alone, with no
+     * microformat (R19FrlmQu7I, LIVE_STREAM_OFFLINE, 2026-12-20).
+     */
+    @JsonPath("$.playabilityStatus.liveStreamability.liveStreamabilityRenderer.offlineSlate.liveStreamOfflineSlateRenderer.scheduledStartTime")
+    private String mScheduledStartTime;
+
     @JsonPath("$.microformat.playerMicroformatRenderer.uploadDate")
     private String mUploadDate;
 
@@ -515,8 +522,12 @@ public class VideoInfo {
         return mTrailerVideoId;
     }
 
+    /**
+     * When the live stream starts or started, e.g. "2026-12-21T07:00:00+00:00". From the microformat, else from the slate of one yet to
+     * start (see mScheduledStartTime).
+     */
     public String getStartTimestamp() {
-        return mStartTimestamp;
+        return mStartTimestamp != null ? mStartTimestamp : ServiceHelper.toUtcTimestamp(mScheduledStartTime);
     }
 
     public String getUploadDate() {
