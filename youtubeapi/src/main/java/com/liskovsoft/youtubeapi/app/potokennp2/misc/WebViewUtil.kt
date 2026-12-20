@@ -1,6 +1,7 @@
 package com.liskovsoft.youtubeapi.app.potokennp2.misc
 
 import android.app.ActivityManager
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.hardware.usb.UsbManager
 import android.os.Build
@@ -43,6 +44,34 @@ internal fun checkNotInBackground() {
     if (info.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE) {
         throw PoTokenException("The app is in the background (importance ${info.importance}): no WebView made")
     }
+}
+
+/**
+ * A low-RAM device (see ActivityManager#isLowRamDevice) whose process was last told memory is critical while it runs in front
+ * (RUNNING_CRITICAL, before UI_HIDDEN): Chromium's first init on the main thread may wait on the disk for many seconds then.
+ * electriceel PHWFHRH5 #1: a 907 MB TV's first launch ANR'd 47 s in, its main thread in WebViewChromium.init (state D) for the warm-up's
+ * poToken, the trim level 15 given 44 s before; the next run's warm-up made it in 5.5-6.1 s. False when not known.
+ */
+internal fun isLowRamUnderPressure(context: Context?): Boolean {
+    if (context == null) {
+        return false
+    }
+
+    val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+    val info = ActivityManager.RunningAppProcessInfo()
+
+    try {
+        if (!manager.isLowRamDevice) {
+            return false
+        }
+
+        ActivityManager.getMyMemoryState(info)
+    } catch (e: RuntimeException) {
+        return false
+    }
+
+    return info.lastTrimLevel >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+            && info.lastTrimLevel < ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
 }
 
 internal fun hasThermalServiceBug(context: Context): Boolean {
@@ -199,6 +228,23 @@ internal fun runOnMainThread(
     }
     if (!mainHandler.post(runnable)) {
         throw PoTokenException("Could not run on main thread")
+    }
+}
+
+/**
+ * Runs [runnable] on the main thread once it has nothing else queued (an idle handler, see MessageQueue#addIdleHandler): after the
+ * input, layout and drawing waiting there. For work nobody waits for (e.g. a warm-up's WebView, see TvPoTokenWebView4): made in the
+ * middle of the browse screen's start, its Chromium init held the input past the ANR limit (electriceel PHWFHRH5 #1).
+ *
+ * @throws PoTokenException if the `post` fails.
+ */
+internal fun runOnMainThreadWhenIdle(runnable: Runnable) {
+    // Added from the main thread: MessageQueue#addIdleHandler of another thread's looper is API 23's
+    runOnMainThread {
+        Looper.myQueue().addIdleHandler {
+            runnable.run()
+            false
+        }
     }
 }
 
