@@ -1,5 +1,6 @@
 package com.liskovsoft.youtubeapi.innertube.utils
 
+import com.liskovsoft.googlecommon.common.helpers.ServiceHelper
 import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper
 import com.liskovsoft.sharedutils.helpers.Helpers
 import com.liskovsoft.sharedutils.querystringparser.UrlQueryString
@@ -23,6 +24,8 @@ internal fun PlayerResult.getPlayabilityReason() = playabilityStatus?.reason
 internal fun PlayerResult.getPlayabilityDescription() = playabilityStatus?.errorScreen?.playerErrorMessageRenderer?.subreason?.getText()
 internal fun PlayerResult.isPlayableInEmbed() = playabilityStatus?.playableInEmbed ?: false
 internal fun PlayerResult.getStartTimestamp() = microformat?.playerMicroformatRenderer?.liveBroadcastDetails?.startTimestamp
+    ?: ServiceHelper.toUtcTimestamp(playabilityStatus?.liveStreamability?.liveStreamabilityRenderer?.offlineSlate
+        ?.liveStreamOfflineSlateRenderer?.scheduledStartTime)
 internal fun PlayerResult.getUploadDate() = microformat?.playerMicroformatRenderer?.uploadDate
 internal fun PlayerResult.getPaidContentText() = paidContentOverlay?.paidContentOverlayRenderer?.text?.getText()
 internal fun PlayerResult.getWatchTimeUrl() = playbackTracking?.videostatsWatchtimeUrl?.baseUrl

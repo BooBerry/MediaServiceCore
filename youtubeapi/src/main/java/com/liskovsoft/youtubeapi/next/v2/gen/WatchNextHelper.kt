@@ -81,6 +81,12 @@ internal fun WatchNextResult.getChapters() = getPlayerOverlays()?.decoratedPlaye
     ?: frameworkUpdates?.entityBatchUpdate?.mutations
         ?.firstNotNullOfOrNull { it?.payload?.macroMarkersListEntity?.markersList?.takeIf { it.markerType == MARKER_TYPE_CHAPTERS }?.markers }
 /**
+ * The most replayed graph: its parts (startMillis, durationMillis, intensityScoreNormalized) and the heights it's drawn between. Seen
+ * in the TV client's reply of 2026-10-05 (mY8W8kTtIuU, UCgVlHlNWpA), 100 parts, scores from 0 to 1.
+ */
+internal fun WatchNextResult.getHeatmapMarkers() = frameworkUpdates?.entityBatchUpdate?.mutations
+    ?.firstNotNullOfOrNull { it?.payload?.macroMarkersListEntity?.markersList?.takeIf { it.markerType == MARKER_TYPE_HEATMAP } }
+/**
  * YouTube labels the video as made with AI: the notice over the player that opens the description at "How this was made".
  * The same kind of notice says other things without that link (e.g. "PBS is an American public broadcast service."), and the
  * section of the description is there for an auto-dubbed video too, with no notice: neither is the label.
