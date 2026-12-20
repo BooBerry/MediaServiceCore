@@ -71,6 +71,12 @@ object NextExchanges {
      * Made with no purpose told
      */
     const val PURPOSE_OTHER = "other"
+    /**
+     * Why a /next refused as automated queries (Google's "Sorry" page, see NextRefusalProbes) gave nothing, before the host of the
+     * server (see WatchNextService#getWatchNext): "HTTP 403" first, as code matches it. electriceel asks such a video's metadata again
+     * less often than after other failures (see its SuggestionsController#onMetadataFailed).
+     */
+    const val REFUSED_AS_AUTOMATED = "HTTP 403 automated queries"
     private const val PATH = "/youtubei/v1/next"
     /**
      * Of a failed answer's body, at most: an HTML page's text may come after its head, and the app keeps a page's whole text

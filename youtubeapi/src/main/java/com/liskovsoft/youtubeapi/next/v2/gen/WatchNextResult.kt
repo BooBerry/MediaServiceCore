@@ -165,8 +165,21 @@ internal data class WatchNextResult(
                     ) {
                         data class MarkersList(
                             val markers: List<ChapterItemWrapper?>?,
-                            val markerType: String?
-                        )
+                            val markerType: String?,
+                            val markersMetadata: MarkersMetadata?
+                        ) {
+                            data class MarkersMetadata(
+                                val heatmapMetadata: HeatmapMetadata?
+                            ) {
+                                /**
+                                 * The heights YouTube draws the most replayed graph between (e.g. 4 and 28)
+                                 */
+                                data class HeatmapMetadata(
+                                    val maxHeightDp: Int?,
+                                    val minHeightDp: Int?
+                                )
+                            }
+                        }
                     }
                 }
             }

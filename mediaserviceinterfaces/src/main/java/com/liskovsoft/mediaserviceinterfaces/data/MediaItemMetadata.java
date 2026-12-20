@@ -77,4 +77,10 @@ public interface MediaItemMetadata {
     default String getHowThisWasMade() {
         return null;
     }
+    /**
+     * YouTube's "Most replayed" graph of the video. Null when it has none (e.g. a video with few views, a live stream).
+     */
+    default Heatmap getHeatmap() {
+        return null;
+    }
 }

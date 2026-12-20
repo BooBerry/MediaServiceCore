@@ -22,8 +22,27 @@ internal data class PlayerResult(
         /**
          * Of one refused for the viewer's age (see VideoInfo#isAgeGated)
          */
-        val desktopLegacyAgeGateReason: Int?
+        val desktopLegacyAgeGateReason: Int?,
+        /**
+         * Of a premiere or a live stream yet to start: its slate, with when it's to start (see VideoInfo#getStartTimestamp)
+         */
+        val liveStreamability: LiveStreamability?
     ) {
+        data class LiveStreamability(
+            val liveStreamabilityRenderer: LiveStreamabilityRenderer?
+        ) {
+            data class LiveStreamabilityRenderer(
+                val offlineSlate: OfflineSlate?
+            ) {
+                data class OfflineSlate(
+                    val liveStreamOfflineSlateRenderer: LiveStreamOfflineSlateRenderer?
+                ) {
+                    data class LiveStreamOfflineSlateRenderer(
+                        val scheduledStartTime: String?
+                    )
+                }
+            }
+        }
         data class ErrorScreen(
             val playerLegacyDesktopYpcTrailerRenderer: PlayerLegacyDesktopYpcTrailerRenderer?,
             val playerErrorMessageRenderer: PlayerErrorMessageRenderer?

@@ -1,13 +1,12 @@
 package com.liskovsoft.youtubeapi.next.v2
 
-import android.os.SystemClock
 import com.liskovsoft.googlecommon.common.helpers.NextExchanges
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper
 import com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper
 import com.liskovsoft.sharedutils.rx.RxHelper
 import retrofit2.Call
 import retrofit2.Response
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * A video's /next refused as automated queries, asked again three ways at once to tell what is refused, each recorded with its
@@ -19,14 +18,14 @@ import java.util.concurrent.atomic.AtomicLong
  * /player on the same host and account answered every time. PEXG2QKG 2026-12-12: 5 of its /next refused, while the web client's /next
  * without the account (the info cards) answered at once, once on the same connection. Neither could tell the account, the request and
  * the network apart. A plain retry 11 s after a refusal passed there too: the control tells one that passed by itself from one a change
- * let through.
+ * let through. ECARW981 2026-12-19 (a VPN): all three refused each of the 9 times in 70 min, as were the info cards': the network.
  */
 internal object NextRefusalProbes {
     /**
-     * At most once in this long: a network refused for good would send three requests more for every one refused
+     * Probed once a run: every report of a refused network still says what is refused, where once every 5 minutes a network refused
+     * for good sent three requests more each time (ECARW981: 27 in 70 min, all refused)
      */
-    private const val INTERVAL_MS = 5 * 60_000L
-    private val lastStartMs = AtomicLong(-1)
+    private val started = AtomicBoolean(false)
 
     /**
      * Runs each probe: in the background, a test's at once
@@ -43,8 +42,8 @@ internal object NextRefusalProbes {
     }
 
     /**
-     * When the answer is a refusal as automated queries, and none was probed in the last 5 minutes, asks its request again three ways
-     * in the background
+     * When the answer is a refusal as automated queries, and none was probed in this run, asks its request again three ways in the
+     * background
      *
      * @param videoId the video it's of, recorded with each
      * @param request makes the refused request again
@@ -68,14 +67,11 @@ internal object NextRefusalProbes {
     }
 
     internal fun resetForTesting() {
-        lastStartMs.set(-1)
+        started.set(false)
     }
 
     private fun tryStart(): Boolean {
-        val nowMs = SystemClock.elapsedRealtime()
-        val lastMs = lastStartMs.get()
-
-        return (lastMs < 0 || nowMs - lastMs >= INTERVAL_MS) && lastStartMs.compareAndSet(lastMs, nowMs)
+        return started.compareAndSet(false, true)
     }
 
     private fun <T> probe(purpose: String, videoId: String?, authHeaders: Map<String, String>, request: () -> Call<T>) {

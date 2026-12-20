@@ -14,6 +14,10 @@ public interface SponsorSegment {
     String CATEGORY_PREVIEW_RECAP = "preview";
     String CATEGORY_POI_HIGHLIGHT = "poi_highlight";
     String CATEGORY_FILLER = "filler";
+    /**
+     * Hooks and greetings: a teaser of what comes later in the video, a greeting or a goodbye
+     */
+    String CATEGORY_HOOK = "hook";
     String ACTION_SKIP = "skip";
     String ACTION_MUTE = "mute";
 
