@@ -111,23 +111,18 @@ class NextRefusalProbesTest {
     }
 
     /**
-     * At most once in 5 minutes: a network refused for good would send three requests more for every one refused
+     * Once a run: a network refused for good sent three requests more every 5 minutes (ECARW981: 27 in 70 min, all refused)
      */
     @Test
-    fun theRefusalsAreAskedAgainAtMostOnceIn5Minutes() {
+    fun theRefusalsAreAskedAgainOnceARun() {
         RetrofitOkHttpHelper.authHeaders["Authorization"] = "Bearer account"
         val refusal = refused()
 
         probe(refusal)
-        SystemClock.sleep(5 * 60_000L - 1)
+        SystemClock.sleep(60 * 60_000L)
         probe(refusal)
 
         assertEquals(3, told.size)
-
-        SystemClock.sleep(1)
-        probe(refusal)
-
-        assertEquals(6, told.size)
     }
 
     /**

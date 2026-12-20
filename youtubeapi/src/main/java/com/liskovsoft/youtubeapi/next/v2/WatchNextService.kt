@@ -1,5 +1,6 @@
 package com.liskovsoft.youtubeapi.next.v2
 
+import android.os.SystemClock
 import com.liskovsoft.googlecommon.common.helpers.NextExchanges
 import com.liskovsoft.mediaserviceinterfaces.data.DislikeData
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
@@ -28,13 +29,19 @@ import com.liskovsoft.youtubeapi.service.YouTubeSignInService
 internal open class WatchNextService {
     private companion object {
         /**
-         * Why a /next refused as automated queries gave nothing (see getWatchNext): "HTTP 403" first, as code matches it
+         * Once the /next without the account was refused as automated queries too, it isn't asked for this long (see getWatchNext)
          */
-        const val REFUSED_AS_AUTOMATED = "HTTP 403 automated queries"
+        const val SIGNED_OUT_PAUSE_MS = 10 * 60_000L
     }
 
     private var mWatchNextApi = RetrofitHelper.create(WatchNextApi::class.java)
     private val mAppService = AppService.instance()
+    /**
+     * When the /next without the account was last refused as automated queries (SystemClock.elapsedRealtime), -1 never: it isn't
+     * asked again till SIGNED_OUT_PAUSE_MS after (see getWatchNext). The app's one instance is WatchNextServiceWrapper's.
+     */
+    @Volatile
+    private var mSignedOutRefusedMs = -1L
 
     fun getMetadata(videoId: String): MediaItemMetadata? {
         return getMetadata(videoId, null, 0)
@@ -150,7 +157,9 @@ internal open class WatchNextService {
      * Refused as automated queries with the account (Google's "Sorry" page, see NextRefusalProbes): asked once more without it, as the
      * web client's /next of the info cards is, which answered at once where the account's was refused (PEXG2QKG, 5 times). Else the
      * reason names the refusal: "HTTP 403 automated queries (www.youtube.com)", where a plain "HTTP 403" read as YouTube's own error.
-     * YA5NJ51X: every metadata /next refused for two days, no autoplay, and Next did nothing.
+     * YA5NJ51X: every metadata /next refused for two days, no autoplay, and Next did nothing.<br/>
+     * Once the one without the account is refused too, it isn't asked for SIGNED_OUT_PAUSE_MS: ECARW981 2026-12-19 (a VPN, 70 min),
+     * 1 of the 38 that finished answered, each held 5-10 s before its refusal, which every load of the metadata waited for.
      */
     private fun getWatchNext(videoId: String?, playlistId: String?, playlistIndex: Int, playlistParams: String?): WatchNextAnswer {
         val client = MediaGroupOptions.create(MediaGroup.TYPE_SUGGESTIONS).clientTV
@@ -167,23 +176,35 @@ internal open class WatchNextService {
             return WatchNextAnswer(response?.body())
         }
 
-        val reason = RetrofitHelper.withHost(REFUSED_AS_AUTOMATED, response.raw().request.url.host)
+        val reason = RetrofitHelper.withHost(NextExchanges.REFUSED_AS_AUTOMATED, response.raw().request.url.host)
 
-        if (RetrofitOkHttpHelper.getRequestAuthHeaders().isNotEmpty()) {
+        if (RetrofitOkHttpHelper.getRequestAuthHeaders().isNotEmpty() && !isSignedOutPaused()) {
             val signedOut = RetrofitOkHttpHelper.callWithAuthHeaders(emptyMap()) {
                 NextExchanges.purpose(NextExchanges.PURPOSE_METADATA_SIGNED_OUT, videoId) {
-                    RetrofitHelper.get(api.getWatchNextResult(query, visitorData))
+                    // As RetrofitHelper.get, its answer read for a refusal as automated queries
+                    RetrofitHelper.getAuthResponse(api.getWatchNextResult(query, visitorData), true)
                 }
             }
 
-            if (signedOut != null) {
-                return WatchNextAnswer(signedOut, true)
+            if (NextRefusalProbes.isRefusedAsAutomated(signedOut)) {
+                mSignedOutRefusedMs = SystemClock.elapsedRealtime()
             }
+
+            signedOut?.body()?.let { return WatchNextAnswer(it, true) }
         }
 
         RetrofitHelper.setFailureReason(reason)
 
         return WatchNextAnswer(null)
+    }
+
+    /**
+     * The /next without the account was refused as automated queries less than SIGNED_OUT_PAUSE_MS ago (see getWatchNext)
+     */
+    private fun isSignedOutPaused(): Boolean {
+        val refusedMs = mSignedOutRefusedMs
+
+        return refusedMs >= 0 && SystemClock.elapsedRealtime() - refusedMs < SIGNED_OUT_PAUSE_MS
     }
 
     private fun continueWatchNext(query: String, auth: Boolean = true): WatchNextResultContinuation? {
