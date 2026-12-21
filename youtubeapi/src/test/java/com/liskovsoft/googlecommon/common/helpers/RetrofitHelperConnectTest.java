@@ -2,6 +2,8 @@ package com.liskovsoft.googlecommon.common.helpers;
 
 import org.junit.Before;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
 
 import java.io.IOException;
 import java.lang.reflect.Proxy;
@@ -22,8 +24,10 @@ import static org.junit.Assert.fail;
 
 /**
  * A request that couldn't connect gets no response from getResponse, as one with no answer: the refusal is kept for the client's
- * attempt (see VideoInfoService#toAttempt), which read it as a null_response before
+ * attempt (see VideoInfoService#toAttempt), which read it as a null_response before. Robolectric's: an error answer is kept with the
+ * time of SystemClock (see ErrorAnswers#onAnswer).
  */
+@RunWith(RobolectricTestRunner.class)
 public class RetrofitHelperConnectTest {
     private static final String NEXT_URL = "https://www.youtube.com/youtubei/v1/next?key=secret&prettyPrint=false";
 
