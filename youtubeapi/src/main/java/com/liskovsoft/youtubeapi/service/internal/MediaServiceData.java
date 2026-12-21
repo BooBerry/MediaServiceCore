@@ -76,6 +76,11 @@ public class MediaServiceData {
      */
     public static final int CONTENT_STATIONS = 1 << 27;
     /**
+     * The shorts of the Shorts section the app has played, however little (see its VideoStateService): their tiles have no progress
+     * (see TileItem.getPercentWatched), and a looped short is left wherever its loop was. Read by the app. Off by default.
+     */
+    public static final int CONTENT_WATCHED_SHORTS = 1 << 28;
+    /**
      * Hide shorts everywhere, before Gaming, Music, Sports, Live and My videos had their own options
      */
     private static final int CONTENT_SHORTS_ALL_OLD = CONTENT_SHORTS_HOME | CONTENT_SHORTS_SEARCH
@@ -84,9 +89,9 @@ public class MediaServiceData {
     public static final int CONTENT_SHORTS_ALL = (CONTENT_SHORTS_ALL_OLD & ~(CONTENT_SHORTS_TRENDING_OLD | CONTENT_SHORTS_HISTORY)) | CONTENT_SHORTS_GAMING
             | CONTENT_SHORTS_MUSIC | CONTENT_SHORTS_SPORTS | CONTENT_SHORTS_LIVE | CONTENT_SHORTS_MY_VIDEOS;
     /**
-     * The watched videos of Home and Subscriptions, which the watched quick toggle turns off and on
+     * The watched videos of Home, Subscriptions and the Shorts section, which the watched quick toggle turns off and on
      */
-    public static final int CONTENT_WATCHED_ALL = CONTENT_WATCHED_HOME | CONTENT_WATCHED_SUBSCRIPTIONS;
+    public static final int CONTENT_WATCHED_ALL = CONTENT_WATCHED_HOME | CONTENT_WATCHED_SUBSCRIPTIONS | CONTENT_WATCHED_SHORTS;
     public static final int CONTENT_HIDDEN_DEFAULT = CONTENT_SHORTS_SUBSCRIPTIONS | CONTENT_SHORTS_HISTORY | CONTENT_SHORTS_NEWS
             | CONTENT_UPCOMING_HOME;
     private static MediaServiceData sInstance;
