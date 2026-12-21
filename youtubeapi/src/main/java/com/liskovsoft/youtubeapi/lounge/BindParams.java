@@ -1,6 +1,6 @@
 package com.liskovsoft.youtubeapi.lounge;
 
-import com.liskovsoft.sharedutils.helpers.Helpers;
+import okhttp3.HttpUrl;
 
 public class BindParams {
     //public static final String DEVICE_ID = "2a026ce9-4429-4c5e-8ef5-0101eddf5671"; // Should be random UUID
@@ -42,24 +42,21 @@ public class BindParams {
                                           String sessionId,
                                           String gSessionId,
                                           String screenIdSecret) {
-        String url = String.format("%s&name=%s&id=%s&loungeIdToken=%s&SID=%s&gsessionid=%s",
-                BIND_RPC_URL,
-                screenName,
-                deviceId,
-                loungeToken,
-                sessionId,
-                gSessionId);
+        // Each value encoded (upstream 2d5f89da). The name is the one the owner gave the device: a '#' in it ended the URL there, so
+        // the request went without its token and session and the lounge refused it on each try; a '&' or '+' changed the name.
+        // The secret is Base64: a bare '+' would reach the server as a space.
+        HttpUrl.Builder builder = HttpUrl.get(BIND_RPC_URL).newBuilder()
+                .addQueryParameter("name", screenName)
+                .addQueryParameter("id", deviceId)
+                .addQueryParameter("loungeIdToken", loungeToken)
+                .addQueryParameter("SID", sessionId)
+                .addQueryParameter("gsessionid", gSessionId);
 
-        if (screenIdSecret == null) {
-            return url;
+        if (screenIdSecret != null) {
+            builder.addQueryParameter(SCREEN_ID_SECRET, screenIdSecret)
+                    .addQueryParameter(ENFORCE_SCREEN_ID_SECRET, ENFORCE_SCREEN_ID_SECRET_VALUE);
         }
 
-        // Base64: its '+', '/' and '=' are encoded, a bare '+' would reach the server as a space
-        return String.format("%s&%s=%s&%s=%s",
-                url,
-                SCREEN_ID_SECRET,
-                Helpers.encode(screenIdSecret),
-                ENFORCE_SCREEN_ID_SECRET,
-                ENFORCE_SCREEN_ID_SECRET_VALUE);
+        return builder.build().toString();
     }
 }
