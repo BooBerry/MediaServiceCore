@@ -176,6 +176,8 @@ internal object RetrofitOkHttpHelper {
             val tokenStartMs = SystemClock.elapsedRealtime()
             val newHeader = getNewHeader(header)
             NextExchanges.onToken(newHeader != null, SystemClock.elapsedRealtime() - tokenStartMs)
+            // Told with the answer (see ErrorAnswers): a 401 recorded said nothing of whether the token was made again
+            ErrorAnswers.onUnauthorized(newHeader != null)
 
             if (newHeader == null) {
                 return@addInterceptor response

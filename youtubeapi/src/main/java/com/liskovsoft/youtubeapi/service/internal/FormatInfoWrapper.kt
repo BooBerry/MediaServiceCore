@@ -10,8 +10,10 @@ import com.liskovsoft.sharedutils.okhttp.OkHttpManager
 import com.liskovsoft.sharedutils.okhttp.RequestScope
 import com.liskovsoft.sharedutils.prefs.GlobalPreferences
 import com.liskovsoft.sharedutils.rx.RxHelper
+import com.liskovsoft.googlecommon.common.helpers.ConnectionErrors
 import com.liskovsoft.youtubeapi.app.AppService
 import com.liskovsoft.youtubeapi.app.PoTokenGate
+import com.liskovsoft.youtubeapi.app.potokennp2.misc.isLowRamUnderPressure
 import com.liskovsoft.youtubeapi.app.ReloadPlaybackGate
 import com.liskovsoft.youtubeapi.common.helpers.AppClient
 import com.liskovsoft.youtubeapi.innertube.InnertubeService
@@ -90,6 +92,12 @@ internal object FormatInfoWrapper {
     private const val WARM_UP_NOT_READY = "not ready"
     private const val WARM_UP_GOT = "got"
     private const val WARM_UP_NONE = "none"
+    /**
+     * The poToken's step not run: a low-RAM device's memory is critical (see isLowRamUnderPressure), and its WebView's init on the main
+     * thread may hold it past the ANR limit. The fetch makes it when it needs it.
+     */
+    private const val WARM_UP_SKIPPED_LOW_MEMORY = "skipped, low memory"
+    private const val WARM_UP_FAILURE_CHARS = 160
     /**
      * One warm-up at a time
      */
@@ -758,6 +766,13 @@ internal object FormatInfoWrapper {
      * Of a fetch's stage of the step (see WARM_UP_ constants), when it starts: "warm-up" added while the warm-up runs the step, which is
      * then what the stage waits for
      */
+    /**
+     * The warm-up makes the poToken now: nobody waits for it (see TvPoTokenWebView4#newPoTokenGenerator, which makes its WebView when
+     * the main thread is idle then)
+     */
+    @JvmStatic
+    fun isPoTokenWarmUp(): Boolean = mWarmUpStep == WARM_UP_POTOKEN
+
     @JvmStatic
     fun warmUpDetail(step: String, detail: String?): String? =
         if (mWarmUpStep != step) detail else if (detail != null) "$detail, ${FetchStages.WARM_UP}" else FetchStages.WARM_UP
@@ -802,7 +817,14 @@ internal object FormatInfoWrapper {
         }
 
         if (client.isTvPotRequired) {
-            runWarmUp(WARM_UP_POTOKEN, run) { if (PoTokenGate.getPoToken(client) != null) WARM_UP_GOT else WARM_UP_NONE }
+            runWarmUp(WARM_UP_POTOKEN, run) {
+                // A warm-up nobody waits for isn't worth an ANR: PHWFHRH5 #1, a 907 MB TV's first launch, memory critical
+                when {
+                    isLowRamUnderPressure(AppService.instance().context) -> WARM_UP_SKIPPED_LOW_MEMORY
+                    PoTokenGate.getPoToken(client) != null -> WARM_UP_GOT
+                    else -> WARM_UP_NONE
+                }
+            }
         }
     }
 
@@ -1016,6 +1038,24 @@ internal object FormatInfoWrapper {
     }
 
     /**
+     * Why a step threw, e.g. "PoTokenException: TvPoTokenWebView4: failed to initialize within the specified time", "TLS failed
+     * (www.google.com)": its class alone said nothing of why (V4JDT2VM, T8NCYJMZ: "PoTokenException"). At most WARM_UP_FAILURE_CHARS.
+     */
+    @JvmStatic
+    internal fun describeWarmUpFailure(e: Throwable): String {
+        val connection = ConnectionErrors.describeWithHost(e)
+
+        if (connection != null) {
+            return connection
+        }
+
+        val message = e.message?.takeIf { it.isNotBlank() } ?: return e.javaClass.simpleName
+        val text = "${e.javaClass.simpleName}: $message"
+
+        return if (text.length > WARM_UP_FAILURE_CHARS) text.substring(0, WARM_UP_FAILURE_CHARS) + "…" else text
+    }
+
+    /**
      * The step's stages are its detail (see FetchStages#describeWarmUp): e.g. whether the player data's player was preprocessed, and
      * how long that took, which only a fetch that waited for it showed before
      *
@@ -1031,7 +1071,7 @@ internal object FormatInfoWrapper {
             result = warmUp()
         } catch (e: Exception) {
             Log.e(TAG, "Can't warm up the %s: %s", step, e.message)
-            result = e.javaClass.simpleName
+            result = describeWarmUpFailure(e)
         } finally {
             mWarmUpStep = null
             recorder.end(result, FetchStages.describeWarmUp(stagesBefore))

@@ -170,6 +170,7 @@ public class RetrofitHelper {
         sErrorCode.remove();
         sHost.remove();
         sToldReason.remove();
+        ErrorAnswers.onRequest();
         // A /next it makes is recorded (see NextExchanges): its response, or why none came
         Object outerExchange = NextExchanges.begin();
         Response<T> answered = null;
@@ -187,6 +188,9 @@ public class RetrofitHelper {
                     sErrorCode.set(response.code());
                 }
             }
+
+            // An error answer is kept for its host: what the server said, for the error recorded later (see ErrorAnswers)
+            ErrorAnswers.onAnswer(response);
 
             return response;
         } catch (ConnectException e) {
