@@ -7,6 +7,10 @@ import org.chromium.net.NetworkException;
 import okhttp3.HttpUrl;
 
 import java.io.InterruptedIOException;
+import java.security.cert.CertificateNotYetValidException;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 import java.net.ConnectException;
 import java.net.NoRouteToHostException;
 import java.net.SocketException;
@@ -78,7 +82,9 @@ public final class ConnectionErrors {
     /**
      * As #describe, for what a person reads: a TLS failure whose certificate named another party than the server says whose (see
      * #certificateOwnerOf), e.g. "TLS failed, answered with B31s's certificate". GFPDXMFC #6, #7: a Huawei LTE router (CN=B31s)
-     * answered for www.youtube.com, and the user was told "TLS failed (www.youtube.com)". Its start is #describe's, which code goes by.
+     * answered for www.youtube.com, and the user was told "TLS failed (www.youtube.com)". One whose certificate wasn't valid yet on the
+     * device's date says the date (see #isDeviceDateWrong), e.g. "TLS failed, the device's date is 2017-01-01". Its start is
+     * #describe's, which code goes by.
      */
     @Nullable
     public static String describeForPerson(@Nullable Throwable error) {
@@ -88,9 +94,33 @@ public final class ConnectionErrors {
             return description;
         }
 
+        if (isDeviceDateWrong(error)) {
+            return description + ", the device's date is " + new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+        }
+
         String owner = certificateOwnerOf(error);
 
         return owner != null ? description + ", answered with " + owner + "'s certificate" : description;
+    }
+
+    /**
+     * A TLS failure for a certificate not valid yet on the device's date (CertificateNotYetValidException): a server's certificate is
+     * valid from when it was issued, so the device's clock is behind, e.g. not set yet after a boot. 24HGQG0D #1: a Mi Box 3 with no
+     * clock of its own asked for its Home section 54 s after a boot, its date 2017-01-01, and was told "TLS failed (www.youtube.com)":
+     * the real cause, its date, wasn't said.
+     */
+    public static boolean isDeviceDateWrong(@Nullable Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof CertificateNotYetValidException) {
+                return true;
+            }
+
+            if (cause.getCause() == cause) {
+                break;
+            }
+        }
+
+        return false;
     }
 
     /**
