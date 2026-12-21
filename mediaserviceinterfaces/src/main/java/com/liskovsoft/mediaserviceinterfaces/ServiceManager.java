@@ -14,6 +14,12 @@ public interface ServiceManager {
      * The formats kept are dropped: the next fetch of a video asks for them again (e.g. a reload that would get the same URLs)
      */
     void invalidateFormatCache();
+    /**
+     * Why the next fetch of the video's formats is made (e.g. "load", "streams refresh"): told by that fetch to another that waits for
+     * it. Nothing by default.
+     */
+    default void setFormatFetchTrigger(String videoId, String trigger) {
+    }
     void refreshCacheIfNeeded();
     /**
      * In the background: gets ready what the first video's formats wait for (e.g. while the user browses). With one running already,

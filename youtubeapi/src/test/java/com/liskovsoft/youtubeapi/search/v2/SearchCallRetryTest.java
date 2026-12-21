@@ -3,6 +3,8 @@ package com.liskovsoft.youtubeapi.search.v2;
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
 
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -30,7 +32,10 @@ import static org.junit.Assert.assertTrue;
  *
  * <p>The contract is pinned with a fake Call rather than a live server, so these tests need no network
  * and no extra test dependency.
+ *
+ * <p>Robolectric's: an error answer is kept with the time of SystemClock (see ErrorAnswers#onAnswer).
  */
+@RunWith(RobolectricTestRunner.class)
 public class SearchCallRetryTest {
     /** Mirrors retrofit2.OkHttpCall's single-shot semantics. */
     private static class SingleShotCall<T> implements Call<T> {

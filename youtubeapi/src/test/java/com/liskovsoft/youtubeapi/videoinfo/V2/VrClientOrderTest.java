@@ -19,11 +19,11 @@ import static org.junit.Assert.assertTrue;
 @RunWith(RobolectricTestRunner.class)
 public class VrClientOrderTest {
     /**
-     * Signed in to the VR app: Pico right after TV, Quest after VISIONOS
+     * Signed in to the VR app: the Galaxy XR right after TV, the Quest after VISIONOS
      */
     @Test
-    public void defaultOrderBeginsTvPicoVisionOsQuest() {
-        assertEquals(Arrays.asList("TV", "ANDROID_VR_PICO", "VISIONOS", "ANDROID_VR"), VideoInfoService.getDefaultClientOrder().subList(0, 4));
+    public void defaultOrderBeginsTvXrVisionOsQuest() {
+        assertEquals(Arrays.asList("TV", "ANDROID_XR", "VISIONOS", "ANDROID_VR"), VideoInfoService.getDefaultClientOrder().subList(0, 4));
     }
 
     /**
@@ -31,14 +31,14 @@ public class VrClientOrderTest {
      */
     @Test
     public void vrClientsSkippedWithoutTheVrSignIn() {
-        List<String> order = Arrays.asList("TV", "ANDROID_VR_PICO", "VISIONOS", "ANDROID_VR", "TV_SAMSUNG");
+        List<String> order = Arrays.asList("TV", "ANDROID_XR", "VISIONOS", "ANDROID_VR", "TV_SAMSUNG");
 
         assertEquals(Arrays.asList("TV", "VISIONOS", "TV_SAMSUNG"), VideoInfoService.withoutVrClients(order, false));
     }
 
     @Test
     public void vrClientsInPlaceWithTheVrSignIn() {
-        List<String> order = Arrays.asList("TV", "ANDROID_VR_PICO", "VISIONOS", "ANDROID_VR", "TV_SAMSUNG");
+        List<String> order = Arrays.asList("TV", "ANDROID_XR", "VISIONOS", "ANDROID_VR", "TV_SAMSUNG");
 
         assertEquals(order, VideoInfoService.withoutVrClients(order, true));
     }
@@ -59,18 +59,18 @@ public class VrClientOrderTest {
         List<String> order = MediaServiceData.instance().getClientOrder();
 
         assertFalse(order.contains("ANDROID_VR"));
-        assertFalse(order.contains("ANDROID_VR_PICO"));
-        assertTrue(MediaServiceData.instance().getChosenClientOrder().contains("ANDROID_VR_PICO"));
+        assertFalse(order.contains("ANDROID_XR"));
+        assertTrue(MediaServiceData.instance().getChosenClientOrder().contains("ANDROID_XR"));
     }
 
     /**
      * The client in use is kept as its ordinal: the new one goes last, the others keep theirs
      */
     @Test
-    public void picoIsTheLastClient() {
+    public void xrIsTheLastClient() {
         AppClient[] clients = AppClient.values();
 
-        assertEquals(AppClient.ANDROID_VR_PICO, clients[clients.length - 1]);
+        assertEquals(AppClient.ANDROID_XR, clients[clients.length - 1]);
         assertEquals(AppClient.TV_SAMSUNG, clients[clients.length - 2]);
     }
 
@@ -79,23 +79,23 @@ public class VrClientOrderTest {
      */
     @Test
     public void vrClientsSayTheirDevice() {
-        assertEquals("ANDROID_VR", AppClient.ANDROID_VR_PICO.getClientName());
-        assertEquals("Android", AppClient.ANDROID_VR_PICO.getOsName());
-        assertEquals("10", AppClient.ANDROID_VR_PICO.getOsVersion());
-        assertEquals("Pico", AppClient.ANDROID_VR_PICO.getDeviceMake());
-        assertEquals("A8110", AppClient.ANDROID_VR_PICO.getDeviceModel());
-        assertEquals(29, AppClient.ANDROID_VR_PICO.getAndroidSdkVersion());
+        assertEquals("ANDROID_VR", AppClient.ANDROID_XR.getClientName());
+        assertEquals("Android", AppClient.ANDROID_XR.getOsName());
+        assertEquals("14", AppClient.ANDROID_XR.getOsVersion());
+        assertEquals("Samsung", AppClient.ANDROID_XR.getDeviceMake());
+        assertEquals("SM-I610", AppClient.ANDROID_XR.getDeviceModel());
+        assertEquals(34, AppClient.ANDROID_XR.getAndroidSdkVersion());
         assertEquals("Quest 3", AppClient.ANDROID_VR.getDeviceModel());
         assertEquals("12", AppClient.ANDROID_VR.getOsVersion());
-        assertTrue(AppClient.ANDROID_VR_PICO.getPostData().contains("\"deviceModel\":\"A8110\""));
+        assertTrue(AppClient.ANDROID_XR.getPostData().contains("\"deviceModel\":\"SM-I610\""));
     }
 
     @Test
     public void onlyTheVrClientsAreVrClients() {
         assertTrue(AppClient.ANDROID_VR.isVrClient());
-        assertTrue(AppClient.ANDROID_VR_PICO.isVrClient());
+        assertTrue(AppClient.ANDROID_XR.isVrClient());
         assertFalse(AppClient.TV.isVrClient());
-        assertFalse(AppClient.ANDROID_VR_PICO.isAuthSupported());
+        assertFalse(AppClient.ANDROID_XR.isAuthSupported());
         assertEquals(null, AppClient.TV.getDeviceMake());
         assertEquals(0, AppClient.TV.getAndroidSdkVersion());
     }

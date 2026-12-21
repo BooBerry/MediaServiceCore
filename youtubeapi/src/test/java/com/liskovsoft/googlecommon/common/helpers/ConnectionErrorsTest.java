@@ -103,6 +103,23 @@ public class ConnectionErrorsTest {
     }
 
     /**
+     * 24HGQG0D #1: a Mi Box 3 at boot, its clock at 2017-01-01, every certificate not valid yet. Told as the device's date, its start
+     * still "TLS failed".
+     */
+    @Test
+    public void aCertificateNotValidYetSaysTheDevicesDate() {
+        javax.net.ssl.SSLHandshakeException handshake = new javax.net.ssl.SSLHandshakeException("Unacceptable certificate: CN=WR2");
+        handshake.initCause(new java.security.cert.CertificateException(
+                new java.security.cert.CertificateNotYetValidException("Certificate not valid until Wed Dec 13 2023")));
+        String today = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date());
+
+        assertTrue(ConnectionErrors.isDeviceDateWrong(handshake));
+        assertEquals(ConnectionErrors.TLS_FAILED + ", the device's date is " + today, ConnectionErrors.describeForPerson(handshake));
+        assertEquals(ConnectionErrors.TLS_FAILED, ConnectionErrors.describe(handshake));
+        assertFalse(ConnectionErrors.isDeviceDateWrong(new javax.net.ssl.SSLHandshakeException("Connection closed")));
+    }
+
+    /**
      * Cronet's, by its error code: the player's request on a Wi-Fi that dropped (3TKGJY3Z #3: ERR_INTERNET_DISCONNECTED, wrapped by the
      * player's data source)
      */

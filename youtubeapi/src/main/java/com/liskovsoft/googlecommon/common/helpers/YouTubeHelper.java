@@ -20,6 +20,7 @@ import com.liskovsoft.youtubeapi.service.internal.ContentFilter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.regex.Pattern;
 
 public final class YouTubeHelper {
     public static final String TEXT_DELIM = "•";
@@ -244,11 +245,23 @@ public final class YouTubeHelper {
     }
 
     /**
-     * Avatar blocking fix
+     * The hosts of YouTube's images other than the video thumbnails (avatars, banners, posts, posters, album art) that some regions
+     * block (yt3.ggpht.com in Russia since 2022). They're one image server under many names, on the same addresses: yt4.ggpht.com,
+     * on others, serves the same image at the same path. yt3.googleusercontent.com is the TV client's (its channel list, channel pages
+     * and search), lh3 its posters and album art.<br/>
+     * The whole host, up to its path: not one that only starts like it.
+     */
+    private static final Pattern BLOCKED_IMAGE_HOST =
+            Pattern.compile("^https://(?:yt3\\.ggpht|(?:yt3|lh[3-6]|play-lh)\\.googleusercontent)\\.com(?=/)");
+    private static final String UNBLOCKED_IMAGE_HOST = "https://yt4.ggpht.com";
+
+    /**
+     * The image's url on the host that isn't blocked (see BLOCKED_IMAGE_HOST). Any other url as it is (e.g. a video thumbnail of
+     * i.ytimg.com).
      */
     public static String avatarBlockFix(String url) {
         if (url != null) {
-            url = url.replaceFirst("^https://yt3.ggpht.com", "https://yt4.ggpht.com");
+            url = BLOCKED_IMAGE_HOST.matcher(url).replaceFirst(UNBLOCKED_IMAGE_HOST);
         }
 
         return url;

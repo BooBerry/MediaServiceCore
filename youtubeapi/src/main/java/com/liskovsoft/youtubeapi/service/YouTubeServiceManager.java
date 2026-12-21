@@ -106,6 +106,15 @@ public class YouTubeServiceManager implements ServiceManager {
         FormatInfoWrapper.invalidateCache();
     }
 
+    /**
+     * Why the next fetch of the video's formats is made (e.g. "load", "streams refresh"): told by that fetch to another that waits for
+     * its lock (see FormatInfoWrapper#setFetchTrigger)
+     */
+    @Override
+    public void setFormatFetchTrigger(String videoId, String trigger) {
+        FormatInfoWrapper.setFetchTrigger(videoId, trigger);
+    }
+
     @Override
     public void refreshCacheIfNeeded() {
         refreshCacheIfNeededInt();

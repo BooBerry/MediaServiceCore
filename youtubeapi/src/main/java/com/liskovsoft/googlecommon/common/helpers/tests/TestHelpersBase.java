@@ -33,6 +33,10 @@ public class TestHelpersBase {
     // Progressive House 24/7 (since 2017)
     public static final String VIDEO_ID_LIVE = "d8Oc90QevaI";
 
+    // synthwave radio 24/7 | Lofi Girl: a live chat with messages, 73 in its first answer on 2026-12-21. The Progressive House one's
+    // chat had none then, and a chat with none answers with no actions.
+    public static final String VIDEO_ID_LIVE_CHAT = "4xDzrJKXOOY";
+
     // American Pie
     public static final String VIDEO_ID_MUSIC_2 = "X4RDB-mMDJg";
 
