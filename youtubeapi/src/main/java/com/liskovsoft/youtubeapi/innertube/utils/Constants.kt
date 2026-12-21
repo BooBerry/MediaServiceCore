@@ -125,17 +125,18 @@ internal object CLIENTS {
         USER_AGENT = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
     )
 
-    // The YouTube VR app on a Pico 4, as morphe's Android VR: SABR only, no direct URLs and no AV1, every audio track of a dubbed video
-    // (0e3GPea1Tyg: 24, ANDROID_VR's 1). The same client to YouTube as ANDROID_VR (28), and its sign-in.
-    val ANDROID_VR_PICO = CLIENT(
+    // The YouTube VR app on a Samsung Galaxy XR, as morphe's Android XR: SABR only, no direct URLs, every audio track of a dubbed video
+    // (0e3GPea1Tyg: 24, ANDROID_VR's 1), and AV1. YouTube gives AV1 by the device asked as: the same app version on a Pico 4 got the
+    // same formats without the AV1 ones, on every video asked (2026-12-20). The same client to YouTube as ANDROID_VR (28), and its sign-in.
+    val ANDROID_XR = CLIENT(
         NAME = "ANDROID_VR",
         VERSION = "1.73.21",
-        SDK_VERSION = 29,
+        SDK_VERSION = 34,
         OS_NAME = "Android",
-        OS_VERSION = "10",
-        DEVICE_MAKE = "Pico",
-        DEVICE_MODEL = "A8110",
-        USER_AGENT = "com.google.android.apps.youtube.vr.pico/1.73.21 (Linux; U; Android 10; A8110 Build/5.13.7) gzip"
+        OS_VERSION = "14",
+        DEVICE_MAKE = "Samsung",
+        DEVICE_MODEL = "SM-I610",
+        USER_AGENT = "com.google.android.apps.youtube.xr/1.73.21 (Linux; U; Android 14; SM-I610 Build/UML1.250710.002.A1) gzip"
     )
 
     val YTSTUDIO_ANDROID = CLIENT(

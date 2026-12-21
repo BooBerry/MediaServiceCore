@@ -80,12 +80,13 @@ internal enum class AppClient(
     // Last, so the others keep their ordinals: the client in use is saved as one (see VideoInfoService#persistVideoInfoType)
     TV_SAMSUNG(CLIENTS.TV_SAMSUNG.NAME, CLIENTS.TV_SAMSUNG.VERSION, CLIENT_NAME_IDS[CLIENTS.TV_SAMSUNG.NAME],
         userAgent = CLIENTS.TV_SAMSUNG.USER_AGENT!!, referer = CLIENTS.TV_SAMSUNG.REFERER, postDataBrowse = POST_DATA_BROWSE_TV),
-    // After TV_SAMSUNG, for the same reason. ANDROID_VR on a Pico 4: every audio track, SABR only (see CLIENTS.ANDROID_VR_PICO).
-    ANDROID_VR_PICO(CLIENTS.ANDROID_VR_PICO.NAME, CLIENTS.ANDROID_VR_PICO.VERSION, CLIENT_NAME_IDS[CLIENTS.ANDROID_VR_PICO.NAME],
-        userAgent = CLIENTS.ANDROID_VR_PICO.USER_AGENT!!, referer = null,
-        postData = String.format(POST_DATA_ANDROID_SDK, CLIENTS.ANDROID_VR_PICO.SDK_VERSION)
-                + String.format(POST_DATA_ANDROID_OS, CLIENTS.ANDROID_VR_PICO.OS_VERSION)
-                + String.format(POST_DATA_ANDROID_MODEL, CLIENTS.ANDROID_VR_PICO.DEVICE_MODEL, CLIENTS.ANDROID_VR_PICO.DEVICE_MAKE));
+    // After TV_SAMSUNG, for the same reason, in the place of ANDROID_VR_PICO, which it replaced (see MediaServiceData#currentClientName).
+    // ANDROID_VR on a Galaxy XR: every audio track and AV1, SABR only (see CLIENTS.ANDROID_XR).
+    ANDROID_XR(CLIENTS.ANDROID_XR.NAME, CLIENTS.ANDROID_XR.VERSION, CLIENT_NAME_IDS[CLIENTS.ANDROID_XR.NAME],
+        userAgent = CLIENTS.ANDROID_XR.USER_AGENT!!, referer = null,
+        postData = String.format(POST_DATA_ANDROID_SDK, CLIENTS.ANDROID_XR.SDK_VERSION)
+                + String.format(POST_DATA_ANDROID_OS, CLIENTS.ANDROID_XR.OS_VERSION)
+                + String.format(POST_DATA_ANDROID_MODEL, CLIENTS.ANDROID_XR.DEVICE_MODEL, CLIENTS.ANDROID_XR.DEVICE_MAKE));
 
     constructor(baseClient: AppClient, clientVersion: String? = null, userAgent: String? = null, postData: String? = null, postDataBrowse: String? = null):
             this(baseClient.clientName, clientVersion ?: baseClient.clientVersion, baseClient.innerTubeName,
@@ -108,7 +109,7 @@ internal enum class AppClient(
      */
     private val vrDevice get() = when (this) {
         ANDROID_VR -> CLIENTS.ANDROID_VR
-        ANDROID_VR_PICO -> CLIENTS.ANDROID_VR_PICO
+        ANDROID_XR -> CLIENTS.ANDROID_XR
         else -> null
     }
 
@@ -142,7 +143,7 @@ internal enum class AppClient(
      * The YouTube VR app's: sent the account of its own sign-in (see YouTubeSignInService#getVrAuthHeaders), never the TV one's, which
      * it refuses (HTTP 400 INVALID_ARGUMENT)
      */
-    val isVrClient by lazy { Helpers.equalsAny(this, ANDROID_VR, ANDROID_VR_PICO) }
+    val isVrClient by lazy { Helpers.equalsAny(this, ANDROID_VR, ANDROID_XR) }
     val isReelClient by lazy { Helpers.equalsAny(this, ANDROID_REEL) }
     val isTVClient by lazy { name.startsWith("TV") }
     val isWebClient by lazy { Helpers.startsWithAny(name, "WEB", "MWEB", "INITIAL", "GEO") }

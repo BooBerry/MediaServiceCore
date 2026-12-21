@@ -53,24 +53,50 @@ public class ServiceHelper {
 
     /**
      * Convert YouTube video length text to milliseconds<br/>
-     * Example of input text: <b>4:44:51</b>
+     * Example of input text: <b>4:44:51</b>, or <b>4.44.51</b> in the languages that write the time with periods (e.g. Danish,
+     * Finnish, Indonesian)
      * @param lengthText video length
-     * @return length in milliseconds
+     * @return length in milliseconds, 0 for a text that isn't one (e.g. LIVE, 20 videos), -1 for none or one with a comma
      */
     public static long timeTextToMillis(String lengthText) {
         if (lengthText == null || lengthText.contains(",")) {
             return -1;
         }
 
-        String[] timeParts = lengthText.split(TIME_TEXT_DELIM);
+        String[] timeParts = lengthText.split(isPeriodTimeText(lengthText) ? "\\." : TIME_TEXT_DELIM);
         int length = timeParts.length;
 
-        // TODO: time conversion doesn't take into account locale specific delimiters (e.g ".", ",")
         int hours = Helpers.parseInt(timeParts, length - 3, 0);
         int minutes = Helpers.parseInt(timeParts, length - 2, 0);
         int seconds = Helpers.parseInt(timeParts, length - 1, 0);
 
         return TimeUnit.HOURS.toMillis(hours) + TimeUnit.MINUTES.toMillis(minutes) + TimeUnit.SECONDS.toMillis(seconds);
+    }
+
+    /**
+     * A length written with periods (e.g. "44.29", "1.05.33"): two or three groups of digits, each but the first of two digits.
+     * Not a number with a fraction (e.g. "1.5", a badge's "1.2K"): its groups are otherwise.
+     */
+    private static boolean isPeriodTimeText(String lengthText) {
+        if (lengthText.contains(TIME_TEXT_DELIM)) {
+            return false;
+        }
+
+        String[] parts = lengthText.split("\\.", -1);
+
+        if (parts.length < 2 || parts.length > 3) {
+            return false;
+        }
+
+        for (int i = 0; i < parts.length; i++) {
+            String part = parts[i];
+
+            if (!Helpers.isInteger(part) || !Character.isDigit(part.charAt(0)) || (i > 0 && part.length() != 2)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public static String millisToTimeText(long millis) {

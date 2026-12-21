@@ -20,7 +20,8 @@ public class AuthApiHelper {
     private static final String VR_USER_CODE = "{\"client_id\":\"%s\",\"device_id\":\"%s\",\"device_model\":\"%s\",\"scope\":\"%s\"}";
     private static final String VR_SCOPE = "https://www.googleapis.com/auth/youtube";
     /**
-     * The VR app's name for the device it runs on: a Pico 4, as ANDROID_VR_PICO says
+     * The VR app's name for the device it runs on, which the VR sign-in names on the account's devices: a Pico 4. The token isn't tied
+     * to it: ANDROID_VR asks as a Quest 3 with it, and ANDROID_XR as a Galaxy XR.
      */
     private static final String VR_DEVICE_MODEL = "PICO4";
 

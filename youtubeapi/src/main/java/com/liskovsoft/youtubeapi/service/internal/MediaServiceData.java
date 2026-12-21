@@ -572,13 +572,16 @@ public class MediaServiceData {
     }
 
     /**
-     * The ordered ones that are clients, once, then the other clients in their default order
+     * The ordered ones that are clients, once, a renamed one by its new name (see currentClientName), then the other clients in their
+     * default order
      */
     static List<String> orderClients(List<String> ordered, List<String> defaultOrder) {
         List<String> result = new ArrayList<>();
 
         if (ordered != null) {
-            for (String client : ordered) {
+            for (String orderedClient : ordered) {
+                String client = currentClientName(orderedClient);
+
                 if (defaultOrder.contains(client) && !result.contains(client)) {
                     result.add(client);
                 }
@@ -592,6 +595,14 @@ public class MediaServiceData {
         }
 
         return result;
+    }
+
+    /**
+     * The name the client has now, of a name an order saved before it was renamed: ANDROID_VR_PICO is ANDROID_XR, the VR app asked as
+     * on a Galaxy XR, which gets its formats and AV1. Unrenamed, a saved order would lose it, and ANDROID_XR would go after the others.
+     */
+    private static String currentClientName(String client) {
+        return "ANDROID_VR_PICO".equals(client) ? AppClient.ANDROID_XR.name() : client;
     }
 
     private void restoreData() {

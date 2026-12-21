@@ -65,17 +65,17 @@ public class VideoInfoService extends VideoInfoServiceBase {
     // The default order. The one chosen in the settings is the one used (see getVideoInfoTypes)
     private final static AppClient[] VIDEO_INFO_TYPE_LIST = {
             AppClient.TV, // Supports auth. Fixes "please sign in" bug! (the best for Premium users)
-            // With the VR app's own sign-in (see YouTubeSignInService#getVrAuthHeaders): every audio track, SABR only, no poToken, and the
-            // videos a bot check or an age check stops signed out. Without it, it and ANDROID_VR aren't asked (see withoutVrClients).
-            // Never a made-for-kids video ("This video is not available", signed in too).
-            AppClient.ANDROID_VR_PICO,
+            // With the VR app's own sign-in (see YouTubeSignInService#getVrAuthHeaders): every audio track, AV1, SABR only, no poToken,
+            // and the videos a bot check or an age check stops signed out. Without it, it and ANDROID_VR aren't asked (see
+            // withoutVrClients). Never a made-for-kids video ("This video is not available", signed in too).
+            AppClient.ANDROID_XR,
             // DASH formats. No account and no poToken, so it isn't refused for TV's reasons. In the 425 submissions analyzed to
             // 2026-12-08, 95.6% of its formats played while it was second (114 tries), 81.2% of TV_SAMSUNG's while that was (144).
             // Signed out, its formats were taken in all 33 fetches TV got the bot check in; TV_SAMSUNG, asked in 5 of them, got it too.
             AppClient.VISIONOS,
             // Supports auth. Still contains DASH formats. Signed in, it's asked where VISIONOS gets the bot check: VISIONOS goes after
             // the others then (see BOT_CHECK_SKIP_MS)
-            // ANDROID_VR_PICO's sign-in, on a Quest 3: direct URLs and AV1, the original audio only
+            // ANDROID_XR's sign-in, on a Quest 3: direct URLs and AV1, the original audio only
             AppClient.ANDROID_VR,
             AppClient.TV_SAMSUNG,
             AppClient.TV_DOWNGRADED, // works with old UAs like old Cobalt and old Xbox (non-tcl players)
