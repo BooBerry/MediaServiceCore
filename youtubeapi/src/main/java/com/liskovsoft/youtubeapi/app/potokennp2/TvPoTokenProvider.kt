@@ -18,6 +18,7 @@ import com.liskovsoft.youtubeapi.app.potokennp2.misc.runOnMainThread
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.runOnMainThreadSync
 import com.liskovsoft.youtubeapi.common.helpers.AppClient
 import com.liskovsoft.youtubeapi.service.internal.KeptTokens
+import com.liskovsoft.youtubeapi.videoinfo.V2.FetchStages
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.atomic.AtomicBoolean
@@ -32,6 +33,16 @@ internal object TvPoTokenProvider {
     private val TAG = TvPoTokenProvider::class.simpleName
     private val lock = Any()
     private const val FORCE_ATT_CHALLENGE = true
+    /**
+     * Of the poToken's stage (see FetchStages): the wait for the /tv page after the generator was ready, and the mints made when
+     * BotGuard didn't trust a run (see makeNext)
+     */
+    private const val STAGE_TV_PAGE = "tv page"
+    private const val STAGE_MINTS = "mints"
+    /**
+     * A wait for the /tv page this long or longer is told (see makeNext)
+     */
+    private const val PAGE_WAIT_TOLD_MS = 50L
     /**
      * A token this close to expiring is made again in the background while it's still used (see refreshPoToken): a start then doesn't
      * wait for one being made. At most half its life, for one that lives short.
@@ -529,10 +540,17 @@ internal object TvPoTokenProvider {
         val newGenerator = { TvPoTokenWebView4.newPoTokenGenerator(AppService.instance().context, requestKey, challenge, AppClient.TV) }
         // BotGuard gets ready while the /tv page comes
         var firstGenerator: PoTokenGenerator? = newGenerator()
+        // Its wait after the generator, told in the poToken's stage when there was one (see PAGE_WAIT_TOLD_MS)
+        val pageWaitStartMs = SystemClock.elapsedRealtime()
         val tvAppInfo = try {
             appInfo.get()
         } catch (e: ExecutionException) {
             null
+        }
+        val pageWaitMs = SystemClock.elapsedRealtime() - pageWaitStartMs
+
+        if (pageWaitMs >= PAGE_WAIT_TOLD_MS) {
+            FetchStages.mark(STAGE_TV_PAGE, "waited $pageWaitMs ms")
         }
         val livingRoomId = tvAppInfo?.livingRoomPoTokenId
         val visitorData = tvAppInfo?.visitorData
@@ -543,6 +561,8 @@ internal object TvPoTokenProvider {
             return null
         }
 
+        // Each mint's token length: a run BotGuard didn't trust is made again, a whole generator each (see mintTrusted)
+        val mintLengths = mutableListOf<Int>()
         val (madeGenerator, sessionPot) = mintTrusted(
             {
                 val minter = firstGenerator ?: newGenerator()
@@ -555,6 +575,7 @@ internal object TvPoTokenProvider {
                     throw e
                 }
 
+                mintLengths.add(pot.length)
                 Pair(minter, pot)
             },
             { it.second },
@@ -562,6 +583,12 @@ internal object TvPoTokenProvider {
         )
 
         // Log.d(TAG, "TV poToken: livingRoomId=$livingRoomId, pot=$sessionPot, visitor_data=$visitorData")
+
+        // Made more than once, BotGuard not trusting its run: how many times, and each token's length (a trusted one is 120 characters
+        // or fewer). Each costs a generator's whole time, the WebView's and BotGuard's (see the generator moments).
+        if (mintLengths.size > 1) {
+            FetchStages.mark(STAGE_MINTS, "${mintLengths.size}: ${mintLengths.joinToString()} characters")
+        }
 
         val expirationMs = madeGenerator.expirationMs
         closeMinted(madeGenerator)

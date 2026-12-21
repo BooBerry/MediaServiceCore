@@ -26,6 +26,7 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.FetchStages
 import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService
 import com.liskovsoft.youtubeapi.videoinfo.V2.WarmUps
 import io.reactivex.disposables.Disposable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal object FormatInfoWrapper {
@@ -161,6 +162,15 @@ internal object FormatInfoWrapper {
     @Volatile
     private var mLockHolderStages: Any? = null
     /**
+     * Why the holder's fetch was made (see setFetchTrigger), null for not told
+     */
+    @Volatile
+    private var mLockHolderTrigger: String? = null
+    /**
+     * Why each video's next fetch is made, as the app told it before asking (see setFetchTrigger): taken by the fetch
+     */
+    private val mFetchTriggers = ConcurrentHashMap<String, String>()
+    /**
      * Of the holder's fields (see setLockHolder), apart from the fetches' lock: a fetch that waits for that one reads them
      */
     private val mHolderLock = Any()
@@ -209,6 +219,22 @@ internal object FormatInfoWrapper {
          */
         @Volatile
         var stages: Any? = null
+        /**
+         * Why its fetch was made (see setFetchTrigger), null for not told
+         */
+        var trigger: String? = null
+    }
+
+    /**
+     * Why the next fetch of the video's formats is made, e.g. "load", "streams refresh", "session refresh": told by its lock's holder to
+     * a fetch that waits for it (see getLockHolder). 81BA9DPF 2BWh8JCYXMM: a start waited 2.26 s behind "fetch J58obxxB_vk, 52 ms in",
+     * a fetch of the video before, which had ended 3 h before, and nothing told what had asked for it.
+     */
+    @JvmStatic
+    fun setFetchTrigger(videoId: String?, trigger: String?) {
+        if (videoId != null && trigger != null) {
+            mFetchTriggers[videoId] = trigger
+        }
     }
     /**
      * After a fetch, the poToken that expires soon is made again this much later: its WebView runs on the main thread, so it's made
@@ -268,8 +294,8 @@ internal object FormatInfoWrapper {
             yieldLock(videoId)
             yieldLater = RxHelper.runAsync({ yieldLock(videoId, true) }, getYieldDelayMs(videoId))
 
-            // A holder nobody waits for any more isn't waited for long (see takeLock)
-            return withLock("$LOCK_FETCH $videoId", canGoBeside = true) { owner ->
+            // A holder nobody waits for any more isn't waited for long (see takeLock). What asked for it, told to a fetch that waits for it.
+            return withLock("$LOCK_FETCH $videoId", canGoBeside = true, trigger = mFetchTriggers.remove(videoId)) { owner ->
                 lockOwner = owner
                 yieldLater?.dispose()
                 // Gone on beside the holder: the wait says so, and what the holder was at then
@@ -470,18 +496,20 @@ internal object FormatInfoWrapper {
      * The holder's name, when it took the lock, its task's scope and its stages, as one: a fetch that waits reads them together (see
      * yieldLock)
      */
-    private fun setLockHolder(holder: String?, takenMs: Long, scope: RequestScope?, stages: Any?) = synchronized(mHolderLock) {
-        mLockHolder = holder
-        mLockTakenMs = takenMs
-        mLockHolderScope = scope
-        mLockHolderStages = stages
-    }
+    private fun setLockHolder(holder: String?, takenMs: Long, scope: RequestScope?, stages: Any?, trigger: String?) =
+        synchronized(mHolderLock) {
+            mLockHolder = holder
+            mLockTakenMs = takenMs
+            mLockHolderScope = scope
+            mLockHolderStages = stages
+            mLockHolderTrigger = trigger
+        }
 
     /**
      * The lock's holder, told to a fetch that waits for it (see setLockHolder): null for nobody
      */
     private fun tellLockOwner(owner: LockOwner?) {
-        setLockHolder(owner?.holder, owner?.takenMs ?: -1, owner?.scope, owner?.stages)
+        setLockHolder(owner?.holder, owner?.takenMs ?: -1, owner?.scope, owner?.stages, owner?.trigger)
     }
 
     /**
@@ -505,8 +533,8 @@ internal object FormatInfoWrapper {
      * @param holder e.g. "fetch abc123" (see the LOCK_ constants)
      * @param canGoBeside see takeLock
      */
-    private inline fun <T> withLock(holder: String, canGoBeside: Boolean = false, block: (LockOwner) -> T): T {
-        val owner = takeLock(holder, canGoBeside)
+    private inline fun <T> withLock(holder: String, canGoBeside: Boolean = false, trigger: String? = null, block: (LockOwner) -> T): T {
+        val owner = takeLock(holder, canGoBeside, trigger)
 
         try {
             return block(owner)
@@ -529,7 +557,7 @@ internal object FormatInfoWrapper {
      *
      * @param canGoBeside a fetch's (see getFormatInfo)
      */
-    internal fun takeLock(holder: String, canGoBeside: Boolean): LockOwner = synchronized(lock) {
+    internal fun takeLock(holder: String, canGoBeside: Boolean, trigger: String? = null): LockOwner = synchronized(lock) {
         val thread = Thread.currentThread()
         val scope = RequestScope.current()
         val mine = mThreadOwner.get()
@@ -538,6 +566,7 @@ internal object FormatInfoWrapper {
         if (mine != null && mine.isSuperseded) {
             val beside = LockOwner(holder, SystemClock.elapsedRealtime(), scope, thread, mine)
             beside.isSuperseded = true
+            beside.trigger = trigger
             mThreadOwner.set(beside)
 
             return@synchronized beside
@@ -587,6 +616,7 @@ internal object FormatInfoWrapper {
 
         val taken = LockOwner(holder, SystemClock.elapsedRealtime(), scope, thread, mine)
         taken.wentBeside = wentBeside
+        taken.trigger = trigger
         taken.stages = FetchStages.current()
         mLockOwner = taken
         mThreadOwner.set(taken)
@@ -683,13 +713,19 @@ internal object FormatInfoWrapper {
      */
     private fun getLockHolder(): String? {
         // Read together: not another holder's stages
-        val (held, stages) = synchronized(mHolderLock) { Pair(Triple(mLockHolder, mLockTakenMs, mLockHolderScope), mLockHolderStages) }
+        val (held, stages) = synchronized(mHolderLock) { Pair(Triple(mLockHolder, mLockTakenMs, mLockHolderScope),
+            Pair(mLockHolderStages, mLockHolderTrigger)) }
         val (heldBy, takenMs, scope) = held
         val holder = heldBy ?: return null
         val isAbandoned = scope?.isCancelled() == true
-        val name = if (isAbandoned) "$holder, abandoned" else holder
+        // What asked for its fetch (see setFetchTrigger), e.g. "fetch abc123 (streams refresh)"
+        val named = if (stages.second != null) "$holder (${stages.second})" else holder
+        // What cancelled its task, when it was the app's code (see RequestScope#getCancelledBy): 81BA9DPF's six starts found their own
+        // focused prefetch "abandoned" 26-202 ms in, and nothing told by what
+        val cancelledBy = if (isAbandoned) scope?.cancelledBy else null
+        val name = if (isAbandoned) "$named, abandoned" + (if (cancelledBy != null) " by $cancelledBy" else "") else named
         val timed = if (takenMs >= 0) "$name, ${SystemClock.elapsedRealtime() - takenMs} ms in" else name
-        val stage = if (isAbandoned) FetchStages.describeOpen(stages) else null
+        val stage = if (isAbandoned) FetchStages.describeOpen(stages.first) else null
 
         return if (stage != null) "$timed, at $stage" else timed
     }

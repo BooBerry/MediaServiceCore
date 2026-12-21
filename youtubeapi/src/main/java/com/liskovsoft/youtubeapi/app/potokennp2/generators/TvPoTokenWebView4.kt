@@ -44,6 +44,7 @@ import com.liskovsoft.youtubeapi.app.potokennp2.misc.u8ToBase64
 import com.liskovsoft.youtubeapi.common.helpers.AppClient
 import io.reactivex.SingleEmitter
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -86,6 +87,18 @@ internal class TvPoTokenWebView4 private constructor(
      */
     @Volatile
     private var request: String? = null
+    /**
+     * BotGuard's steps as they went, each with its time, e.g. "att/get www.youtube.com 420 ms", "interpreter www.google.com 3900 ms",
+     * "run 800 ms", "GenerateIT www.youtube.com 610 ms": told with the generator's moment (see describeInit). M90SRQ58, 07GRPCHC,
+     * KPPJA1QV: the warm-up's poToken took 13-16 s on one Russian line, and nothing told the WebView's part from BotGuard's requests
+     * or its run (the WebView's is told since).
+     */
+    private val steps: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    /**
+     * When BotGuard's script was given to the WebView to run, elapsed realtime, -1 for not yet
+     */
+    @Volatile
+    private var runStartMs = -1L
 
     //region Initialization
     init {
@@ -213,6 +226,7 @@ internal class TvPoTokenWebView4 private constructor(
             ?: getChallengeFromHomepage() ?: getLegacyChallengeData() ?: return
 
         runOnMainThread {
+            runStartMs = SystemClock.elapsedRealtime()
             webView.evaluateJavascriptLegacy(
                 """try {
                     if ($ytcfg)
@@ -353,15 +367,26 @@ internal class TvPoTokenWebView4 private constructor(
     private fun onRunBotguardResultInt(botguardResponse: String) {
         Log.d(TAG, "botguardResponse: $botguardResponse")
 
+        if (runStartMs >= 0) {
+            steps.add("run ${SystemClock.elapsedRealtime() - runStartMs} ms")
+        }
+
         // NOTE: both urls can be used to get botguard response.
         // The first on produces more reliable token (without 403 error) but may hang upon request.
         // "$BASE_URL/\$rpc/google.internal.waa.v1.Waa/GenerateIT"
         // "https://www.youtube.com/api/jnn/v1/GenerateIT"
+        val keyStartMs = SystemClock.elapsedRealtime()
         val key = try {
             requestKey()
         } catch (e: Exception) {
             onInitializationErrorCloseAndCancel(e)
             return
+        }
+        val keyMs = SystemClock.elapsedRealtime() - keyStartMs
+
+        // The request key comes with the TV's config (see TvPoTokenProvider#makeNext), asked for alongside: told when it was waited for
+        if (keyMs >= KEY_WAIT_TOLD_MS) {
+            steps.add("request key $keyMs ms")
         }
 
         val responseBody = makeBotguardServiceRequest(
@@ -573,16 +598,27 @@ internal class TvPoTokenWebView4 private constructor(
     private fun <T> botGuardRequest(step: String, url: String, block: () -> T): T {
         val name = describeRequest(step, url)
         request = name
+        val startMs = SystemClock.elapsedRealtime()
+        var isFailed = true
 
         try {
-            return block()
+            val result = block()
+            isFailed = false
+            return result
         } catch (e: Exception) {
             // Not only OkHttpManager's IllegalStateException: an IOException of the body's read too
             throw if (ConnectionErrors.isConnectionError(e)) BotGuardRequestException(name, e) else e
         } finally {
             request = null
+            // Its time, for the generator's moment (see steps)
+            steps.add("$name ${SystemClock.elapsedRealtime() - startMs} ms" + if (isFailed) ", failed" else "")
         }
     }
+
+    /**
+     * BotGuard's steps so far (see steps), null for none
+     */
+    private fun describeSteps(): String? = synchronized(steps) { if (steps.isEmpty()) null else steps.joinToString(", ") }
 
     /**
      * E.g. "interpreter www.google.com"
@@ -672,6 +708,10 @@ internal class TvPoTokenWebView4 private constructor(
          * Of the poToken's stage: how its generator got ready (see describeInit)
          */
         private const val STAGE_INIT = "generator"
+        /**
+         * A wait for the request key this long or longer is one of BotGuard's steps (see steps)
+         */
+        private const val KEY_WAIT_TOLD_MS = 50L
 
         /**
          * E.g. "main thread after 120 ms, WebView 4210 ms, BotGuard 5810 ms": the wait for the main thread, the WebView's making on it
@@ -680,7 +720,8 @@ internal class TvPoTokenWebView4 private constructor(
          * main thread past the ANR limit. Times -1 for not reached.
          */
         @JvmStatic
-        internal fun describeInit(postedMs: Long, webViewStartMs: Long, webViewEndMs: Long, nowMs: Long): String {
+        @JvmOverloads
+        internal fun describeInit(postedMs: Long, webViewStartMs: Long, webViewEndMs: Long, nowMs: Long, steps: String? = null): String {
             if (webViewStartMs < 0) {
                 return "main thread didn't run it in ${nowMs - postedMs} ms"
             }
@@ -691,7 +732,10 @@ internal class TvPoTokenWebView4 private constructor(
                 return "$waited, WebView still being made after ${nowMs - webViewStartMs} ms"
             }
 
-            return "$waited, WebView ${webViewEndMs - webViewStartMs} ms, BotGuard ${nowMs - webViewEndMs} ms"
+            // BotGuard's own steps after it (see steps), e.g. "BotGuard 5810 ms (att/get www.youtube.com 420 ms, interpreter
+            // www.google.com 3900 ms, run 800 ms, GenerateIT www.youtube.com 610 ms)"
+            return "$waited, WebView ${webViewEndMs - webViewStartMs} ms, BotGuard ${nowMs - webViewEndMs} ms" +
+                    if (steps != null) " ($steps)" else ""
         }
 
         override fun newPoTokenGenerator(context: Context): PoTokenGenerator = newPoTokenGenerator(context, { REQUEST_KEY }, null)
@@ -753,7 +797,8 @@ internal class TvPoTokenWebView4 private constructor(
 
             val completed = latch.await(INIT_TIMEOUT_SEC, TimeUnit.SECONDS)
             // The WebView's making apart from BotGuard's run, in the poToken's stage (see PoTokenGate#timePoToken)
-            FetchStages.mark(STAGE_INIT, describeInit(postedMs, webViewStartMs.get(), webViewEndMs.get(), SystemClock.elapsedRealtime()))
+            FetchStages.mark(STAGE_INIT, describeInit(postedMs, webViewStartMs.get(), webViewEndMs.get(), SystemClock.elapsedRealtime(),
+                potWvRef.get()?.describeSteps()))
 
             initError?.let { throw it }
             val potWv = potWvRef.get()
