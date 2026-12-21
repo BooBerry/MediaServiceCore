@@ -74,8 +74,28 @@ public class MediaServiceDataTest {
 
     @Test
     public void testThatTheShortsQuickToggleOffLeavesTheWatchedVideosHidden() {
-        assertEquals(MediaServiceData.CONTENT_WATCHED_ALL | MediaServiceData.CONTENT_MIXES,
+        assertEquals(MediaServiceData.CONTENT_WATCHED_HOME | MediaServiceData.CONTENT_WATCHED_SUBSCRIPTIONS | MediaServiceData.CONTENT_MIXES,
                 MediaServiceData.getHiddenContent(WATCHED_AND_SHORTS, true, false));
+    }
+
+    /**
+     * Off, the watched quick toggle shows the watched shorts of the Shorts section too, as the other watched options
+     */
+    @Test
+    public void testThatTheWatchedQuickToggleOffShowsTheWatchedShorts() {
+        int hidden = MediaServiceData.CONTENT_WATCHED_SHORTS | MediaServiceData.CONTENT_MIXES;
+
+        assertEquals(MediaServiceData.CONTENT_MIXES, MediaServiceData.getHiddenContent(hidden, false, true));
+    }
+
+    /**
+     * Off, the Shorts quick toggle shows the shorts the Shorts options hide, not the watched ones of the Shorts section
+     */
+    @Test
+    public void testThatTheShortsQuickToggleOffLeavesTheWatchedShortsHidden() {
+        int hidden = MediaServiceData.CONTENT_WATCHED_SHORTS | MediaServiceData.CONTENT_SHORTS_HOME;
+
+        assertEquals(MediaServiceData.CONTENT_WATCHED_SHORTS, MediaServiceData.getHiddenContent(hidden, true, false));
     }
 
     @Test
