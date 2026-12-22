@@ -115,18 +115,19 @@ internal object HistoryShortsCache {
     }
 
     /**
-     * The short removed from History (see YouTubeMediaItemService.markAsNotInterested)
+     * The videos removed from History, the shorts among them (see YouTubeMediaItemService.removeFromHistory)
      */
     @JvmStatic
-    fun remove(feedbackToken: String?) {
+    fun remove(feedbackTokens: Collection<String>) {
         synchronized(lock) {
             val current = get() ?: return
 
-            if (feedbackToken == null) {
+            if (feedbackTokens.isEmpty()) {
                 return
             }
 
-            val left = current.shorts.filter { it == null || (it.getFeedbackToken() != feedbackToken && it.getFeedbackToken2() != feedbackToken) }
+            val tokens = feedbackTokens.toSet()
+            val left = current.shorts.filter { it == null || (it.getFeedbackToken() !in tokens && it.getFeedbackToken2() !in tokens) }
 
             if (left.size != current.shorts.size) {
                 put(current.copy(shorts = left))
