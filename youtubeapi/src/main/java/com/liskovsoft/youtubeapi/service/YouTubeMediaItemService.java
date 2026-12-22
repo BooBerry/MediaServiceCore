@@ -354,13 +354,27 @@ public class YouTubeMediaItemService implements MediaItemService {
         checkSigned();
 
         getFeedbackService().markAsNotInterested(feedbackToken);
-        // Removed from History: a short leaves the kept ones too
-        HistoryShortsCache.remove(feedbackToken);
     }
 
     @Override
     public Observable<Void> markAsNotInterestedObserve(String feedbackToken) {
         return RxHelper.fromRunnable(() -> markAsNotInterested(feedbackToken));
+    }
+
+    @Override
+    public List<String> removeFromHistory(List<String> feedbackTokens) {
+        checkSigned();
+
+        List<String> removed = getFeedbackService().removeFromHistory(feedbackTokens);
+        // The shorts leave the kept ones too
+        HistoryShortsCache.remove(removed);
+
+        return removed;
+    }
+
+    @Override
+    public Observable<List<String>> removeFromHistoryObserve(List<String> feedbackTokens) {
+        return RxHelper.fromCallable(() -> removeFromHistory(feedbackTokens));
     }
 
     @Override
