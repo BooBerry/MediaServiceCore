@@ -462,6 +462,9 @@ public class YouTubeAccountManager {
         // The new account's VR header, ahead of its first video (see YouTubeSignInService#prefetchVrAuthHeader)
         mSignInService.prefetchVrAuthHeader();
         AppService.instance().invalidateCache(); // regenerate visitor data
+        // Fetched as the account before (e.g. a focused card's, ahead): the same video opened next took them. After the header's: a fetch
+        // that starts from here on is the new account's, one running keeps nothing.
+        FormatInfoWrapper.invalidateCache();
         FormatInfoWrapper.resetFormatForAccount();
 
         notifyListeners();

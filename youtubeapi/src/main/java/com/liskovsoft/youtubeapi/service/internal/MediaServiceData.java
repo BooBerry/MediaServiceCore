@@ -125,6 +125,10 @@ public class MediaServiceData {
     private ClientDataCached mClientData;
     private boolean mIsMoreSubtitlesUnlocked;
     private boolean mIsLegacyUIEnabled;
+    /**
+     * A live stream's formats are asked of the clients for DASH first (see VideoInfoService#isStreamTypeWanted). Off by default.
+     */
+    private boolean mIsLiveDashPreferred;
     private String mDataApiKey;
     private boolean mIsShortsQuickToggleEnabled;
     private boolean mIsShortsQuickToggleHiding;
@@ -468,6 +472,24 @@ public class MediaServiceData {
         return mIsLegacyUIEnabled;
     }
 
+    /**
+     * "Prefer DASH for live streams": a live stream whose client's answer has no formats with URLs (SABR's only, or an HLS manifest
+     * only) is asked of the next clients for ones that have them, and played from the first answer that plays only when none has them
+     * (see VideoInfoService#isStreamTypeWanted). Its SABR can't be rewound when its DVR is off (electriceel #244). Off by default: the
+     * clients that have them fail more often than TV.
+     */
+    public boolean isLiveDashPreferred() {
+        return mIsLiveDashPreferred;
+    }
+
+    public void setLiveDashPreferred(boolean prefer) {
+        mIsLiveDashPreferred = prefer;
+        // The formats kept (e.g. the next video's, fetched ahead) were asked for the stream type before
+        FormatInfoWrapper.invalidateCache();
+
+        persistData();
+    }
+
     public void setLegacyUIEnabled(boolean enable) {
         mIsLegacyUIEnabled = enable;
 
@@ -652,6 +674,7 @@ public class MediaServiceData {
         mAttestationWalls = Helpers.parseStr(split, 35);
         mScreenIdSecret = Helpers.parseStr(split, 36);
         mKeptVrAuthHeader = Helpers.parseStr(split, 37);
+        mIsLiveDashPreferred = Helpers.parseBoolean(split, 38);
 
         if (!isShortsSectionsMigrated) {
             mHiddenContent = migrateShortsSections(mHiddenContent);
@@ -708,7 +731,7 @@ public class MediaServiceData {
                         mIsShortsQuickToggleEnabled, mIsShortsQuickToggleHiding, true,
                         mClientOrder.isEmpty() ? null : mClientOrder, mKeptAuthHeader, mKeptTvPoToken,
                         mIsWatchedQuickToggleEnabled, mIsWatchedQuickToggleHiding, mAttestationWalls, mScreenIdSecret,
-                        mKeptVrAuthHeader));
+                        mKeptVrAuthHeader, mIsLiveDashPreferred));
     }
 
     private void persistCachedDataInt() {

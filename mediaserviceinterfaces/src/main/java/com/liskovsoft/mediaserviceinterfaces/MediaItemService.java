@@ -51,6 +51,11 @@ public interface MediaItemService {
     void unsubscribe(MediaItem item);
     void unsubscribe(String channelId);
     void markAsNotInterested(String feedbackToken);
+    /**
+     * Removes the videos from History by their feedback tokens (see MediaItem#getFeedbackToken)
+     * @return the tokens of the videos removed: YouTube may not take them all. Throws when the request failed and none was.
+     */
+    List<String> removeFromHistory(List<String> feedbackTokens);
     FeedbackReasons getFeedbackReasons(String feedbackToken);
     List<String> getFeedbackTokens(FeedbackEndpoint endpoint);
     /**
@@ -96,6 +101,7 @@ public interface MediaItemService {
     Observable<Void> unsubscribeObserve(MediaItem item);
     Observable<Void> unsubscribeObserve(String channelId);
     Observable<Void> markAsNotInterestedObserve(String feedbackToken);
+    Observable<List<String>> removeFromHistoryObserve(List<String> feedbackTokens);
     Observable<FeedbackReasons> getFeedbackReasonsObserve(String feedbackToken);
     Observable<List<String>> getFeedbackTokensObserve(FeedbackEndpoint endpoint);
     Observable<Void> setLikeObserve(MediaItem item);
