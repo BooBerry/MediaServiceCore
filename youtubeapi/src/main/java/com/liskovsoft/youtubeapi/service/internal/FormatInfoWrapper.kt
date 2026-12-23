@@ -1127,7 +1127,9 @@ internal object FormatInfoWrapper {
     fun switchNextFormat(force: Boolean): String? {
         val before = getClientName()
 
-        if (mTryInnertubeFirst && !mInnertubeResult.isUnplayable && !getVideoInfoService().hasPickedClient()) {
+        // A video with a client or a stream type picked was fetched from the legacy clients (see isInnertubeFirst): they're switched
+        if (mTryInnertubeFirst && !mInnertubeResult.isUnplayable && !getVideoInfoService().hasPickedClient()
+                && !getVideoInfoService().hasPickedStreamType()) {
             if (!force && mInnertubeResult.client?.let { PoTokenGate.resetCache(it) } ?: false)
                 return null
 
@@ -1184,6 +1186,22 @@ internal object FormatInfoWrapper {
     @JvmStatic
     fun clearPickedClient() {
         getVideoInfoService().clearPickedClient()
+    }
+
+    /**
+     * The video's formats are fetched again for the stream type (see VideoInfoService#pickStreamType)
+     *
+     * @param streamType ServiceManager.STREAM_TYPE_SABR or ServiceManager.STREAM_TYPE_DASH
+     */
+    @JvmStatic
+    fun pickStreamType(videoId: String, streamType: Int) {
+        getVideoInfoService().pickStreamType(videoId, streamType)
+        invalidateCache()
+    }
+
+    @JvmStatic
+    fun clearPickedStreamType() {
+        getVideoInfoService().clearPickedStreamType()
     }
 
     @JvmStatic
@@ -1290,10 +1308,12 @@ internal object FormatInfoWrapper {
     }
 
     /**
-     * Not for a video with a client picked: that one is a legacy client, asked first (see VideoInfoService#pickClient)
+     * Not for a video with a client picked: that one is a legacy client, asked first (see VideoInfoService#pickClient). Nor with a stream
+     * type picked: the legacy clients' answers are tested for it (see VideoInfoService#pickStreamType).
      */
     private fun isInnertubeFirst(videoId: String): Boolean =
         mTryInnertubeFirst && getVideoInfoService().getPickedClient(videoId) == null
+                && getVideoInfoService().getPickedStreamType(videoId) == 0
 
     private fun toAttempt(formatInfo: MediaItemFormatInfo?): Attempt {
         return when {

@@ -30,6 +30,15 @@ public final class ClientAttempts {
      * A live stream, playable but with nothing to play it from (see VideoInfo#hasNoLiveMedia)
      */
     public static final String RESULT_NO_LIVE_MANIFEST = "no_live_manifest";
+    /**
+     * Playable, passed over for the stream type wanted (see VideoInfoService#isStreamTypeWanted): its formats are SABR's only, DASH was
+     * wanted
+     */
+    public static final String RESULT_NO_DASH_FORMATS = "no_dash_formats";
+    /**
+     * Playable, passed over for the stream type wanted: its formats have URLs and no SABR, SABR was wanted
+     */
+    public static final String RESULT_NO_SABR_FORMATS = "no_sabr_formats";
     public static final String RESULT_EXCEPTION = "exception";
     private static final String RESULT_HTTP_PREFIX = "http_";
     /**
@@ -63,7 +72,8 @@ public final class ClientAttempts {
     public static final class Attempt {
         public final String client;
         /**
-         * ok, null_response, http_&lt;code&gt;, unplayable, no_regular_formats, no_live_manifest or exception
+         * ok, null_response, http_&lt;code&gt;, unplayable, no_regular_formats, no_live_manifest, no_dash_formats, no_sabr_formats or
+         * exception
          */
         public final String result;
         /**
@@ -236,6 +246,14 @@ public final class ClientAttempts {
 
         public static Attempt noRegularFormats(String client) {
             return new Attempt(client, RESULT_NO_REGULAR_FORMATS, null, null, null);
+        }
+
+        public static Attempt noDashFormats(String client) {
+            return new Attempt(client, RESULT_NO_DASH_FORMATS, null, null, null);
+        }
+
+        public static Attempt noSabrFormats(String client) {
+            return new Attempt(client, RESULT_NO_SABR_FORMATS, null, null, null);
         }
 
         /**
