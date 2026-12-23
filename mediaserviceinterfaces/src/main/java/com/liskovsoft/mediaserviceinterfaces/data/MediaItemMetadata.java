@@ -14,7 +14,6 @@ public interface MediaItemMetadata {
     String getAuthorImageUrl();
     String getViewCount();
     String getLikeCount();
-    String getDislikeCount();
     String getSubscriberCount();
     String getPublishedDate();
     String getVideoId();

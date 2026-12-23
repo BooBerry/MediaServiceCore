@@ -132,6 +132,11 @@ public interface MediaItemService {
      */
     Observable<List<EndScreenItem>> getEndScreenObserve(String videoId);
     /**
+     * The seek previews of the video with the largest frames there are, asked of the web client: most others list small ones only (see
+     * getStoryboardObserve). Fails when that client has none either, or when that isn't known (e.g. its request failed).
+     */
+    Observable<MediaItemStoryboard> getLargeStoryboardObserve(String videoId);
+    /**
      * The subtitles of a video whose format info had none at all (see MediaItemFormatInfo#getSubtitles), asked of another client:
      * TV's answer leaves them out for some videos (e.g. ones with styled captions). Empty when that client has none either. Fails
      * when that isn't known (its request failed, or its answer was unplayable).

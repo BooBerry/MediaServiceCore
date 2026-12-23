@@ -479,11 +479,15 @@ public class YouTubeMPDBuilder implements MPDBuilder {
     }
 
     /**
-     * Copies of the same itag differ only by their suffixes: "-vb" (voice boost) and "-drc".<br/>
+     * Copies of the same itag differ only by their suffixes: "-sr" (upscaled video), "-vb" (voice boost) and "-drc".<br/>
      * "-drc" stays last, the player detects it as an id ending.
      */
     private static String createRepresentationId(MediaFormat format) {
         String id = format.getITag();
+
+        if (format.isSr()) {
+            id += "-sr";
+        }
 
         if (format.isVb()) {
             id += "-vb";

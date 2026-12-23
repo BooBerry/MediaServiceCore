@@ -77,7 +77,7 @@ public class YouTubeStoryParser {
         size.mHeight = Integer.parseInt(sizes[2]);
         size.mColsCount = Integer.parseInt(sizes[3]);
         size.mRowsCount = Integer.parseInt(sizes[4]);
-        size.mDurationEachMS = mSegmentDurationUs / 1_000;
+        size.mDurationEachUs = mSegmentDurationUs;
         size.mStartNum = mStartSegmentNum;
 
         storyboard.mSizes.add(size);
@@ -104,7 +104,7 @@ public class YouTubeStoryParser {
             size.mQuality = Integer.parseInt(sizes[2]);
             size.mColsCount = Integer.parseInt(sizes[3]);
             size.mRowsCount = Integer.parseInt(sizes[4]);
-            size.mDurationEachMS = Integer.parseInt(sizes[5]);
+            size.mDurationEachUs = Integer.parseInt(sizes[5]) * 1_000L;
             size.mImageName = sizes[6];
             size.mSignature = sizes[7];
 
@@ -115,7 +115,9 @@ public class YouTubeStoryParser {
     }
 
     public class Storyboard {
-        private static final int MIN_WIDTH = 4;
+        // The largest level (320x180) comes as sheets of 3x3 frames, the ones below it of 5x5 and 10x10. Only the answers of the WEB and
+        // MWEB clients list it (2026-12-21): TV, IOS, VISIONOS and ANDROID_VR stop at 160x90.
+        private static final int MIN_COLUMNS = 3;
         private static final String INDEX_VAR = "$L";
         private static final String IMG_NAME_VAR = "$N";
         private static final String IMG_NUM_VAR = "$M";
@@ -166,7 +168,7 @@ public class YouTubeStoryParser {
 
             Size size = mSizes.get(chooseBestSizeIdx());
 
-            int lenMS = size.mRowsCount * size.mColsCount * size.mDurationEachMS;
+            int lenMS = (int) (size.mRowsCount * size.mColsCount * size.mDurationEachUs / 1_000);
 
             mCachedLenMS = lenMS;
 
@@ -188,7 +190,7 @@ public class YouTubeStoryParser {
 
             for (Size size : mSizes) {
                 if (widest < size.mWidth  || (widest == size.mWidth && mSizes.get(widestIdx).mColsCount < size.mColsCount)) {
-                    if (size.mColsCount >= MIN_WIDTH) {
+                    if (size.mColsCount >= MIN_COLUMNS) {
                         widest = size.mWidth;
                         widestIdx = mSizes.indexOf(size);
                     }
@@ -211,7 +213,7 @@ public class YouTubeStoryParser {
         private int mQuality;
         private int mColsCount;
         private int mRowsCount;
-        private int mDurationEachMS; // duration of each thumbnail
+        private long mDurationEachUs; // duration of each thumbnail
         private int mStartNum;
         private String mImageName;
         private String mSignature;
@@ -221,7 +223,11 @@ public class YouTubeStoryParser {
          * @return thumbnail duration
          */
         public int getDurationEachMS() {
-            return mDurationEachMS;
+            return (int) (mDurationEachUs / 1_000);
+        }
+
+        public long getDurationEachUs() {
+            return mDurationEachUs;
         }
 
         public int getStartNum() {
