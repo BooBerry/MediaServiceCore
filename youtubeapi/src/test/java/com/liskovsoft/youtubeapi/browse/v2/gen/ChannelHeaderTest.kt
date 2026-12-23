@@ -23,7 +23,8 @@ class ChannelHeaderTest {
 
         assertNotNull(header)
         assertEquals("Adam de Leon", header!!.title)
-        assertTrue(header.avatarUrl!!.startsWith("https://yt3.googleusercontent.com/"))
+        // Of the host that isn't blocked (see YouTubeHelper)
+        assertTrue(header.avatarUrl, header.avatarUrl!!.startsWith("https://yt4.ggpht.com/"))
         assertEquals("@adam.deleon • 8.66K subscribers", header.subtitle)
         assertEquals("An average climber with above average content ...more", header.description)
         assertEquals("Description", header.descriptionTitle)
