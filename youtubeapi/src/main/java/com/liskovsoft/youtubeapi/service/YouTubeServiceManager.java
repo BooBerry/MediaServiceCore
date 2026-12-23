@@ -286,6 +286,20 @@ public class YouTubeServiceManager implements ServiceManager {
     }
 
     @Override
+    public void pickStreamType(String videoId, int streamType) {
+        if (videoId == null) {
+            return;
+        }
+
+        FormatInfoWrapper.pickStreamType(videoId, streamType);
+    }
+
+    @Override
+    public void clearPickedStreamType() {
+        FormatInfoWrapper.clearPickedStreamType();
+    }
+
+    @Override
     public void switchNextSubsFormat() {
         FormatInfoWrapper.invalidateCache();
         getVideoInfoService().switchNextSubtitle();

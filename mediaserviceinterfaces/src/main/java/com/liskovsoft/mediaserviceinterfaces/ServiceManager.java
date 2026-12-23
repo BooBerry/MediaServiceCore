@@ -1,6 +1,15 @@
 package com.liskovsoft.mediaserviceinterfaces;
 
 public interface ServiceManager {
+    /**
+     * Of a video's formats (see #pickStreamType): its formats have no URLs, or SABR's URL besides, and it's played over SABR
+     */
+    int STREAM_TYPE_SABR = 1;
+    /**
+     * Of a video's formats: they have URLs, and it's played over DASH
+     */
+    int STREAM_TYPE_DASH = 2;
+
     SignInService getSignInService();
     RemoteControlService getRemoteControlService();
     ContentService getContentService();
@@ -98,6 +107,18 @@ public interface ServiceManager {
      * The videos are asked of the order's clients again (see #pickClient)
      */
     void clearPickedClient();
+    /**
+     * The video's formats are fetched again for the stream type (e.g. picked in the player): an answer with no formats of that type is
+     * passed over for the next client's, and played only when no client has them. For that video only, till another type is picked,
+     * it's cleared (see #clearPickedStreamType), or the client is switched past the one that gave them (see #switchNextClient).
+     *
+     * @param streamType {@link #STREAM_TYPE_SABR} or {@link #STREAM_TYPE_DASH}: another changes nothing
+     */
+    void pickStreamType(String videoId, int streamType);
+    /**
+     * The videos are asked for any stream type again (see #pickStreamType)
+     */
+    void clearPickedStreamType();
     void switchNextSubsFormat();
     void reloadPlayerResponse(String videoId, String reloadPlaybackToken);
     /**

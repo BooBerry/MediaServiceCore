@@ -499,6 +499,23 @@ public class VideoInfo {
                 && Helpers.isNullOrEmpty(getAdaptiveFormats());
     }
 
+    /**
+     * Its formats have URLs: played over DASH. A format without one is SABR's (see YouTubeMediaFormat#from,
+     * YouTubeMediaItemFormatInfo#containsDashFormats).
+     */
+    public boolean hasDashFormats() {
+        return containsAdaptiveVideoInfo() && !getAdaptiveFormats().get(0).isBroken();
+    }
+
+    /**
+     * Its formats can be played over SABR: they have no URLs, or the answer has SABR's URL and config besides (see
+     * YouTubeMediaItemFormatInfo#containsSabrFormats)
+     */
+    public boolean hasSabrFormats() {
+        return containsAdaptiveVideoInfo() && (getAdaptiveFormats().get(0).isBroken()
+                || (getServerAbrStreamingUrl() != null && getVideoPlaybackUstreamerConfig() != null));
+    }
+
     public boolean hasSubtitles() {
         return mCaptionTracks != null;
     }

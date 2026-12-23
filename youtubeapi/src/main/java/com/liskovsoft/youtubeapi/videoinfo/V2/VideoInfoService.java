@@ -6,6 +6,7 @@ import android.text.TextUtils;
 import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
 
+import com.liskovsoft.mediaserviceinterfaces.ServiceManager;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
@@ -137,6 +138,12 @@ public class VideoInfoService extends VideoInfoServiceBase {
      */
     @Nullable
     private volatile PickedClient mPickedClient;
+    /**
+     * Of one video, the stream type its formats are wanted for (see pickStreamType), null for none. Picked on the main thread, read by
+     * the fetch.
+     */
+    @Nullable
+    private volatile PickedStreamType mPickedStreamType;
     private boolean mUseAuth;
     /**
      * Off (e.g. Child mode): the videos are fetched without the account, see ServiceManager#allowRestrictedVideos
@@ -306,9 +313,18 @@ public class VideoInfoService extends VideoInfoServiceBase {
         Map<AppClient, VideoInfo> answers = new HashMap<>();
         // Of both rounds: the web poToken that couldn't connect isn't made again for the clients after it
         WebPoTokenFailure webPoTokenFailure = new WebPoTokenFailure();
-        // A live stream with nothing to play it from is skipped for the next client's, which may have it
-        VideoInfo result = firstInfoWith(videoId, clickTrackingParams, info -> !info.isUnplayable() && !info.hasNoLiveMedia(), answers,
-                webPoTokenFailure);
+        int pickedStreamType = getPickedStreamType(videoId);
+        boolean isLiveDashPreferred = MediaServiceData.instance().isLiveDashPreferred();
+        // A live stream with nothing to play it from is skipped for the next client's, which may have it. So is an answer whose formats
+        // aren't of the stream type wanted for the video (see isStreamTypeWanted).
+        VideoInfo result = firstInfoWith(videoId, clickTrackingParams,
+                info -> isPlayable(info) && isStreamTypeWanted(info, pickedStreamType, isLiveDashPreferred), answers, webPoTokenFailure);
+
+        // No client has formats of that type: the first answer given already that plays it the other way. The clients that gave none
+        // aren't asked again: one that timed out would take as long again before an answer at hand is played.
+        if (result == null) {
+            result = firstAnswerWith(videoId, VideoInfoService::isPlayable, answers);
+        }
 
         // A members' video the account can't watch, or one the TV clients said is gone or refused for the viewer's age: no other client
         // plays it (see isMembersOnlyAnswer, isGoneOnTvClients, isAgeGatedOnTvClients)
@@ -439,6 +455,72 @@ public class VideoInfoService extends VideoInfoServiceBase {
         return false;
     }
 
+    /**
+     * It plays: not unplayable, and a live stream with something to play it from
+     */
+    @VisibleForTesting
+    static boolean isPlayable(VideoInfo info) {
+        return !info.isUnplayable() && !info.hasNoLiveMedia();
+    }
+
+    /**
+     * Its formats are of the stream type wanted for the video: the one picked for it in the player (see pickStreamType), else DASH for a
+     * live stream with "Prefer DASH for live streams" on (see MediaServiceData#isLiveDashPreferred), else any. A live stream's SABR
+     * can't be rewound when its DVR is off: its server plays it at one position only (electriceel #244), while its formats' URLs give
+     * any segment of its DVR window. Off by default: the clients that have them (e.g. VISIONOS) fail more often than TV.
+     *
+     * @param pickedStreamType see ServiceManager#STREAM_TYPE_SABR, 0 for none
+     */
+    @VisibleForTesting
+    static boolean isStreamTypeWanted(VideoInfo info, int pickedStreamType, boolean isLiveDashPreferred) {
+        if (pickedStreamType == ServiceManager.STREAM_TYPE_SABR) {
+            return info.hasSabrFormats();
+        }
+
+        if (pickedStreamType == ServiceManager.STREAM_TYPE_DASH || (isLiveDashPreferred && info.isLive())) {
+            return info.hasDashFormats();
+        }
+
+        return true;
+    }
+
+    /**
+     * Of the answers given already (see firstInfoWith), the first one of the ask order the tester takes, played as one asked then would
+     * be: no client is asked. Null for none.
+     */
+    @Nullable
+    private VideoInfo firstAnswerWith(String videoId, InfoTester infoTester, Map<AppClient, VideoInfo> answers) {
+        if (isFetchSuperseded()) {
+            return null;
+        }
+
+        AppClient[] types = getVideoInfoTypes();
+
+        for (AppClient type : getAskOrder(videoId, types, getFirstClient(videoId, types))) {
+            VideoInfo answer = answers.get(type);
+
+            if (answer == null || !infoTester.test(answer)) {
+                continue;
+            }
+
+            ClientAttempts.record(videoId, toAttempt(videoId, type, answer, true));
+            // The clients asked after it had nonces of their own
+            usePlaybackNonceOf(answer);
+            // As of an answer played when it was asked (see firstInfoWith)
+            boolean isNoted = writeUnlessSuperseded(() -> {
+                noteAnswers(videoId, type, types[0], isRefusal(answers.get(types[0])));
+
+                if (!answer.isUnplayable()) {
+                    noteBotChecks(videoId, answers, type);
+                }
+            });
+
+            return isNoted ? answer : null;
+        }
+
+        return null;
+    }
+
     private interface InfoTester {
         boolean test(VideoInfo info);
     }
@@ -493,7 +575,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
             if (answer != null) {
                 if (infoTester.test(answer)) {
                     // Which one is played, as when it was asked again
-                    ClientAttempts.record(videoId, toAttempt(type, answer, true));
+                    ClientAttempts.record(videoId, toAttempt(videoId, type, answer, true));
                     // The clients asked after it had nonces of their own
                     usePlaybackNonceOf(answer);
                     return answer;
@@ -569,7 +651,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
             keepPlaybackNonce(result);
             answers.put(type, result);
             boolean accepted = result != null && infoTester.test(result);
-            Attempt attempt = toAttempt(type, result, accepted);
+            Attempt attempt = toAttempt(videoId, type, result, accepted);
 
             ClientAttempts.record(videoId, attempt);
             span.end(attempt.describe());
@@ -836,14 +918,14 @@ public class VideoInfoService extends VideoInfoServiceBase {
         return result.toString();
     }
 
-    private Attempt toAttempt(AppClient client, @Nullable VideoInfo result, boolean accepted) {
+    private Attempt toAttempt(String videoId, AppClient client, @Nullable VideoInfo result, boolean accepted) {
         // An answer given before (see firstPlayable's second round) says how it was asked
         boolean isSignedIn = result != null ? result.isSignedIn() : Boolean.TRUE.equals(mLastSignedIn.get());
 
-        return toAttemptOf(client, result, accepted).withSignedIn(isSignedIn);
+        return toAttemptOf(videoId, client, result, accepted).withSignedIn(isSignedIn);
     }
 
-    private Attempt toAttemptOf(AppClient client, @Nullable VideoInfo result, boolean accepted) {
+    private Attempt toAttemptOf(String videoId, AppClient client, @Nullable VideoInfo result, boolean accepted) {
         if (accepted) {
             return Attempt.ok(client.name());
         }
@@ -870,6 +952,13 @@ public class VideoInfoService extends VideoInfoServiceBase {
             return Attempt.noLiveManifest(client.name());
         }
 
+        // It plays, passed over for the stream type wanted (see isStreamTypeWanted): the type its formats lack. Not when none is wanted:
+        // the third round passes over an answer with no regular formats, whatever its type (see firstPlayable).
+        if (result.hasSabrFormats() != result.hasDashFormats()
+                && !isStreamTypeWanted(result, getPickedStreamType(videoId), MediaServiceData.instance().isLiveDashPreferred())) {
+            return result.hasSabrFormats() ? Attempt.noDashFormats(client.name()) : Attempt.noSabrFormats(client.name());
+        }
+
         return Attempt.noRegularFormats(client.name());
     }
 
@@ -879,8 +968,10 @@ public class VideoInfoService extends VideoInfoServiceBase {
             return false;
         }
 
-        // And last, try to switch the client. Past the one picked for the video too: it failed, the ones after it are tried.
+        // And last, try to switch the client. Past the one picked for the video too: it failed, the ones after it are tried. So is the
+        // stream type picked: its client failed, and the others may have the other type only.
         mPickedClient = null;
+        mPickedStreamType = null;
         nextVideoInfoType();
         return mNextInfoType == getVideoInfoTypes()[0];
     }
@@ -916,10 +1007,45 @@ public class VideoInfoService extends VideoInfoServiceBase {
     }
 
     /**
+     * The video's formats are asked for the stream type: an answer that has no formats of that type is passed over for the next client's,
+     * and played only when no client has them (see isStreamTypeWanted). For that video only, till another type is picked, it's cleared
+     * (see clearPickedStreamType), or the client is switched past the one that gave them (see switchNextFormat).
+     *
+     * @param streamType ServiceManager#STREAM_TYPE_SABR or ServiceManager#STREAM_TYPE_DASH
+     */
+    public void pickStreamType(String videoId, int streamType) {
+        boolean isType = streamType == ServiceManager.STREAM_TYPE_SABR || streamType == ServiceManager.STREAM_TYPE_DASH;
+        mPickedStreamType = videoId != null && isType ? new PickedStreamType(videoId, streamType) : null;
+    }
+
+    /**
+     * The videos are asked for any stream type again (see pickStreamType)
+     */
+    public void clearPickedStreamType() {
+        mPickedStreamType = null;
+    }
+
+    /**
+     * The stream type picked for the video (see pickStreamType), 0 for none
+     */
+    public int getPickedStreamType(@Nullable String videoId) {
+        PickedStreamType picked = mPickedStreamType;
+
+        return picked != null && picked.videoId.equals(videoId) ? picked.streamType : 0;
+    }
+
+    /**
      * For a video, any (see pickClient)
      */
     public boolean hasPickedClient() {
         return mPickedClient != null;
+    }
+
+    /**
+     * For a video, any (see pickStreamType)
+     */
+    public boolean hasPickedStreamType() {
+        return mPickedStreamType != null;
     }
 
     /**
@@ -1026,6 +1152,16 @@ public class VideoInfoService extends VideoInfoServiceBase {
         private PickedClient(String videoId, AppClient client) {
             this.videoId = videoId;
             this.client = client;
+        }
+    }
+
+    private static final class PickedStreamType {
+        private final String videoId;
+        private final int streamType;
+
+        private PickedStreamType(String videoId, int streamType) {
+            this.videoId = videoId;
+            this.streamType = streamType;
         }
     }
 
