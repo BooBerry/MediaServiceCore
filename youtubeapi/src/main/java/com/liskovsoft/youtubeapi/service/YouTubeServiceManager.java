@@ -140,6 +140,11 @@ public class YouTubeServiceManager implements ServiceManager {
     }
 
     @Override
+    public boolean isPoTokenRefusedInBackground() {
+        return FormatInfoWrapper.isPoTokenRefusedInBackground();
+    }
+
+    @Override
     public boolean isPoTokenMakeUnreachable() {
         return PoTokenGate.isTvMakeUnreachable();
     }

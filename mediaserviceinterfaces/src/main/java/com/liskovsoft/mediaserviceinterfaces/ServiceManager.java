@@ -42,6 +42,13 @@ public interface ServiceManager {
      * thread.
      */
     boolean isPoTokenToMake();
+
+    /**
+     * The last one wasn't tried, the app being in the background: it can be made at once with the app in front again
+     */
+    default boolean isPoTokenRefusedInBackground() {
+        return false;
+    }
     /**
      * The poToken in use expires soon, or BotGuard's cooldown is up: it's made again in the background now, as after a fetch, not by the
      * next video's fetch (e.g. as the app comes back after hours). Not while a video starts: then once it ends.

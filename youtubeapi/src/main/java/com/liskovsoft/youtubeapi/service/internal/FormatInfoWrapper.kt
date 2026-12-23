@@ -4,6 +4,7 @@ import android.net.Uri
 import android.os.SystemClock
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo
+import com.liskovsoft.mediaserviceinterfaces.oauth.Account
 import com.liskovsoft.sharedutils.cronet.CronetHostWarmUp
 import com.liskovsoft.sharedutils.mylogger.Log
 import com.liskovsoft.sharedutils.okhttp.OkHttpManager
@@ -14,6 +15,7 @@ import com.liskovsoft.googlecommon.common.helpers.ConnectionErrors
 import com.liskovsoft.youtubeapi.app.AppService
 import com.liskovsoft.youtubeapi.app.PoTokenGate
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.isLowRamUnderPressure
+import com.liskovsoft.youtubeapi.app.potokennp2.misc.isRefusedInBackground
 import com.liskovsoft.youtubeapi.app.ReloadPlaybackGate
 import com.liskovsoft.youtubeapi.common.helpers.AppClient
 import com.liskovsoft.youtubeapi.innertube.InnertubeService
@@ -35,6 +37,8 @@ internal object FormatInfoWrapper {
      * Its attempt, among the legacy clients' (see ClientAttempts)
      */
     private const val INNERTUBE_CLIENT = "INNERTUBE"
+    private const val GOOGLEVIDEO_SUFFIX = ".googlevideo.com"
+    private val HOST_LABEL = Regex("[A-Za-z0-9-]+")
     /**
      * The detail of the cached mark of a fetch that took the formats fetched ahead (see prefetchFormatInfo)
      */
@@ -312,7 +316,7 @@ internal object FormatInfoWrapper {
                 if (scope?.isCancelled() == true)
                     return null
 
-                selectPlaybackFormatInfo(videoId, clickTrackingParams)
+                selectPlaybackFormatInfo(videoId, clickTrackingParams)?.also { keepForHistory(videoId, it) }
             }
         } finally {
             yieldLater?.dispose()
@@ -326,6 +330,61 @@ internal object FormatInfoWrapper {
             refreshPoTokenLater()
             refreshPlayerDataLater()
         }
+    }
+
+    /**
+     * What a video's watch position is sent with (see getHistoryFormat)
+     *
+     * @param nonce the client playback nonce of its fetch (see FetchState), null for not made. Each video's own: the current one is the
+     * next video's as soon as that one's formats are taken, and two videos sent with one nonce are one play to YouTube.
+     * @param account signed in when it was fetched
+     */
+    class HistoryFormat internal constructor(val formatInfo: MediaItemFormatInfo, val nonce: String?, internal val account: Account?)
+
+    /**
+     * Of the last videos fetched. Under its own lock.
+     */
+    private val mHistoryFormats = LinkedHashMap<String, HistoryFormat>()
+    private const val MAX_HISTORY_FORMATS = 3
+    private const val FETCH_HISTORY = "watch position"
+
+    private fun keepForHistory(videoId: String, formatInfo: MediaItemFormatInfo) {
+        if (formatInfo.isUnplayable) {
+            return
+        }
+
+        val history = toHistoryFormat(formatInfo)
+
+        synchronized(mHistoryFormats) {
+            mHistoryFormats.remove(videoId)
+            mHistoryFormats[videoId] = history
+
+            while (mHistoryFormats.size > MAX_HISTORY_FORMATS) {
+                mHistoryFormats.remove(mHistoryFormats.keys.first())
+            }
+        }
+    }
+
+    private fun toHistoryFormat(formatInfo: MediaItemFormatInfo) =
+        HistoryFormat(formatInfo, AppService.instance().peekClientPlaybackNonce(), getSignInService().selectedAccount)
+
+    /**
+     * The formats a video's watch position is sent with: the ones it played with, whatever the cache holds since (its streams may have
+     * expired, the ids of its play haven't). The position is saved as the next video opens, when the cache has that one's formats, fetched
+     * ahead: the video before was fetched again, and the start waited for its lock. JHX5G8QQ rd-s99tZzWc: 4.7 s behind "fetch
+     * -Y8-9zuDpp0, 81 ms in", a video that had ended 6 h before, KBqJ5TyzbaY 0.25 s; 81BA9DPF 2BWh8JCYXMM 2.26 s.
+     */
+    @JvmStatic
+    fun getHistoryFormat(videoId: String?): HistoryFormat? {
+        val kept = synchronized(mHistoryFormats) { mHistoryFormats[videoId] }
+
+        if (kept != null && kept.account == getSignInService().selectedAccount) {
+            return kept
+        }
+
+        setFetchTrigger(videoId, FETCH_HISTORY)
+
+        return getFormatInfo(videoId, null)?.let { toHistoryFormat(it) }
     }
 
     /**
@@ -345,18 +404,23 @@ internal object FormatInfoWrapper {
             return
 
         withLock("${if (isFocused) LOCK_FOCUS_PREFETCH else LOCK_PREFETCH} $videoId") {
-            if (mCache.contains(videoId))
+            // Refused moments ago too: the video's fetch takes that
+            if (mCache.contains(videoId) || getPrefetchRefusal(videoId) != null)
                 return
 
             val playing = getFetchState()
+            var fetched: MediaItemFormatInfo? = null
 
             try {
                 FetchStages.runPrefetch(videoId) {
                     // Its stages are timed from here: what it's at, should nobody wait for it any more (see getLockHolder)
                     noteHolderStages()
-                    mCache.prefetch(videoId, { write -> writeUnlessSuperseded(write) }) { selectPlaybackFormatInfo(videoId, null) }
+                    mCache.prefetch(videoId, { write -> writeUnlessSuperseded(write) }) { fetched = selectPlaybackFormatInfo(videoId, null) }
                 }
-                unlessSuperseded { mPrefetchedState = getFetchState() }
+                unlessSuperseded {
+                    mPrefetchedState = getFetchState()
+                    keepPrefetchRefusal(videoId, fetched)
+                }
             } finally {
                 // Not over what a fetch that went on beside it left for its video (see takeLock)
                 unlessSuperseded { setFetchState(playing) }
@@ -369,6 +433,47 @@ internal object FormatInfoWrapper {
      */
     @JvmStatic
     fun peekFormatInfo(videoId: String?): MediaItemFormatInfo? = mCache.peekPrefetched(videoId) ?: mCache.get(videoId)
+
+    /**
+     * Of a video fetched ahead (see keepPrefetchRefusal)
+     *
+     * @param clears of the cache when its fetch began (see FormatInfoCache#put)
+     * @param state what its fetch left (see FetchState)
+     */
+    private class PrefetchRefusal(
+        val videoId: String,
+        val formatInfo: MediaItemFormatInfo,
+        val clears: Int,
+        val state: FetchState,
+        val atMs: Long
+    )
+
+    @Volatile
+    private var mPrefetchRefusal: PrefetchRefusal? = null
+    private const val REFUSAL_KEPT_MS = 5_000L
+
+    /**
+     * Every client refused the video as it was fetched ahead: a fetch of it in the next REFUSAL_KEPT_MS takes the refusal, once, as they'd
+     * say the same again. Not one a client gave no answer to (e.g. its request failed): that one may play it. Q8XV24M5: a click waited
+     * 5.5 s for its card's prefetch, refused by every client, and asked them all again, 2.9 s more to the message; VS4MP450 #1: 1.3 s.
+     */
+    private fun keepPrefetchRefusal(videoId: String, formatInfo: MediaItemFormatInfo?) {
+        val attempts = ClientAttempts.get(videoId)
+        val isRefused = formatInfo != null && formatInfo.isUnplayable && attempts.isNotEmpty()
+                && attempts.all { it.result == ClientAttempts.RESULT_UNPLAYABLE }
+
+        mPrefetchRefusal = if (formatInfo != null && isRefused)
+            PrefetchRefusal(videoId, formatInfo, mFetchClears, getFetchState(), SystemClock.elapsedRealtime())
+        else
+            null
+    }
+
+    /**
+     * Null for none, or one from before a clear of the cache (e.g. another account, or another client picked)
+     */
+    private fun getPrefetchRefusal(videoId: String): PrefetchRefusal? = mPrefetchRefusal?.takeIf {
+        it.videoId == videoId && it.clears == mCache.clears && SystemClock.elapsedRealtime() - it.atMs <= REFUSAL_KEPT_MS
+    }
 
     /**
      * The name of the server the video fetched ahead streams from (see prefetchFormatInfo) is looked up now, through the player's
@@ -412,20 +517,42 @@ internal object FormatInfoWrapper {
 
     /**
      * Through the player's resolvers (see resolvePrefetchedHost): OkHttp's, and Cronet's own when its engine is made. Throws nothing: a
-     * lookup that fails is the start's to make again.
+     * lookup that fails is the start's to make again. Then the URL's other host, where a request that isn't answered is sent again (see
+     * getOtherHost): only its name, it may never be asked.
      */
     private fun lookUpHost(url: String) {
-        var host: String? = null
+        val uri = Uri.parse(url)
+        val host = uri.host ?: return
 
+        // On Cronet's engine too, when the player has made one: it looks names up itself and keeps its own cache, so the lookup
+        // below left its first request to look the name up again (see CronetHostWarmUp). Its connection is made with it.
+        CronetHostWarmUp.warmUp(host)
+        lookUpName(host)
+        getOtherHost(uri)?.let { lookUpName(it) }
+    }
+
+    private fun lookUpName(host: String) {
         try {
-            host = Uri.parse(url).host ?: return
-            // On Cronet's engine too, when the player has made one: it looks names up itself and keeps its own cache, so the lookup
-            // below left its first request to look the name up again (see CronetHostWarmUp). Its connection is made with it.
-            CronetHostWarmUp.warmUp(host)
             OkHttpManager.instance().client.dns.lookup(host)
         } catch (e: Exception) {
             Log.d(TAG, "Can't look up %s ahead: %s", host, e.message)
         }
+    }
+
+    /**
+     * The host the player goes on at when the URL's own doesn't answer, as electriceel's GoogleVideoHosts#toFallbackUrl makes it:
+     * r{fvip}---{the second of mn's networks}.googlevideo.com, null when the URL names none. BPD3603V: looking it up only then took
+     * 0.46-1.9 s, on five slow starts and one left.
+     */
+    private fun getOtherHost(uri: Uri): String? {
+        if (uri.isOpaque || uri.host?.endsWith(GOOGLEVIDEO_SUFFIX) != true) {
+            return null
+        }
+
+        val server = uri.getQueryParameter("fvip")?.takeIf { HOST_LABEL.matches(it) } ?: return null
+        val network = uri.getQueryParameter("mn")?.split(",")?.getOrNull(1)?.takeIf { HOST_LABEL.matches(it) } ?: return null
+
+        return "r$server---$network$GOOGLEVIDEO_SUFFIX".takeIf { !it.equals(uri.host, ignoreCase = true) }
     }
 
     /**
@@ -835,6 +962,12 @@ internal object FormatInfoWrapper {
      */
     @JvmStatic
     fun isPoTokenToMake(): Boolean = PoTokenGate.isPoTokenToWaitFor(getVideoInfoService().nextClient)
+
+    /**
+     * See ServiceManager#isPoTokenRefusedInBackground
+     */
+    @JvmStatic
+    fun isPoTokenRefusedInBackground(): Boolean = isRefusedInBackground
 
     /**
      * The player data before the poToken: on a slow device its load is the longest step (a new player's preprocess ran 10 s on a Realtek
@@ -1261,6 +1394,16 @@ internal object FormatInfoWrapper {
             unlessSuperseded { mPrefetchedState?.let { state -> setFetchState(state) } }
             FetchStages.mark("cached", describePrefetched(ClientAttempts.get(videoId)))
             return it
+        }
+
+        // Refused by every client moments ago, as it was fetched ahead: its attempts are kept too
+        getPrefetchRefusal(videoId)?.let {
+            unlessSuperseded {
+                mPrefetchRefusal = null
+                setFetchState(it.state)
+            }
+            FetchStages.mark("cached", describePrefetched(ClientAttempts.get(videoId)))
+            return it.formatInfo
         }
 
         // Fetched again: the attempts are this fetch's. A cached one keeps the attempts it was fetched with.
