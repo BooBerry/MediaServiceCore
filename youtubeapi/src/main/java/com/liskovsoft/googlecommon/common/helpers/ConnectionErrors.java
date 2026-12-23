@@ -80,6 +80,33 @@ public final class ConnectionErrors {
     }
 
     /**
+     * Why a connection wasn't made, by the system's error, its own or its cause's (OkHttp's "Failed to connect to host" has none of its
+     * own): an address the network has no way to reads as "unreachable", not as a server that refused. HMB96AME: IPv6 addresses on a
+     * network without IPv6, failed in 1-6 ms, "refused (www.youtube.com)".
+     */
+    public static String describeConnect(ConnectException error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            String message = cause.getMessage();
+
+            if (message != null) {
+                if (message.contains("ENETUNREACH") || message.contains("EHOSTUNREACH") || message.contains("EADDRNOTAVAIL")) {
+                    return UNREACHABLE;
+                }
+
+                if (message.contains("ETIMEDOUT")) {
+                    return TIMED_OUT;
+                }
+            }
+
+            if (cause.getCause() == cause) {
+                break;
+            }
+        }
+
+        return REFUSED;
+    }
+
+    /**
      * As #describe, for what a person reads: a TLS failure whose certificate named another party than the server says whose (see
      * #certificateOwnerOf), e.g. "TLS failed, answered with B31s's certificate". GFPDXMFC #6, #7: a Huawei LTE router (CN=B31s)
      * answered for www.youtube.com, and the user was told "TLS failed (www.youtube.com)". One whose certificate wasn't valid yet on the
@@ -263,8 +290,7 @@ public final class ConnectionErrors {
         }
 
         if (error instanceof ConnectException) {
-            String message = error.getMessage();
-            return message != null && message.contains("ENETUNREACH") ? UNREACHABLE : REFUSED;
+            return describeConnect((ConnectException) error);
         }
 
         if (error instanceof SSLException) {

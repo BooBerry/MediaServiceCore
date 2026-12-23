@@ -231,19 +231,22 @@ public class YouTubeMediaItemService implements MediaItemService {
     public void updateHistoryPosition(String videoId, float positionSec) {
         checkSigned();
 
-        MediaItemFormatInfo formatInfo = getFormatInfo(videoId);
+        // Not the player's fetch: no start waits for it (see FormatInfoWrapper#getHistoryFormat)
+        FormatInfoWrapper.HistoryFormat history = FormatInfoWrapper.getHistoryFormat(videoId);
 
-        if (formatInfo == null) {
+        if (history == null) {
             Log.e(TAG, "Can't update history for video id %s. formatInfo == null", videoId);
             return;
         }
+
+        MediaItemFormatInfo formatInfo = history.getFormatInfo();
 
         // Improve the performance by fetching the history data on the second run
         FormatInfoWrapper.syncWithAuthInfoIfNeeded(formatInfo);
 
         getTrackingService().updateWatchTime(
                 formatInfo.getVideoId(), positionSec, Helpers.parseFloat(formatInfo.getLengthSeconds()), formatInfo.getEventId(),
-                formatInfo.getVisitorMonitoringData(), formatInfo.getOfParam());
+                formatInfo.getVisitorMonitoringData(), formatInfo.getOfParam(), history.getNonce());
     }
 
     @Override

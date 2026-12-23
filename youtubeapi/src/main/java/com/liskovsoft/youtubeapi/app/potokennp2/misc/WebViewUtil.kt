@@ -16,6 +16,7 @@ import androidx.annotation.Keep
 import androidx.annotation.MainThread
 import androidx.annotation.RequiresApi
 import com.liskovsoft.sharedutils.mylogger.Log
+import com.liskovsoft.youtubeapi.app.potokennp2.core.IN_BACKGROUND
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -25,6 +26,14 @@ private const val TAG = "WebViewUtil"
 private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
 internal const val potLibPrefix = "potokennp2/"
+
+/**
+ * The last WebView asked for wasn't made, the app being in the background (see checkNotInBackground): nothing was tried, and it can be
+ * at once with the app in front again
+ */
+@Volatile
+internal var isRefusedInBackground = false
+    private set
 
 /**
  * The app has nothing in front and no foreground service (e.g. a playback in the background): a WebView isn't made then. Chromium's
@@ -38,11 +47,14 @@ internal fun checkNotInBackground() {
         ActivityManager.getMyMemoryState(info)
     } catch (e: RuntimeException) {
         // Not known: made as before
+        isRefusedInBackground = false
         return
     }
 
-    if (info.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE) {
-        throw PoTokenException("The app is in the background (importance ${info.importance}): no WebView made")
+    isRefusedInBackground = info.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE
+
+    if (isRefusedInBackground) {
+        throw PoTokenException("$IN_BACKGROUND (importance ${info.importance}): no WebView made")
     }
 }
 
