@@ -25,9 +25,27 @@ internal class ProtoReader(private val bytes: ByteArray) {
     }
 
     /**
+     * The message of the field, or null when the message has no such field. The next reads are of the fields after it, so a repeated
+     * field's messages are read one by one.
+     */
+    fun readMessage(field: Int): ProtoReader? = readBytes(field)?.let { ProtoReader(it) }
+
+    /**
+     * The text of the field, or null when the message has no such field
+     */
+    fun readString(field: Int): String? = readBytes(field)?.let { String(it, Charsets.UTF_8) }
+
+    /**
      * The number of the field, or null when the message has no such field
      */
     fun readNumber(field: Int): Long? = findField(field, WIRE_VARINT)
+
+    private fun readBytes(field: Int): ByteArray? {
+        val length = findField(field, WIRE_LENGTH) ?: return null
+        val start = position
+        position += length.toInt()
+        return bytes.copyOfRange(start, position)
+    }
 
     /**
      * Skips the fields up to the field of the type. Its number, or the length of the bytes that come next.
@@ -38,7 +56,7 @@ internal class ProtoReader(private val bytes: ByteArray) {
             val type = (key and 7).toInt()
             val value = when (type) {
                 WIRE_VARINT -> readVarint() ?: return null
-                WIRE_LENGTH -> readVarint()?.takeIf { it >= 0 && position + it <= end } ?: return null
+                WIRE_LENGTH -> readVarint()?.takeIf { it >= 0 && it <= end - position } ?: return null
                 WIRE_FIXED64 -> 8L
                 WIRE_FIXED32 -> 4L
                 else -> return null // not a protobuf

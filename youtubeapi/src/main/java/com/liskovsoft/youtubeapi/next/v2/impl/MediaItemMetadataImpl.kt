@@ -232,11 +232,6 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
         videoMetadata?.getLikeCountInt()?.let { ServiceHelper.prettyCount(it) } ?: descriptionPanel?.getLikeCount()
     }
 
-    private val dislikeCountItem by lazy {
-        // Fake count based on 'returnyoutubedislike' plugin algorithm
-        videoMetadata?.getLikeCountInt()?.let { if (it > 0) ServiceHelper.prettyCount(it * 0.032) else null }
-    }
-
     private val durationMsItem by lazy { ServiceHelper.timeTextToMillis(videoDetails?.getLengthText()) }
 
     private val badgeTextItem by lazy { videoDetails?.getLengthText() }
@@ -358,10 +353,6 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
 
     override fun getLikeCount(): String? {
         return likeCountItem
-    }
-
-    override fun getDislikeCount(): String? {
-        return dislikeCountItem
     }
 
     override fun getSubscriberCount(): String? {

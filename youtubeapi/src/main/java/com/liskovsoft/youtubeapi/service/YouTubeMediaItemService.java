@@ -37,6 +37,7 @@ import com.liskovsoft.youtubeapi.browse.v2.HistoryShortsCache;
 import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.BaseMediaItem;
 import com.liskovsoft.youtubeapi.ailabel.AiLabelService;
 import com.liskovsoft.youtubeapi.aislist.AiSListService;
+import com.liskovsoft.youtubeapi.formatbuilders.storyboard.YouTubeStoryParser;
 import com.liskovsoft.youtubeapi.videocategory.VideoCategoryService;
 import com.liskovsoft.youtubeapi.dearrow.DeArrowService;
 import com.liskovsoft.youtubeapi.feedback.FeedbackService;
@@ -50,6 +51,7 @@ import com.liskovsoft.youtubeapi.playlist.PlaylistServiceWrapper;
 import com.liskovsoft.youtubeapi.playlistgroups.PlaylistFile;
 import com.liskovsoft.youtubeapi.playlistgroups.PlaylistGroupServiceImpl;
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItem;
+import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItemStoryboard;
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaSubtitle;
 import com.liskovsoft.youtubeapi.service.data.YouTubeSponsorSegment;
 import com.liskovsoft.youtubeapi.service.internal.FormatInfoWrapper;
@@ -151,6 +153,15 @@ public class YouTubeMediaItemService implements MediaItemService {
     @Override
     public Observable<MediaItemStoryboard> getStoryboardObserve(String videoId) {
         return RxHelper.fromCallable(() -> getStoryboard(videoId));
+    }
+
+    @Override
+    public Observable<MediaItemStoryboard> getLargeStoryboardObserve(String videoId) {
+        return RxHelper.fromCallable(() -> {
+            String spec = getVideoInfoService().getWebStoryboardSpec(videoId);
+
+            return spec != null ? YouTubeMediaItemStoryboard.from(YouTubeStoryParser.from(spec).extractStory()) : null;
+        });
     }
 
     @Override

@@ -30,7 +30,6 @@ public class YouTubeMediaItemMetadata implements MediaItemMetadata {
     private String mAuthorImageUrl;
     private String mViewCount;
     private String mLikesCount;
-    private String mDislikesCount;
     private String mPublishedDate;
     private boolean mIsSubscribed;
     private int mLikeStatus;
@@ -97,7 +96,6 @@ public class YouTubeMediaItemMetadata implements MediaItemMetadata {
                     videoMetadata.getShortViewCount());
             mediaItemMetadata.mVideoId = videoMetadata.getVideoId();
             mediaItemMetadata.mDescription = videoMetadata.getDescription();
-            mediaItemMetadata.mDislikesCount = videoMetadata.getDislikesCount();
             mediaItemMetadata.mLikesCount = videoMetadata.getLikesCount();
             mediaItemMetadata.mViewCount = Helpers.toString(videoMetadata.getViewCount());
             mediaItemMetadata.mPercentWatched = videoMetadata.getPercentWatched();
@@ -203,11 +201,6 @@ public class YouTubeMediaItemMetadata implements MediaItemMetadata {
     @Override
     public String getLikeCount() {
         return mLikesCount;
-    }
-
-    @Override
-    public String getDislikeCount() {
-        return mDislikesCount;
     }
 
     @Override

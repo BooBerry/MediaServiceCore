@@ -58,6 +58,8 @@ public class VideoInfoService extends VideoInfoServiceBase {
     private static final AppClient WEB_CLIENT = AppClient.WEB_EMBED;
     private static VideoInfoService sInstance;
     private final VideoInfoApi mVideoInfoApi;
+    private final WebStoryboardLookup mWebStoryboardLookup =
+            new WebStoryboardLookup(videoId -> getVideoInfo(AppClient.WEB_DUMMY, videoId, null), SystemClock::elapsedRealtime);
     // TODO: TV clients are broken because of recently introduced '-tcl' player variant (different nParam and nSignature)
     // The default order. The one chosen in the settings is the one used (see getVideoInfoTypes)
     private final static AppClient[] VIDEO_INFO_TYPE_LIST = {
@@ -1087,6 +1089,14 @@ public class VideoInfoService extends VideoInfoServiceBase {
         List<EndScreenElement> endScreen = webInfo != null ? webInfo.getEndScreen() : null;
 
         return endScreen != null ? endScreen : new ArrayList<>();
+    }
+
+    /**
+     * The storyboard with the largest frames (see WebStoryboardLookup)
+     */
+    @Nullable
+    public String getWebStoryboardSpec(String videoId) {
+        return mWebStoryboardLookup.getSpec(videoId);
     }
 
     /**

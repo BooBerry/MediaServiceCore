@@ -329,7 +329,11 @@ object NextExchanges {
         }
     }
 
-    private fun isCancellation(error: Throwable): Boolean {
+    /**
+     * The request was dropped, not failed: its call was cancelled, or its thread interrupted (the load disposed)
+     */
+    @JvmStatic
+    fun isCancellation(error: Throwable): Boolean {
         var cause: Throwable? = error
 
         while (cause != null) {
