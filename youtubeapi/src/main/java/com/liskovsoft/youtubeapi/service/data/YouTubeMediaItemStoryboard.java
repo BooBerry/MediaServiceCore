@@ -35,7 +35,7 @@ public class YouTubeMediaItemStoryboard implements MediaItemStoryboard {
 
     @Override
     public String getGroupUrl(int imgNum) {
-        return mStoryboard.getGroupUrl(imgNum + mSize.getStartNum());
+        return mStoryboard.getGroupUrl(imgNum);
     }
 
     public static class Size implements MediaItemStoryboard.Size {
@@ -48,6 +48,11 @@ public class YouTubeMediaItemStoryboard implements MediaItemStoryboard {
         @Override
         public int getDurationEachMS() {
             return mSize.getDurationEachMS();
+        }
+
+        @Override
+        public long getDurationEachUs() {
+            return mSize.getDurationEachUs();
         }
 
         @Override

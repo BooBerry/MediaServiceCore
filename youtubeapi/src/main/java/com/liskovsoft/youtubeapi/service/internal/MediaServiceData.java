@@ -748,6 +748,13 @@ public class MediaServiceData {
         persistData();
     }
 
+    /**
+     * The data is on the disk after this: before the app exits, which ends a write of it going on (see persistData)
+     */
+    public void awaitWrites() {
+        persistAllInt();
+    }
+
     private void persistData() {
         RxHelper.disposeActions(mPersistAction);
 

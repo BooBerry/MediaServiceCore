@@ -18,6 +18,7 @@ public class YouTubeMediaFormat implements MediaFormat {
     private String mITag;
     private boolean mIsDrc;
     private boolean mIsVb;
+    private boolean mIsSr;
     private String mClen;
     private String mBitrate;
     private String mProjectionType;
@@ -96,6 +97,7 @@ public class YouTubeMediaFormat implements MediaFormat {
         mediaFormat.mGlobalSegmentList = format.getGlobalSegmentList();
         mediaFormat.mLanguage = format.getLanguage();
         mediaFormat.mXtags = format.getXtags();
+        mediaFormat.mIsSr = format.isSr();
         mediaFormat.mAudioTrackId = format.getAudioTrackId();
         mediaFormat.mTargetDurationSec = format.getTargetDurationSec();
         mediaFormat.mLmt = format.getLastModified();
@@ -143,6 +145,11 @@ public class YouTubeMediaFormat implements MediaFormat {
     @Override
     public boolean isVb() {
         return mIsVb;
+    }
+
+    @Override
+    public boolean isSr() {
+        return mIsSr;
     }
 
     @Override

@@ -51,6 +51,17 @@ internal const val FAILURE_TIMEOUT = "timeout"
 internal const val FAILURE_NO_INTEGRITY_TOKEN = "no integrity token"
 
 /**
+ * No WebView was made, the app being in the background (see checkNotInBackground): FY4E2RGY's two warm-ups after a sign-in said
+ * "PoTokenException"
+ */
+internal const val FAILURE_IN_BACKGROUND = "app in the background"
+
+/**
+ * What its message begins with
+ */
+internal const val IN_BACKGROUND = "The app is in the background"
+
+/**
  * Why no poToken was made, in a few words for the timing of a fetch (see FetchStages): the HTTP code of a BotGuard request that
  * failed (e.g. http_429), timeout, no request key, or the exception's class. Not its message: a JavaScript error's has the identifier
  * the token is made for (the visitor data, the living room token id). Of a BotGuard request, which one after it, e.g. "TLS failed,
@@ -114,6 +125,7 @@ private fun describeFailure(error: Throwable, withHost: Boolean = true): String 
         isTimeout(error) -> FAILURE_TIMEOUT
         message.contains("BotGuard request key") -> "no request key"
         message.contains(FAILURE_NO_INTEGRITY_TOKEN) -> FAILURE_NO_INTEGRITY_TOKEN
+        message.contains(IN_BACKGROUND) -> FAILURE_IN_BACKGROUND
         error is RendererGoneException -> if (error.didCrash) "renderer crashed" else "renderer killed"
         // A BotGuard request that couldn't connect, e.g. "refused" (see PoTokenWebView#keepInitError), and its host when the exception
         // names it: "TLS failed (www.google.com)"

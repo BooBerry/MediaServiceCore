@@ -8,6 +8,7 @@ import com.liskovsoft.sharedutils.okhttp.OkHttpManager;
 import com.liskovsoft.sharedutils.okhttp.ProxyAuthenticator;
 import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
 import com.liskovsoft.googlecommon.common.converters.jsonpath.typeadapter.JsonPathTypeAdapter;
+import com.liskovsoft.googlecommon.common.helpers.ConnectionErrors;
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
 import com.liskovsoft.googlecommon.common.helpers.ServiceHelper;
 import com.liskovsoft.youtubeapi.lounge.models.bind.ScreenId;
@@ -30,6 +31,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.InterruptedIOException;
+import java.net.ProxySelector;
 import java.net.SocketTimeoutException;
 import java.nio.charset.Charset;
 import java.util.Map;
@@ -38,6 +40,11 @@ import java.util.concurrent.TimeUnit;
 public class LoungeService {
     private static final String TAG = LoungeService.class.getSimpleName();
     private static final long TOKEN_ACTIVE_TIME_MS = 30 * 60 * 1_000;
+    /**
+     * Between two sessions (see #getPauseMs): fix too frequent request
+     */
+    private static final long MIN_PAUSE_MS = 3_000;
+    private static final long MAX_PAUSE_MS = 30_000;
     private static LoungeService sInstance;
     private final BindManager mBindManager;
     private final InfoManager mInfoManager;
@@ -57,6 +64,16 @@ public class LoungeService {
     private String mScreenIdSecret;
     private String mSessionId;
     private String mGSessionId;
+    /**
+     * Of the sessions' reads (see #getSessionClient), and what it was made with. The listening thread's.
+     */
+    private OkHttpClient mSessionClient;
+    private OkHttpClient mSessionClientOf;
+    private ProxySelector mSessionClientProxy;
+    /**
+     * Whether the last try opened a session. The listening thread's.
+     */
+    private boolean mIsSessionOpened;
     /**
      * Guards the playlist of the phone (mCtt, mPlaylistIndex, mPlaylistId, mQueueIds): written by the listening thread, read by the
      * posts. Not the instance's lock, which initConstants holds through its requests.
@@ -154,18 +171,19 @@ public class LoungeService {
      * Process couldn't be stopped, only interrupted.
      */
     public void startListening(OnCommand callback) {
+        int failures = 0;
+
         // It's common to stream to be interrupted multiple times
         while (true) {
+            mIsSessionOpened = false;
+            LoungeSessions.onTry();
+
             try {
                 initConstants();
                 startListeningInt(callback);
-                Thread.sleep(3_000); // fix too frequent request
             } catch (SocketTimeoutException e) {
                 Log.e(TAG, "Connection hanged. Reconnecting...");
             } catch (InterruptedIOException e) {
-                Log.e(TAG, "Oops. Stopping. Listening thread interrupted.");
-                break;
-            } catch (InterruptedException e) {
                 Log.e(TAG, "Oops. Stopping. Listening thread interrupted.");
                 break;
             } catch (NullPointerException e) {
@@ -175,8 +193,32 @@ public class LoungeService {
             } catch (Exception e) {
                 Log.e(TAG, e.getMessage());
                 // Continue to listen whichever is happening.
+
+                // A request that didn't connect or timed out, before the session's read, which tells its own (see startListeningInt)
+                String reason = e instanceof IOException ? null : ConnectionErrors.describeWithHost(e);
+
+                if (reason != null) {
+                    LoungeSessions.onFailed(reason);
+                }
+            }
+
+            failures = mIsSessionOpened ? 0 : failures + 1;
+
+            try {
+                Thread.sleep(getPauseMs(failures));
+            } catch (InterruptedException e) {
+                Log.e(TAG, "Oops. Stopping. Listening thread interrupted.");
+                break;
             }
         }
+    }
+
+    /**
+     * Before the next session: longer with each try in a row that opened none. A connection that failed was tried again at once, for as
+     * long as it failed: the network of a TV turned off can be gone for hours (CW46K6EB #1).
+     */
+    static long getPauseMs(int failures) {
+        return Math.min(MAX_PAUSE_MS, MIN_PAUSE_MS * Math.max(1, failures));
     }
 
     /**
@@ -225,6 +267,7 @@ public class LoungeService {
     private void startListeningInt(OnCommand callback) throws IOException {
         if (mLoungeToken == null) {
             // No screen yet (initConstants failed): the loop asks again after its pause
+            LoungeSessions.onFailed(RetrofitHelper.takeFailureReason());
             return;
         }
 
@@ -236,6 +279,7 @@ public class LoungeService {
 
         if (sessionId == null || gSessionId == null) {
             Log.e(TAG, "Can't open a session because it's empty. Expired lounge token or too frequent request?");
+            LoungeSessions.onFailed(RetrofitHelper.takeFailureReason());
             mLoungeToken = null;
             return;
         }
@@ -253,26 +297,20 @@ public class LoungeService {
                 mGSessionId,
                 mScreenIdSecret);
         Request request = new Builder().url(url).build();
-        OkHttpClient.Builder builder = new OkHttpClient.Builder();
-
-        // The app's lookups, e.g. IPv4 only when IPv6 doesn't connect (see OkHttpManager.isIpv6Disabled)
-        builder.dns(OkHttpManager.instance().getClient().dns());
-        // Through the app's proxy, as the app's client: its login too
-        builder.proxyAuthenticator(ProxyAuthenticator.INSTANCE);
-
-        // No command during one minute could be a sign of hanged connection.
-        builder.readTimeout(60_000, TimeUnit.MILLISECONDS);
-
-        OkHttpClient client = builder.build();
+        OkHttpClient client = getSessionClient();
 
         Log.d(TAG, "Starting read session...");
 
         try (Response response = client.newCall(request).execute()) {
             if (!response.isSuccessful() || response.body() == null) {
-                Log.e(TAG, "Can't read the session: %s", RetrofitHelper.withHost("HTTP " + response.code(), request.url().host()));
+                String reason = RetrofitHelper.withHost("HTTP " + response.code(), request.url().host());
+                Log.e(TAG, "Can't read the session: %s", reason);
+                LoungeSessions.onFailed(reason);
                 return;
             }
 
+            mIsSessionOpened = true;
+            LoungeSessions.onOpened();
             InputStream in = response.body().byteStream();
             BufferedReader reader = new BufferedReader(new InputStreamReader(in));
             String result = "";
@@ -302,9 +340,37 @@ public class LoungeService {
                     result = "";
                 }
             }
+        } catch (IOException e) {
+            String reason = ConnectionErrors.describe(e);
+            LoungeSessions.onFailed(RetrofitHelper.withHost(reason != null ? reason : e.getClass().getSimpleName(), request.url().host()));
+            throw e;
         } finally {
             Log.d(TAG, "Closing session...");
         }
+    }
+
+    /**
+     * One for all the sessions, till the app's client or its proxy is another one: a client made for each kept its connections, their
+     * threads and its TLS context for minutes after its session.
+     */
+    private OkHttpClient getSessionClient() {
+        OkHttpClient appClient = OkHttpManager.instance().getClient();
+        ProxySelector proxySelector = ProxySelector.getDefault();
+
+        if (mSessionClient == null || mSessionClientOf != appClient || mSessionClientProxy != proxySelector) {
+            mSessionClientOf = appClient;
+            mSessionClientProxy = proxySelector;
+            mSessionClient = new OkHttpClient.Builder()
+                    // The app's lookups, e.g. IPv4 only when IPv6 doesn't connect (see OkHttpManager.isIpv6Disabled)
+                    .dns(appClient.dns())
+                    // Through the app's proxy, as the app's client: its login too
+                    .proxyAuthenticator(ProxyAuthenticator.INSTANCE)
+                    // No command during one minute could be a sign of hanged connection.
+                    .readTimeout(60_000, TimeUnit.MILLISECONDS)
+                    .build();
+        }
+
+        return mSessionClient;
     }
 
     /**

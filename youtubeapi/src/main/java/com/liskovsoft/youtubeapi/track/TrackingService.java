@@ -1,6 +1,7 @@
 package com.liskovsoft.youtubeapi.track;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
@@ -31,8 +32,11 @@ public class TrackingService {
         return sInstance;
     }
 
+    /**
+     * @param clientPlaybackNonce of the video's play, null for the current one
+     */
     public void updateWatchTime(String videoId, float positionSec, float lengthSeconds,
-                                String eventId, String visitorMonitoringData, String ofParam) {
+                                String eventId, String visitorMonitoringData, String ofParam, @Nullable String clientPlaybackNonce) {
         if (Helpers.anyNull(videoId, eventId, visitorMonitoringData, ofParam)) {
             return;
         }
@@ -42,7 +46,7 @@ public class TrackingService {
                 lengthSeconds,
                 getOldPositionSec(videoId, positionSec),
                 positionSec,
-                getAppService().getClientPlaybackNonce(),
+                clientPlaybackNonce != null ? clientPlaybackNonce : getAppService().getClientPlaybackNonce(),
                 eventId,
                 visitorMonitoringData,
                 ofParam

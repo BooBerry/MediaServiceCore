@@ -38,6 +38,7 @@ import com.liskovsoft.youtubeapi.browse.v2.HistoryShortsCache;
 import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.BaseMediaItem;
 import com.liskovsoft.youtubeapi.ailabel.AiLabelService;
 import com.liskovsoft.youtubeapi.aislist.AiSListService;
+import com.liskovsoft.youtubeapi.formatbuilders.storyboard.YouTubeStoryParser;
 import com.liskovsoft.youtubeapi.videocategory.VideoCategoryService;
 import com.liskovsoft.youtubeapi.dearrow.DeArrowService;
 import com.liskovsoft.youtubeapi.feedback.FeedbackService;
@@ -52,6 +53,7 @@ import com.liskovsoft.youtubeapi.playlistgroups.PlaylistFile;
 import com.liskovsoft.youtubeapi.playlistgroups.PlaylistGroupServiceImpl;
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItem;
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItemFormatInfo;
+import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItemStoryboard;
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaSubtitle;
 import com.liskovsoft.youtubeapi.service.data.YouTubeSponsorSegment;
 import com.liskovsoft.youtubeapi.service.internal.FormatInfoWrapper;
@@ -156,6 +158,15 @@ public class YouTubeMediaItemService implements MediaItemService {
     }
 
     @Override
+    public Observable<MediaItemStoryboard> getLargeStoryboardObserve(String videoId) {
+        return RxHelper.fromCallable(() -> {
+            String spec = getVideoInfoService().getWebStoryboardSpec(videoId);
+
+            return spec != null ? YouTubeMediaItemStoryboard.from(YouTubeStoryParser.from(spec).extractStory()) : null;
+        });
+    }
+
+    @Override
     public MediaItemMetadata getMetadata(MediaItem item) {
         return getMetadata(item.getVideoId(), item.getPlaylistId(), item.getPlaylistIndex(), item.getParams());
     }
@@ -222,19 +233,22 @@ public class YouTubeMediaItemService implements MediaItemService {
     public void updateHistoryPosition(String videoId, float positionSec) {
         checkSigned();
 
-        MediaItemFormatInfo formatInfo = getFormatInfo(videoId);
+        // Not the player's fetch: no start waits for it (see FormatInfoWrapper#getHistoryFormat)
+        FormatInfoWrapper.HistoryFormat history = FormatInfoWrapper.getHistoryFormat(videoId);
 
-        if (formatInfo == null) {
+        if (history == null) {
             Log.e(TAG, "Can't update history for video id %s. formatInfo == null", videoId);
             return;
         }
+
+        MediaItemFormatInfo formatInfo = history.getFormatInfo();
 
         // Improve the performance by fetching the history data on the second run
         FormatInfoWrapper.syncWithAuthInfoIfNeeded(formatInfo);
 
         getTrackingService().updateWatchTime(
                 formatInfo.getVideoId(), positionSec, Helpers.parseFloat(formatInfo.getLengthSeconds()), formatInfo.getEventId(),
-                formatInfo.getVisitorMonitoringData(), formatInfo.getOfParam());
+                formatInfo.getVisitorMonitoringData(), formatInfo.getOfParam(), history.getNonce());
     }
 
     @Override

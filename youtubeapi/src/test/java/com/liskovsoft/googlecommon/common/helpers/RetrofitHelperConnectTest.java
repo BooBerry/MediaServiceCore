@@ -141,6 +141,20 @@ public class RetrofitHelperConnectTest {
         assertNull("taken once", RetrofitHelper.takeFailureReason());
     }
 
+    /**
+     * A client's attempt records the refusal and leaves it: the fetch that no client answered says why, with the host (see
+     * VideoInfoService#getVideoInfo). Taken by the attempt, the fetch failed with no reason.
+     */
+    @Test
+    public void aRefusalLookedAtIsStillTheReason() {
+        ConnectException refused = new ConnectException("ECONNREFUSED");
+        RetrofitHelper.get(failingCall(refused));
+
+        assertSame(refused, RetrofitHelper.peekConnectException());
+        assertEquals("refused (www.youtube.com)", RetrofitHelper.takeFailureReason());
+        assertNull(RetrofitHelper.peekConnectException());
+    }
+
     private static okhttp3.Response raw(int code) {
         return new okhttp3.Response.Builder().request(new Request.Builder().url(NEXT_URL).build()).protocol(Protocol.HTTP_1_1)
                 .code(code).message("").build();

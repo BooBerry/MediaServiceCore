@@ -250,6 +250,15 @@ public class RetrofitHelper {
     }
 
     /**
+     * As takeConnectException, left for who takes the reason after it (see takeFailureReason): a client's attempt records it, and the
+     * fetch no client answered still says why (see VideoInfoService#getVideoInfo)
+     */
+    @Nullable
+    public static ConnectException peekConnectException() {
+        return sConnectException.get();
+    }
+
+    /**
      * Why the last request on this thread gave {@link #get(Call)} nothing to read, and from where: it couldn't connect (as
      * ConnectionErrors says it, e.g. "refused (www.youtube.com)"), the server answered with an HTTP error ("HTTP 429
      * (www.youtube.com)"), or its answer was empty or not understood ("empty answer (www.youtube.com)"). The host lets the user
