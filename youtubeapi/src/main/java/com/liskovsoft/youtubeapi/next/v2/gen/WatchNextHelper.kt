@@ -47,6 +47,12 @@ internal fun VideoOwnerItem.getShortSubscriberCount() = subscribeButton?.subscri
 
 private const val MARKER_TYPE_HEATMAP = "MARKER_TYPE_HEATMAP"
 private const val MARKER_TYPE_CHAPTERS = "MARKER_TYPE_CHAPTERS"
+/**
+ * The panel of the chapters YouTube made by itself, and the one of the creator's (the time codes of the description). Seen 2026-12-24
+ * in the TV client's reply: 12 videos with the first, 6 with the other, none with both.
+ */
+private const val AUTO_CHAPTERS_PANEL = "engagement-panel-macro-markers-auto-chapters"
+private const val DESCRIPTION_CHAPTERS_PANEL = "engagement-panel-macro-markers-description-chapters"
 private const val ICON_TYPE_SHUFFLE = "SHUFFLE"
 private const val COLLABORATOR_PANEL_PREFIX = "channel-actions-panel-" // + the channel id
 /**
@@ -80,6 +86,12 @@ internal fun WatchNextResult.getChapters() = getPlayerOverlays()?.decoratedPlaye
     ?: engagementPanels?.firstNotNullOfOrNull { it?.engagementPanelSectionListRenderer?.content?.macroMarkersListRenderer?.contents }
     ?: frameworkUpdates?.entityBatchUpdate?.mutations
         ?.firstNotNullOfOrNull { it?.payload?.macroMarkersListEntity?.markersList?.takeIf { it.markerType == MARKER_TYPE_CHAPTERS }?.markers }
+/**
+ * YouTube made the chapters by itself (e.g. txJiZYraM40), not the video's creator
+ */
+internal fun WatchNextResult.isAutoChapters(): Boolean = hasPanel(AUTO_CHAPTERS_PANEL) && !hasPanel(DESCRIPTION_CHAPTERS_PANEL)
+private fun WatchNextResult.hasPanel(identifier: String): Boolean =
+    engagementPanels?.any { it?.engagementPanelSectionListRenderer?.panelIdentifier == identifier } == true
 /**
  * The most replayed graph: its parts (startMillis, durationMillis, intensityScoreNormalized) and the heights it's drawn between. Seen
  * in the TV client's reply of 2026-10-05 (mY8W8kTtIuU, UCgVlHlNWpA), 100 parts, scores from 0 to 1.
