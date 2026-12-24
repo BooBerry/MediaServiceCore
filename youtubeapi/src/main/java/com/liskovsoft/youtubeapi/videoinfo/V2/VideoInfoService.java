@@ -1238,16 +1238,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
      * its answer was unplayable (e.g. its bot check): whether the video has any isn't known, it's asked again on its next load
      */
     public List<CaptionTrack> getCaptionTracks(String videoId) {
-        VideoInfo info = getVideoInfo(SUBTITLES_CLIENT, videoId, null);
-
-        if (info == null) {
-            throw new IllegalStateException(RxHelper.NULL_RESULT + ": " + RetrofitHelper.takeNoAnswerReason());
-        }
-
-        if (info.isUnplayable()) {
-            throw new IllegalStateException(RxHelper.NULL_RESULT + ": " + SUBTITLES_CLIENT + " " + info.getPlayabilityStatusName() + " "
-                    + info.getPlayabilityStatus());
-        }
+        VideoInfo info = getPlayableInfo(SUBTITLES_CLIENT, videoId);
 
         if (!info.hasSubtitles()) {
             return new ArrayList<>();
@@ -1256,6 +1247,31 @@ public class VideoInfoService extends VideoInfoServiceBase {
         applyTranslationLanguagesFix(info, videoId);
 
         return info.getCaptionTracks();
+    }
+
+    /**
+     * The answer of VISIONOS, whose formats have direct URLs, without the account: of a video TV's SABR plays, for its edge to be asked by
+     * them (see MediaItemService#getDirectFormatsObserve). It needs no poToken and no player script.
+     *
+     * @throws IllegalStateException when VISIONOS didn't answer, or its answer was unplayable (see getCaptionTracks)
+     */
+    public VideoInfo getDirectInfo(String videoId) {
+        return getPlayableInfo(IOS_CLIENT, videoId);
+    }
+
+    private VideoInfo getPlayableInfo(AppClient client, String videoId) {
+        VideoInfo info = getVideoInfo(client, videoId, null);
+
+        if (info == null) {
+            throw new IllegalStateException(RxHelper.NULL_RESULT + ": " + RetrofitHelper.takeNoAnswerReason());
+        }
+
+        if (info.isUnplayable()) {
+            throw new IllegalStateException(RxHelper.NULL_RESULT + ": " + client + " " + info.getPlayabilityStatusName() + " "
+                    + info.getPlayabilityStatus());
+        }
+
+        return info;
     }
 
     /**

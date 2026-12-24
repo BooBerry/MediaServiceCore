@@ -8,6 +8,7 @@ import com.liskovsoft.mediaserviceinterfaces.data.EndScreenItem;
 import com.liskovsoft.mediaserviceinterfaces.data.FeedbackEndpoint;
 import com.liskovsoft.mediaserviceinterfaces.data.FeedbackReasons;
 import com.liskovsoft.mediaserviceinterfaces.data.InfoCardItem;
+import com.liskovsoft.mediaserviceinterfaces.data.MediaFormat;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata;
@@ -131,6 +132,13 @@ public interface MediaItemService {
      * when that isn't known (its request failed, or its answer was unplayable).
      */
     Observable<List<MediaSubtitle>> getSubtitlesObserve(String videoId);
+    /**
+     * The formats of a video with their direct URLs, whose format info has none of them (SABR formats only, see
+     * MediaItemFormatInfo#containsSabrFormats), asked of another client: for the edge of the video to cache it, and
+     * for what it cached to be read. Empty when that client has none either. Fails when that isn't known (its request failed, or its
+     * answer was unplayable).
+     */
+    Observable<List<MediaFormat>> getDirectFormatsObserve(String videoId);
     /**
      * The cards the creator put partway through the video (see InfoCardItem), in no particular order. Empty when it has none.
      */

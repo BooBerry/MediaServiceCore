@@ -13,6 +13,7 @@ import com.liskovsoft.mediaserviceinterfaces.data.FeedbackEndpoint;
 import com.liskovsoft.mediaserviceinterfaces.data.FeedbackReasons;
 import com.liskovsoft.mediaserviceinterfaces.data.InfoCardItem;
 import com.liskovsoft.mediaserviceinterfaces.data.ItemGroup;
+import com.liskovsoft.mediaserviceinterfaces.data.MediaFormat;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
@@ -50,6 +51,7 @@ import com.liskovsoft.youtubeapi.playlist.PlaylistServiceWrapper;
 import com.liskovsoft.youtubeapi.playlistgroups.PlaylistFile;
 import com.liskovsoft.youtubeapi.playlistgroups.PlaylistGroupServiceImpl;
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItem;
+import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItemFormatInfo;
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaSubtitle;
 import com.liskovsoft.youtubeapi.service.data.YouTubeSponsorSegment;
 import com.liskovsoft.youtubeapi.service.internal.FormatInfoWrapper;
@@ -690,6 +692,15 @@ public class YouTubeMediaItemService implements MediaItemService {
             }
 
             return subtitles;
+        });
+    }
+
+    @Override
+    public Observable<List<MediaFormat>> getDirectFormatsObserve(String videoId) {
+        return RxHelper.fromCallable(() -> {
+            List<MediaFormat> formats = YouTubeMediaItemFormatInfo.from(getVideoInfoService().getDirectInfo(videoId)).getAdaptiveFormats();
+
+            return formats != null ? formats : new ArrayList<>();
         });
     }
 
