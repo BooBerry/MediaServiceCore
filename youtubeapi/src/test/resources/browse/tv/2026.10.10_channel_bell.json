@@ -96,14 +96,7 @@
                       "watchEndpoint": {
                         "videoId": "YXi-99veB5E",
                         "params": "KgtZWGktOTl2ZUI1RSoLMkdvblRLOHI5NGsqC195WGdqeW0yYkZNKgtTdzZwS0ZmWFdEZzIHVXAgbmV4dIADAQ%3D%3D",
-                        "playerParams": "0gcJCbYAcF6B3_Qy",
-                        "watchEndpointSupportedOnesieConfig": {
-                          "html5PlaybackOnesieConfig": {
-                            "commonConfig": {
-                              "url": "https://rr4---sn-bvvbaxivnuxqjvm-2ime.googlevideo.com/initplayback?source=youtube&oeis=1&c=TVHTML5&oad=3200&ovd=3200&oaad=3200&oavd=3200&ocs=700&oewis=1&oputc=1&siu=1&msp=1&odepv=1&id=6178bef7dbde0791&ip=68.3.136.57&initcwndbps=4032625&mt=1791615908"
-                            }
-                          }
-                        }
+                        "playerParams": "0gcJCbYAcF6B3_Qy"
                       }
                     },
                     "onFocusCommand": {
@@ -113,14 +106,7 @@
                         "playbackEndpoint": {
                           "watchEndpoint": {
                             "videoId": "YXi-99veB5E",
-                            "params": "KgtZWGktOTl2ZUI1RSoLMkdvblRLOHI5NGsqC195WGdqeW0yYkZNKgtTdzZwS0ZmWFdEZzIHVXAgbmV4dIADAQ%3D%3D",
-                            "watchEndpointSupportedOnesieConfig": {
-                              "html5PlaybackOnesieConfig": {
-                                "commonConfig": {
-                                  "url": "https://rr4---sn-bvvbaxivnuxqjvm-2ime.googlevideo.com/initplayback?source=youtube&oeis=1&c=TVHTML5&oad=3200&ovd=3200&oaad=3200&oavd=3200&ocs=700&oewis=1&oputc=1&siu=1&msp=1&odepv=1&id=6178bef7dbde0791&ip=68.3.136.57&initcwndbps=4032625&mt=1791615908"
-                                }
-                              }
-                            }
+                            "params": "KgtZWGktOTl2ZUI1RSoLMkdvblRLOHI5NGsqC195WGdqeW0yYkZNKgtTdzZwS0ZmWFdEZzIHVXAgbmV4dIADAQ%3D%3D"
                           }
                         },
                         "blockAdoption": false

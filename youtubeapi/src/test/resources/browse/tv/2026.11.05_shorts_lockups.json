@@ -123,14 +123,7 @@
                 "sequenceParams": "Cgt3RTNMQUZoNUtWRSpiGBQiXgouIixSZWQgQnVzIFJ1c3MgdHJ5aW5nIDMgYnJpdGlzaCBteXN0ZXJ5IGRyaW5rcxIsUmVkIEJ1cyBSdXNzIHRyeWluZyAzIGJyaXRpc2ggbXlzdGVyeSBkcmlua3OqAQIIAQ%3D%3D",
                 "ustreamerConfig": "CAw=",
                 "watchEndpointSource": "REEL_WATCH_ENDPOINT_SOURCE_SEARCH",
-                "videoType": "REEL_VIDEO_TYPE_VIDEO",
-                "watchEndpointSupportedOnesieConfig": {
-                  "html5PlaybackOnesieConfig": {
-                    "commonConfig": {
-                      "url": "https://rr11---sn-bvvbaxivnuxqjvm-2ime.googlevideo.com/initplayback?source=youtube&oeis=1&c=TVHTML5&oad=3200&ovd=3200&oaad=3200&oavd=3200&ocs=700&oewis=1&oputc=1&epbp=1&msp=1&odepv=1&id=c04dcb0058792951&ip=68.3.136.57&initcwndbps=4216000&mt=1793862119"
-                    }
-                  }
-                }
+                "videoType": "REEL_VIDEO_TYPE_VIDEO"
               }
             }
           }
@@ -226,14 +219,7 @@
                 "sequenceParams": "CgtMMHdhLXloMmlTayq-BQoNCgtHR3ZjRkExNHJOSQoNCgswS2k5RGJxSnM1VQoNCgtWZVZIaVRhUmlXdwoNCgtCd3JuVVNDQWlScwoNCgs1NTAtbUxWeGdoUQoNCgt0SmtncVYzaW13SQoNCgtzRGRYay1uOGwyQQoNCgtWU09OcDJfa1hWNAoNCgtXdDZHN2JVNWtWOAoNCgtMSWFkVkd4RTAyTQoNCgtvdVppWUZsdTl6awoNCgtTRmgyLWZNT1RGRQoNCgt5OGtDQXNlQ2tmMAoNCgtYU3VOdU1HdnpUSQoNCgtlMUZkaTVVYXFFbwoNCgsyaXgzM2FOWjlqTQoNCgtMY1llWmFKTmp0RQoNCgtGZldMS1lsemJkawoNCgt3ZTRlUGJPcnZqbwoNCgtKMWhTVDhnT2trZwoNCgszcnR6cFRocXp6MAoNCgtFYkFaVWxHWmp5cwoNCgtUSzJDTDhMdnNMNAoNCgtYbFFWTGFtLS1iYwoNCgttOThuY0NhYVVSNAoNCgt3TnF6YXFNeVhxQQoNCgtGTFI2TG9DR0UyRQoNCgtCcEdkWmtUNnNEVQoNCgtzYTlXdmFLNU9vNAoNCgs4Uzk0S3I5SjIzRQoNCgtfNWZ5RnpzTEs5QQoNCgtoWUNJVk1sam44awoNCgt4NVprWHozekR0VQoNCgtpVjNWSk1mY0F2RQoNCgtkbjltbENrclMwTQoNCgtaTGJldUxOd3NwYwoNCgsxaGI0ZTNQYmZyYwoNCgtfWG1xWVZFWjFzbwoNCgtQV252TkdnT0hoQQoNCgtrNkcyYWpBSjBGdxAAGBQiXgouIixSZWQgQnVzIFJ1c3MgdHJ5aW5nIDMgYnJpdGlzaCBteXN0ZXJ5IGRyaW5rcxIsUmVkIEJ1cyBSdXNzIHRyeWluZyAzIGJyaXRpc2ggbXlzdGVyeSBkcmlua3MwAXABgAEBqgEGCAIaAhgA2gHVCAosUmVkIEJ1cyBSdXNzIHRyeWluZyAzIGJyaXRpc2ggbXlzdGVyeSBkcmlua3MSBWVuLUdCGo0ECoAEAABHvQAAIr4AAN69AADEvAAA7jwAADU-AACUvAAAKb0AANE9AAAGPQAA2r0AABq6AAB2vQAA5z0AALW9AACxOwAA0bwAAM28AAAKPQAADL0AAFk6AAAQvgAAET4AAPE7AAD5uwAAAr4AAFi9AACgvQAATTwAAE28AABxvQAA7L0AALK9AABUvAAAZD4AAEI9AAA-PQAAyz0AABg9AACwPQAAV7wAALo8AAAXPgAAPLwAAC29AAD1PQAASz0AAB48AAA5PQAAP70AADE9AAD6PQAAm74AALk7AADwvAAACb4AAJE9AAD0vQAATL4AABs7AADSvQAACz0AAE29AAC_PAAARL4AAGI9AAADPgAAAL4AAJG9AAAEPQAA-TwAAH29AADVPQAAdr0AAF49AAD9vQAA_T0AAPI8AACbPQAAvjwAALY7AADgvAAAjr0AAPY9AAALPgAASj0AAAc-AAAwvAAArD0AAGI9AACVvQAARD0AABs9AACYvQAAt70AAPM8AACevQAApz0AAN88AACbvAAAXDsAAJg9AABrvAAA_rwAAJK9AAAAPgAAUr4AAKw9AADsvQAAnj0AAPK5AACpPQAAOT0AAIa9AABPPgAABj0AADq9AADmvQAADz0AAAu8AAC-PQAABL0AAFU9AAASPgAAFr0AAKs9AACOvQAA6b0YNyACQgQIABABKo0ECoAEAAAovQAAzj0AAM89AADOvAAAGD4AALa9AADbPAAAGL0AAMc8AAAQPgAAzT0AAC49AAB2OwAApbwAAJQ9AAB0PQAAor0AANS8AACDvQAADb0AAJc9AACFvQAApj0AADq9AADDvQAANr0AAMo9AACmPgAAQr0AAAY-AABJPgAAP70AAIi9AABNvQAALD0AALm8AADCPQAAvL0AAI09AACpPQAAxLwAADY9AADFPQAAJb4AADI-AAAMvgAAc7wAAIG9AADOvQAAYz0AAE-9AABaPAAAGb0AAAo-AAB8PAAAWb0AACU9AAAdPgAA6j0AAAG-AADqPAAAR70AAB29AACeOwAA-TsAAAS-AADNvQAASD4AAE69AAB1vQAALT4AABq8AAC0PQAA6T0AAOo9AABFPAAABL4AAGu8AAARvQAA-TwAAN69AAD5vAAAjT0AADQ9AADvvQAACT0AAKk7AACmPQAAOT0AALg9AADUPAAAv70AAOa8AAATvgAAmr0AALg9AADCPAAAUr0AAF09AACzPQAAVL4AAPq8AADCvQAArD0AAMe9AAANvQAA_rsAABU9AAAQPgAAyT0AAJs8AAAYvAAAob0AAF-9AAC6PQAA6T0AABY9AAAPPgAAoL0AAJM9AAAFPQAAdT0AABA-AACiPAAAATsAADI9AADDuwAAqT0YNiACQgQIABAB",
                 "ustreamerConfig": "CAw=",
                 "watchEndpointSource": "REEL_WATCH_ENDPOINT_SOURCE_SEARCH",
-                "videoType": "REEL_VIDEO_TYPE_VIDEO",
-                "watchEndpointSupportedOnesieConfig": {
-                  "html5PlaybackOnesieConfig": {
-                    "commonConfig": {
-                      "url": "https://rr6---sn-bvvbaxivnuxqjvm-2ime.googlevideo.com/initplayback?source=youtube&oeis=1&c=TVHTML5&oad=3200&ovd=3200&oaad=3200&oavd=3200&ocs=700&oewis=1&oputc=1&epbp=1&msp=1&odepv=1&id=2f4c1afb28768929&ip=68.3.136.57&initcwndbps=4216000&mt=1793862119"
-                    }
-                  }
-                }
+                "videoType": "REEL_VIDEO_TYPE_VIDEO"
               }
             }
           }
@@ -349,14 +335,7 @@
               "watchEndpoint": {
                 "videoId": "rAaeBgOmDY8",
                 "params": "qgMEZmV4bLoDCgiQtbXKx7KFlFC6AwsI5cW0p6TexceZAboDCwj51-H85fSEv68BugMLCJvO3JvA4oH_jgG6AwsIk8vqx7G37cjTAboDCwj-yqmF4pvc98oBugMKCLfSt5b84NSkPboDCgjxg8mFyJSG_WS6AwoIo-639r7vkOYEugMKCKafovr86bjZHroDCgjnrLjf7tT_vBC6AwsIhpfE54zovpuuAboDCwi-pIqR2_yRjLMBugMKCIi7-onMtvy8XLoDCgiH_fD6j8uN9xi6AwsIk8vBi43zkvKOAboDCwjimM7k8trE0aABugMKCNbt6sfi0LKYLvIDBQ0sUS09ggQCGAE%3D",
-                "playerParams": "ygUEZmV4bA%3D%3D",
-                "watchEndpointSupportedOnesieConfig": {
-                  "html5PlaybackOnesieConfig": {
-                    "commonConfig": {
-                      "url": "https://rr5---sn-bvvbaxivnuxqjvm-2ims.googlevideo.com/initplayback?source=youtube&oeis=1&c=TVHTML5&oad=3200&ovd=3200&oaad=3200&oavd=3200&ocs=700&oewis=1&oputc=1&msp=1&odepv=1&id=ac069e0603a60d8f&ip=68.3.136.57&initcwndbps=4042750&mt=1791257580"
-                    }
-                  }
-                }
+                "playerParams": "ygUEZmV4bA%3D%3D"
               }
             }
           }

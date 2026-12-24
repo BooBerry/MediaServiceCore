@@ -82,4 +82,10 @@ public interface MediaItemMetadata {
     default Heatmap getHeatmap() {
         return null;
     }
+    /**
+     * YouTube made the chapters by itself, not the video's creator (see getChapters). False when it doesn't tell whose they are.
+     */
+    default boolean isAutoChapters() {
+        return false;
+    }
 }
