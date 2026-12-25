@@ -193,6 +193,13 @@ public class LoungeService {
             } catch (Exception e) {
                 Log.e(TAG, e.getMessage());
                 // Continue to listen whichever is happening.
+
+                // A request that didn't connect or timed out, before the session's read, which tells its own (see startListeningInt)
+                String reason = e instanceof IOException ? null : ConnectionErrors.describeWithHost(e);
+
+                if (reason != null) {
+                    LoungeSessions.onFailed(reason);
+                }
             }
 
             failures = mIsSessionOpened ? 0 : failures + 1;

@@ -106,13 +106,6 @@
       "vssLoggingContext": {
        "serializedContextData": "Gg1QTEsteTBIYXNOX3Bz"
       }
-     },
-     "watchEndpointSupportedOnesieConfig": {
-      "html5PlaybackOnesieConfig": {
-       "commonConfig": {
-        "url": "https://rr2---sn-bvvbaxivnuxqjvm-2ims.googlevideo.com/initplayback?source=youtube&oeis=1&c=TVHTML5&oad=3200&ovd=3200&oaad=3200&oavd=3200&ocs=700&oewis=1&oputc=1&epbp=1&msp=1&odepv=1&id=f4866158921520ea&ip=68.3.136.57&initcwndbps=4091000&mt=1796860164"
-       }
-      }
      }
     }
    },
@@ -158,13 +151,6 @@
             "loggingContext": {
              "vssLoggingContext": {
               "serializedContextData": "Gg1QTEsteTBIYXNOX3Bz"
-             }
-            },
-            "watchEndpointSupportedOnesieConfig": {
-             "html5PlaybackOnesieConfig": {
-              "commonConfig": {
-               "url": "https://rr2---sn-bvvbaxivnuxqjvm-2ims.googlevideo.com/initplayback?source=youtube&oeis=1&c=TVHTML5&oad=3200&ovd=3200&oaad=3200&oavd=3200&ocs=700&oewis=1&oputc=1&epbp=1&msp=1&odepv=1&id=f4866158921520ea&ip=68.3.136.57&initcwndbps=4091000&mt=1796860164"
-              }
              }
             }
            }
@@ -297,14 +283,7 @@
    "onSelectCommand": {
     "clickTrackingParams": "CC4QlDUYACITCK6QsZ_Gx5gDFSJeTAgdz2AcizIGZy1oaWdoWhhVQ1NKNGdrVkM2TnJ2SUk4dW16dGYwT3eaAQUQ8jgYbsoBBHeM_ic=",
     "watchEndpoint": {
-     "videoId": "DWcJFNfaw9c",
-     "watchEndpointSupportedOnesieConfig": {
-      "html5PlaybackOnesieConfig": {
-       "commonConfig": {
-        "url": "https://rr2---sn-bvvbaxivnuxqjvm-2ims.googlevideo.com/initplayback?source=youtube&oeis=1&c=TVHTML5&oad=3200&ovd=3200&oaad=3200&oavd=3200&ocs=700&oewis=1&oputc=1&epbp=1&msp=1&odepv=1&id=0d670914d7dac3d7&ip=68.3.136.57&initcwndbps=3874875&mt=1796860880"
-       }
-      }
-     }
+     "videoId": "DWcJFNfaw9c"
     }
    },
    "trackingParams": "CC4QlDUYACITCK6QsZ_Gx5gDFSJeTAgdz2Aci0DXh-u-zaLCsw0=",
@@ -344,14 +323,7 @@
           "navigationEndpoint": {
            "clickTrackingParams": "CDAQmvwFGAAiEwiukLGfxseYAxUiXkwIHc9gHIsyBmctaGlnaFoYVUNTSjRna1ZDNk5ydklJOHVtenRmME93mgEFEPI4GG7KAQR3jP4n",
            "watchEndpoint": {
-            "videoId": "DWcJFNfaw9c",
-            "watchEndpointSupportedOnesieConfig": {
-             "html5PlaybackOnesieConfig": {
-              "commonConfig": {
-               "url": "https://rr2---sn-bvvbaxivnuxqjvm-2ims.googlevideo.com/initplayback?source=youtube&oeis=1&c=TVHTML5&oad=3200&ovd=3200&oaad=3200&oavd=3200&ocs=700&oewis=1&oputc=1&epbp=1&msp=1&odepv=1&id=0d670914d7dac3d7&ip=68.3.136.57&initcwndbps=3874875&mt=1796860880"
-              }
-             }
-            }
+            "videoId": "DWcJFNfaw9c"
            }
           },
           "trackingParams": "CDAQmvwFGAAiEwiukLGfxseYAxUiXkwIHc9gHIs="
@@ -477,14 +449,7 @@
    "onSelectCommand": {
     "clickTrackingParams": "CPUDEJQ1GAAiEwiukLGfxseYAxUiXkwIHc9gHIsyBmctaGlnaFoYVUNTSjRna1ZDNk5ydklJOHVtenRmME93mgEFEPI4GGzKAQR3jP4n",
     "watchEndpoint": {
-     "videoId": "4t4AQ15yj1M",
-     "watchEndpointSupportedOnesieConfig": {
-      "html5PlaybackOnesieConfig": {
-       "commonConfig": {
-        "url": "https://rr4---sn-bvvbaxivnuxqjvm-2iml.googlevideo.com/initplayback?source=youtube&oeis=1&c=TVHTML5&oad=3200&ovd=3200&oaad=3200&oavd=3200&ocs=700&oewis=1&oputc=1&epbp=1&msp=1&odepv=1&id=e2de00435e728f53&ip=68.3.136.57&initcwndbps=3874875&mt=1796860880"
-       }
-      }
-     }
+     "videoId": "4t4AQ15yj1M"
     }
    },
    "trackingParams": "CPUDEJQ1GAAiEwiukLGfxseYAxUiXkwIHc9gHItA057K87WIgO_iAQ==",
@@ -524,14 +489,7 @@
           "navigationEndpoint": {
            "clickTrackingParams": "CPcDEJr8BRgAIhMIrpCxn8bHmAMVIl5MCB3PYByLMgZnLWhpZ2haGFVDU0o0Z2tWQzZOcnZJSTh1bXp0ZjBPd5oBBRDyOBhsygEEd4z-Jw==",
            "watchEndpoint": {
-            "videoId": "4t4AQ15yj1M",
-            "watchEndpointSupportedOnesieConfig": {
-             "html5PlaybackOnesieConfig": {
-              "commonConfig": {
-               "url": "https://rr4---sn-bvvbaxivnuxqjvm-2iml.googlevideo.com/initplayback?source=youtube&oeis=1&c=TVHTML5&oad=3200&ovd=3200&oaad=3200&oavd=3200&ocs=700&oewis=1&oputc=1&epbp=1&msp=1&odepv=1&id=e2de00435e728f53&ip=68.3.136.57&initcwndbps=3874875&mt=1796860880"
-              }
-             }
-            }
+            "videoId": "4t4AQ15yj1M"
            }
           },
           "trackingParams": "CPcDEJr8BRgAIhMIrpCxn8bHmAMVIl5MCB3PYByL"
@@ -733,13 +691,6 @@
              "vssLoggingContext": {
               "serializedContextData": "Gg1QTEsteTBIYXNOX3Bz"
              }
-            },
-            "watchEndpointSupportedOnesieConfig": {
-             "html5PlaybackOnesieConfig": {
-              "commonConfig": {
-               "url": "https://rr2---sn-bvvbaxivnuxqjvm-2ims.googlevideo.com/initplayback?source=youtube&oeis=1&c=TVHTML5&oad=3200&ovd=3200&oaad=3200&oavd=3200&ocs=700&oewis=1&oputc=1&epbp=1&msp=1&odepv=1&id=f4866158921520ea&ip=68.3.136.57&initcwndbps=4091000&mt=1796860164"
-              }
-             }
             }
            }
           },
@@ -889,14 +840,7 @@
     "clickTrackingParams": "CIcBEItcGAEiEwi2856kxMeYAxW5vn8EHcAcOhcyB3JlbGF0ZWRI6sHUkImrmMP0AZoBBQgBEPgdygEEuGZCdQ==",
     "watchEndpoint": {
      "videoId": "h_ftejhIp1M",
-     "params": "8gUCCgA%3D",
-     "watchEndpointSupportedOnesieConfig": {
-      "html5PlaybackOnesieConfig": {
-       "commonConfig": {
-        "url": "https://rr5---sn-bvvbaxivnuxqjvm-2ims.googlevideo.com/initplayback?source=youtube&oeis=1&c=TVHTML5&oad=3200&ovd=3200&oaad=3200&oavd=3200&ocs=700&oewis=1&oputc=1&epbp=1&msp=1&odepv=1&id=87f7ed7a3848a753&ip=68.3.136.57&initcwndbps=4109125&mt=1796860408"
-       }
-      }
-     }
+     "params": "8gUCCgA%3D"
     }
    },
    "onFocusCommand": {
@@ -1033,14 +977,7 @@
      "videoId": "JI21_ykB3GE",
      "params": "8gUCCgA%3D",
      "playerParams": "ugUEEgJlbg%3D%3D",
-     "ustreamerConfig": "KgYKBBICZW4=",
-     "watchEndpointSupportedOnesieConfig": {
-      "html5PlaybackOnesieConfig": {
-       "commonConfig": {
-        "url": "https://rr4---sn-bvvbaxivnuxqjvm-2ime.googlevideo.com/initplayback?source=youtube&oeis=1&c=TVHTML5&oad=3200&ovd=3200&oaad=3200&oavd=3200&ocs=700&oewis=1&oputc=1&msp=1&odepv=1&id=248db5ff2901dc61&ip=68.3.136.57&initcwndbps=4025375&mt=1791258089"
-       }
-      }
-     }
+     "ustreamerConfig": "KgYKBBICZW4="
     }
    },
    "trackingParams": "CJsBEItcGAAiEwimnLjOvaSXAxWLjooHHYfwHKZA4biHyPK_7cYk",

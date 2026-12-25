@@ -232,7 +232,8 @@ public class VideoInfoService extends VideoInfoServiceBase {
             return null;
         }
 
-        VideoInfo result = firstPlayable(videoId, clickTrackingParams);
+        NoAnswerReason noAnswerReason = new NoAnswerReason();
+        VideoInfo result = firstPlayable(videoId, clickTrackingParams, noAnswerReason);
 
         // Nothing of it is kept, nor fixed with more requests (see isFetchSuperseded)
         if (isFetchSuperseded()) {
@@ -241,6 +242,8 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
         if (result == null) {
             Log.e(TAG, "Can't get video info. videoId: %s", videoId);
+            // Of the fetch's error (see RxHelper#NULL_RESULT)
+            RetrofitHelper.setFailureReason(noAnswerReason.get());
             return null;
         }
 
@@ -310,7 +313,10 @@ public class VideoInfoService extends VideoInfoServiceBase {
         return result;
     }
 
-    private VideoInfo firstPlayable(String videoId, String clickTrackingParams) {
+    /**
+     * @param noAnswerReason of the fetch, told the clients' failures
+     */
+    private VideoInfo firstPlayable(String videoId, String clickTrackingParams, NoAnswerReason noAnswerReason) {
         // Of each client asked, its answer (null for none, e.g. its request failed)
         Map<AppClient, VideoInfo> answers = new HashMap<>();
         // Of both rounds: the web poToken that couldn't connect isn't made again for the clients after it
@@ -320,7 +326,8 @@ public class VideoInfoService extends VideoInfoServiceBase {
         // A live stream with nothing to play it from is skipped for the next client's, which may have it. So is an answer whose formats
         // aren't of the stream type wanted for the video (see isStreamTypeWanted).
         VideoInfo result = firstInfoWith(videoId, clickTrackingParams,
-                info -> isPlayable(info) && isStreamTypeWanted(info, pickedStreamType, isLiveDashPreferred), answers, webPoTokenFailure);
+                info -> isPlayable(info) && isStreamTypeWanted(info, pickedStreamType, isLiveDashPreferred), answers, webPoTokenFailure,
+                noAnswerReason);
 
         // No client has formats of that type: the first answer given already that plays it the other way. The clients that gave none
         // aren't asked again: one that timed out would take as long again before an answer at hand is played.
@@ -339,7 +346,8 @@ public class VideoInfoService extends VideoInfoServiceBase {
         // answers given already: a client is asked again only when it gave none. A video no client plays (e.g. members-only) was asked
         // of every client a second time, which took as long again.
         return firstInfoWith(videoId, clickTrackingParams,
-                info -> info.getRegularFormats() != null || (!info.isUnplayable() && info.hasNoLiveMedia()), answers, webPoTokenFailure);
+                info -> info.getRegularFormats() != null || (!info.isUnplayable() && info.hasNoLiveMedia()), answers, webPoTokenFailure,
+                noAnswerReason);
     }
 
     /**
@@ -356,6 +364,31 @@ public class VideoInfoService extends VideoInfoServiceBase {
          * The clients told it in this fetch's attempts already: the second round doesn't add another attempt for them
          */
         private final Set<AppClient> clients = new HashSet<>();
+    }
+
+    /**
+     * Of a fetch: why a client asked gave nothing, with the host, e.g. "refused (www.youtube.com)", the first of them. A fetch that no
+     * client gives anything for says it. With the network refusing every request, each client's attempt took its own reason and the
+     * fetch failed with none: the player stayed black, saying nothing.
+     */
+    @VisibleForTesting
+    static final class NoAnswerReason {
+        @Nullable
+        private String reason;
+
+        /**
+         * @param reason null for a client that failed otherwise (e.g. an empty answer), which says nothing
+         */
+        void note(@Nullable String reason) {
+            if (this.reason == null) {
+                this.reason = reason;
+            }
+        }
+
+        @Nullable
+        String get() {
+            return reason;
+        }
     }
 
     /**
@@ -554,9 +587,10 @@ public class VideoInfoService extends VideoInfoServiceBase {
      * @param answers of the clients asked before (see firstPlayable): one given is tested, not asked for again. Those asked now are
      *                added.
      * @param webPoTokenFailure of the fetch's rounds (see WebPoTokenFailure)
+     * @param noAnswerReason of the fetch's rounds (see NoAnswerReason)
      */
     private VideoInfo firstInfoWith(String videoId, String clickTrackingParams, InfoTester infoTester, Map<AppClient, VideoInfo> answers,
-                                    WebPoTokenFailure webPoTokenFailure) {
+                                    WebPoTokenFailure webPoTokenFailure, NoAnswerReason noAnswerReason) {
         final AppClient[] types = getVideoInfoTypes();
         //final AppClient beginType = getDefaultClient();
         final AppClient beginType = getFirstClient(videoId, types);
@@ -601,7 +635,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
             mLastErrorAnswer.remove();
             mLastSignedIn.remove();
             // Of a request before (e.g. another client's): this attempt's is its own
-            RetrofitHelper.takeConnectException();
+            RetrofitHelper.takeFailureReason();
             PoTokenGate.takePoTokenConnectionFailure();
             FetchStages.Span span = FetchStages.begin(type.name() + " attempt");
             VideoInfo result;
@@ -618,6 +652,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
                 // alone (IllegalStateException) said nothing of why
                 String connectionError = ConnectionErrors.describe(e);
                 span.end(connectionError != null ? ClientAttempts.RESULT_EXCEPTION + ": " + connectionError : e.getClass().getSimpleName());
+                noAnswerReason.note(ConnectionErrors.describeWithHost(e));
 
                 // Only the client's own poToken couldn't connect, not its request: the client's failure, not the network's. The order
                 // goes on, its attempt recorded as an exception as before, and a fetch that no client gives formats for ends with the
@@ -657,6 +692,10 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
             ClientAttempts.record(videoId, attempt);
             span.end(attempt.describe());
+
+            if (result == null) {
+                noAnswerReason.note(RetrofitHelper.takeFailureReason());
+            }
 
             if (accepted) {
                 VideoInfo played = result;
@@ -934,8 +973,9 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
         if (result == null) {
             Integer code = mLastResponseCode.get();
-            // No response: it couldn't connect, which RetrofitHelper doesn't throw. Not the server answering with nothing.
-            ConnectException connectException = code == null || code == 0 ? RetrofitHelper.takeConnectException() : null;
+            // No response: it couldn't connect, which RetrofitHelper doesn't throw. Not the server answering with nothing. Left there for
+            // the fetch's own reason (see NoAnswerReason).
+            ConnectException connectException = code == null || code == 0 ? RetrofitHelper.peekConnectException() : null;
 
             if (connectException != null) {
                 return Attempt.exception(client.name(), connectException);
@@ -1248,16 +1288,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
      * its answer was unplayable (e.g. its bot check): whether the video has any isn't known, it's asked again on its next load
      */
     public List<CaptionTrack> getCaptionTracks(String videoId) {
-        VideoInfo info = getVideoInfo(SUBTITLES_CLIENT, videoId, null);
-
-        if (info == null) {
-            throw new IllegalStateException(RxHelper.NULL_RESULT + ": " + RetrofitHelper.takeNoAnswerReason());
-        }
-
-        if (info.isUnplayable()) {
-            throw new IllegalStateException(RxHelper.NULL_RESULT + ": " + SUBTITLES_CLIENT + " " + info.getPlayabilityStatusName() + " "
-                    + info.getPlayabilityStatus());
-        }
+        VideoInfo info = getPlayableInfo(SUBTITLES_CLIENT, videoId);
 
         if (!info.hasSubtitles()) {
             return new ArrayList<>();
@@ -1266,6 +1297,31 @@ public class VideoInfoService extends VideoInfoServiceBase {
         applyTranslationLanguagesFix(info, videoId);
 
         return info.getCaptionTracks();
+    }
+
+    /**
+     * The answer of VISIONOS, whose formats have direct URLs, without the account: of a video TV's SABR plays, for its edge to be asked by
+     * them (see MediaItemService#getDirectFormatsObserve). It needs no poToken and no player script.
+     *
+     * @throws IllegalStateException when VISIONOS didn't answer, or its answer was unplayable (see getCaptionTracks)
+     */
+    public VideoInfo getDirectInfo(String videoId) {
+        return getPlayableInfo(IOS_CLIENT, videoId);
+    }
+
+    private VideoInfo getPlayableInfo(AppClient client, String videoId) {
+        VideoInfo info = getVideoInfo(client, videoId, null);
+
+        if (info == null) {
+            throw new IllegalStateException(RxHelper.NULL_RESULT + ": " + RetrofitHelper.takeNoAnswerReason());
+        }
+
+        if (info.isUnplayable()) {
+            throw new IllegalStateException(RxHelper.NULL_RESULT + ": " + client + " " + info.getPlayabilityStatusName() + " "
+                    + info.getPlayabilityStatus());
+        }
+
+        return info;
     }
 
     /**

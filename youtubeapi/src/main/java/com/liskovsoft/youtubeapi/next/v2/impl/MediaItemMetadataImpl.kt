@@ -213,6 +213,10 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
         }
     }
 
+    private val isAutoChaptersItem by lazy {
+        watchNextResult.isAutoChapters()
+    }
+
     private val heatmapItem: Heatmap? by lazy {
         watchNextResult.getHeatmapMarkers()?.let { HeatmapImpl.from(it) }
     }
@@ -373,6 +377,10 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
 
     override fun getChapters(): List<ChapterItem>? {
         return chapterList
+    }
+
+    override fun isAutoChapters(): Boolean {
+        return isAutoChaptersItem
     }
 
     override fun getHeatmap(): Heatmap? {

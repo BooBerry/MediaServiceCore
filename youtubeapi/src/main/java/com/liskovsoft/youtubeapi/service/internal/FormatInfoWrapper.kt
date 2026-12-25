@@ -1466,8 +1466,9 @@ internal object FormatInfoWrapper {
 
     private fun toAttempt(formatInfo: MediaItemFormatInfo?): Attempt {
         return when {
-            // No response: it couldn't connect, which RetrofitHelper doesn't throw. Not the server answering with nothing.
-            formatInfo == null -> RetrofitHelper.takeConnectException()?.let { Attempt.exception(INNERTUBE_CLIENT, it) }
+            // No response: it couldn't connect, which RetrofitHelper doesn't throw. Not the server answering with nothing. Left there:
+            // the fetch that gives nothing says why (see RxHelper.NULL_RESULT).
+            formatInfo == null -> RetrofitHelper.peekConnectException()?.let { Attempt.exception(INNERTUBE_CLIENT, it) }
                 ?: Attempt.nullResponse(INNERTUBE_CLIENT)
             formatInfo.isUnplayable() -> Attempt.unplayable(INNERTUBE_CLIENT, formatInfo.getPlayabilityStatus(), formatInfo.getPlayabilityReason(),
                 false, (formatInfo as? MediaItemFormatInfoImpl)?.getUnplayableCause(),
