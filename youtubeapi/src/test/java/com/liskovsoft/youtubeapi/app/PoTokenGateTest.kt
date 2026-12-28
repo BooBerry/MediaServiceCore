@@ -98,10 +98,10 @@ class PoTokenGateTest {
 
     /**
      * A generator that never got ready in time (20 s, between makes that failed TLS) backs off, but isn't a connection's failure to tell.
-     * A broken WebView or a server's answer doesn't back off.
+     * Nor is a server's error answer, which backs off too. A broken WebView doesn't.
      */
     @Test
-    fun onlyANetworkFailureBacksOff() {
+    fun onlyANetworkFailureOrAnHttpErrorBacksOff() {
         PoTokenGate.onMakeFailed(backoff("mTvBackoff"), PoTokenException("TvPoTokenWebView4: failed to initialize within the specified time"))
 
         assertTrue(backoff("mTvBackoff").isOn())
@@ -109,9 +109,15 @@ class PoTokenGateTest {
 
         backoff("mTvBackoff").onMade()
         PoTokenGate.onMakeFailed(backoff("mTvBackoff"), BadWebViewException("SyntaxError"))
-        PoTokenGate.onMakeFailed(backoff("mTvBackoff"), PoTokenException("Invalid response code: 429"))
 
         assertFalse(backoff("mTvBackoff").isOn())
+
+        PoTokenGate.onMakeFailed(backoff("mTvBackoff"),
+            PoTokenException("Invalid response code: 429 (www.youtube.com)", "www.youtube.com"))
+
+        assertTrue(backoff("mTvBackoff").isOn())
+        assertEquals("http_429 (www.youtube.com)", backoff("mTvBackoff").cause)
+        assertNull(PoTokenGate.takeNetworkFailure())
     }
 
     private fun interpreterTlsFailure() = IllegalStateException(

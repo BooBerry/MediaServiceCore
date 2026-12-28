@@ -1,8 +1,17 @@
 package com.liskovsoft.youtubeapi.app.potokennp2.core
 
 import com.liskovsoft.googlecommon.common.helpers.ConnectionErrors
+import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper
+import okhttp3.Headers
+import okhttp3.Response
+import java.util.Date
+import java.util.concurrent.TimeUnit
 
-internal class PoTokenException(message: String) : RuntimeException(message)
+/**
+ * @param host of the server that answered with an error (see responseCodeException), null for another failure
+ * @param retryAfterMs how long that server asked not to be asked again, null when it didn't say (see retryAfterMs)
+ */
+internal class PoTokenException(message: String, val host: String? = null, val retryAfterMs: Long? = null) : RuntimeException(message)
 
 // to be thrown if the WebView provided by the system is broken
 /**
@@ -38,7 +47,11 @@ internal fun buildExceptionForJsError(error: String): Throwable {
         PoTokenException(error)
 }
 
+/**
+ * How the message of responseCodeException begins: its host comes after
+ */
 private val RESPONSE_CODE = Regex("^Invalid response code: (\\d+)")
+private const val RETRY_AFTER = "Retry-After"
 
 /**
  * A generator that didn't get ready, or a token that didn't come, in time (see describePoTokenFailure)
@@ -62,10 +75,50 @@ internal const val FAILURE_IN_BACKGROUND = "app in the background"
 internal const val IN_BACKGROUND = "The app is in the background"
 
 /**
+ * A BotGuard request the server answered with an error, e.g. "Invalid response code: 429 (www.youtube.com)"
+ */
+internal fun responseCodeException(response: Response): PoTokenException {
+    val host = response.request.url.host
+
+    return PoTokenException(
+        RetrofitHelper.withHost("Invalid response code: ${response.code}", host), host, retryAfterMs(response.headers))
+}
+
+/**
+ * How long the server asks not to be asked again: seconds, or a date, told from the server's own (the device's clock may be wrong). Null
+ * when it doesn't say, or it doesn't parse.
+ */
+internal fun retryAfterMs(headers: Headers): Long? {
+    val seconds = headers[RETRY_AFTER]?.trim()?.toLongOrNull()
+    val waitMs = if (seconds != null) {
+        TimeUnit.SECONDS.toMillis(seconds)
+    } else {
+        val until = headers.getDate(RETRY_AFTER) ?: return null
+        until.time - (headers.getDate("Date") ?: Date()).time
+    }
+
+    return waitMs.takeIf { it > 0 }
+}
+
+/**
+ * Among it and its causes, a BotGuard request the server answered with an error (see responseCodeException). Null for another failure.
+ */
+internal fun findResponseCodeError(error: Throwable): PoTokenException? =
+    causesOf(error).filterIsInstance<PoTokenException>().firstOrNull { responseCodeOf(it) != null }
+
+private fun responseCodeOf(error: PoTokenException): String? = RESPONSE_CODE.find(error.message ?: "")?.groupValues?.get(1)
+
+/**
+ * As the user is told it, e.g. "HTTP 429 (www.youtube.com)". Null when it's not a server's answer (see findResponseCodeError).
+ */
+internal fun describeResponseCode(error: Throwable): String? =
+    findResponseCodeError(error)?.let { RetrofitHelper.withHost("HTTP ${responseCodeOf(it)}", it.host) }
+
+/**
  * Why no poToken was made, in a few words for the timing of a fetch (see FetchStages): the HTTP code of a BotGuard request that
- * failed (e.g. http_429), timeout, no request key, or the exception's class. Not its message: a JavaScript error's has the identifier
- * the token is made for (the visitor data, the living room token id). Of a BotGuard request, which one after it, e.g. "TLS failed,
- * interpreter www.google.com" (see BotGuardRequestException).
+ * failed and its host (e.g. "http_429 (www.youtube.com)"), timeout, no request key, or the exception's class. Not its message: a
+ * JavaScript error's has the identifier the token is made for (the visitor data, the living room token id). Of the TV token's BotGuard
+ * request, which one after it, e.g. "TLS failed, interpreter www.google.com" (see BotGuardRequestException).
  */
 internal fun describePoTokenFailure(error: Throwable): String {
     val request = findBotGuardRequest(error) ?: return describeFailure(error)
@@ -94,33 +147,25 @@ internal fun isNoNetwork(error: Throwable, hasNetwork: Boolean): Boolean {
     return connectionError == ConnectionErrors.DISCONNECTED || connectionError == ConnectionErrors.NO_ADDRESS && !hasNetwork
 }
 
-private fun findBotGuardRequest(error: Throwable): BotGuardRequestException? {
-    var cause: Throwable = error
-
-    while (true) {
-        if (cause is BotGuardRequestException) {
-            return cause
-        }
-
-        val next = cause.cause
-
-        if (next == null || next === cause) {
-            return null
-        }
-
-        cause = next
-    }
-}
+private fun findBotGuardRequest(error: Throwable): BotGuardRequestException? =
+    causesOf(error).filterIsInstance<BotGuardRequestException>().firstOrNull()
 
 /**
- * @param withHost a connection's failure says its host when the exception names it, e.g. "TLS failed (www.google.com)"
+ * It, then each one's cause
+ */
+private fun causesOf(error: Throwable): Sequence<Throwable> = generateSequence(error) { cause -> cause.cause?.takeIf { it !== cause } }
+
+/**
+ * @param withHost a failed request says its host when the exception names it, e.g. "TLS failed (www.google.com)", "http_429
+ * (www.youtube.com)"
  */
 private fun describeFailure(error: Throwable, withHost: Boolean = true): String {
     val message = error.message ?: ""
-    val code = RESPONSE_CODE.find(message)?.groupValues?.get(1)
+    val responseError = findResponseCodeError(error)
 
     return when {
-        code != null -> "http_$code"
+        responseError != null ->
+            RetrofitHelper.withHost("http_${responseCodeOf(responseError)}", if (withHost) responseError.host else null)
         // A generator that didn't get ready, or a token that didn't come, in time: what it waited for never set (see TvPoTokenWebView4)
         isTimeout(error) -> FAILURE_TIMEOUT
         message.contains("BotGuard request key") -> "no request key"
@@ -139,6 +184,6 @@ private fun isTimeout(error: Throwable): Boolean =
 /**
  * The make failed on its network: a BotGuard request that couldn't connect (see ConnectionErrors), or a generator that never got
  * ready in time, its script never came (N888ND4C: 20 s each, between makes that failed TLS to www.google.com). Not a broken WebView,
- * a renderer that died, or a server's answer (e.g. http_429).
+ * a renderer that died, or a server's answer (e.g. http_429, see findResponseCodeError).
  */
 internal fun isNetworkFailure(error: Throwable): Boolean = ConnectionErrors.isConnectionError(error) || isTimeout(error)

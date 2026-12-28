@@ -67,7 +67,8 @@ public interface ServiceManager {
      */
     String takePoTokenNetworkFailure();
     /**
-     * The TV poToken's make can't connect (e.g. BotGuard's server refused it, its TLS failed): made again now, it would fail the same way
+     * The TV poToken's make can't connect (e.g. BotGuard's server refused the connection, its TLS failed), or the server answered it with
+     * an error (e.g. HTTP 429) and none is made for a while: made again now, it would fail the same way
      */
     boolean isPoTokenMakeUnreachable();
     /**
