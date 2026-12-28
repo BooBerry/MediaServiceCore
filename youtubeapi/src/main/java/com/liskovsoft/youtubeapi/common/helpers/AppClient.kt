@@ -144,6 +144,11 @@ internal enum class AppClient(
      * it refuses (HTTP 400 INVALID_ARGUMENT)
      */
     val isVrClient by lazy { Helpers.equalsAny(this, ANDROID_VR, ANDROID_XR) }
+    /**
+     * False for one whose formats' URLs need nothing deciphered: it's asked, and played, with no player script (see
+     * VideoInfoService#askReadyClientFirst)
+     */
+    val isPlayerJsRequired by lazy { !Helpers.equalsAny(this, VISIONOS) }
     val isReelClient by lazy { Helpers.equalsAny(this, ANDROID_REEL) }
     val isTVClient by lazy { name.startsWith("TV") }
     val isWebClient by lazy { Helpers.startsWithAny(name, "WEB", "MWEB", "INITIAL", "GEO") }

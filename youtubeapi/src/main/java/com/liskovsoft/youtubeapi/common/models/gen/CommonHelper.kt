@@ -276,6 +276,25 @@ internal fun TileItem.getPublishedTime() = null
 internal fun TileItem.getViewCountText() =
     YouTubeHelper.createInfo(*metadata?.tileMetadataRenderer?.lines?.flatMap { it?.getParts().orEmpty() }?.toTypedArray() ?: emptyArray())
 
+/**
+ * The channel when the card's lines start with it: the first part of [getViewCountText]. Null when they don't, e.g. "4.1K views" and
+ * "40 minutes ago" on the channel's own tab.<br/>
+ * Told by its place, as its name may start like the views ("8K Gamer", "731 Woodworks"): it links to the channel (a suggestion under the
+ * player), it has the first of the lines for itself, or it's the channel in the long-press menu of the video ("FORMULA 1 • @Formula1").
+ */
+internal fun TileItem.getLinesChannel(): String? {
+    val lines = metadata?.tileMetadataRenderer?.lines?.mapNotNull { line -> line?.getParts()?.takeIf { it.isNotEmpty() }?.let { line to it } }
+    val (line, parts) = lines?.firstOrNull() ?: return null
+    val first = parts.first().toString()
+    val isLinked = line.lineRenderer?.items?.firstNotNullOfOrNull { item -> item?.lineItemRenderer?.text?.takeUnless { it.getText().isNullOrBlank() } }
+        ?.runs?.any { it?.navigationEndpoint != null } == true
+    val hasOwnLine = parts.size == 1 && lines.size > 1
+
+    return first.takeIf { isLinked || hasOwnLine || getContentType() == TILE_CONTENT_TYPE_VIDEO && it == getMenuChannel() }
+}
+
+private fun TileItem.getMenuChannel() = getShowMenuCommand()?.subtitle?.getText()?.substringBefore(" $LINE_BULLET @")
+
 private fun TileMetadataRenderer.Line.getParts(): List<CharSequence> {
     val items = lineRenderer?.items?.mapNotNull { it?.lineItemRenderer } ?: return emptyList()
     // Blank items between the parts: the texts are short, the labels have the words
@@ -414,6 +433,17 @@ internal fun LockupItem.getSubTitle() = YouTubeHelper.createInfo(
     *getMetadataRows()?.mapNotNull {
         it?.metadataParts?.mapNotNull { it?.text?.getText() } }?.flatten()?.toTypedArray() ?: emptyArray<String>()
 )
+/**
+ * The channel when the rows start with it, told by its place (see TileItem.getLinesChannel): it has the first of the rows for itself, or
+ * it's the subtitle of the long-press menu
+ */
+internal fun LockupItem.getLinesChannel(): String? {
+    val rows = getMetadataRows()?.mapNotNull { row -> row?.metadataParts?.mapNotNull { it?.text?.getText() }?.takeIf { it.isNotEmpty() } }
+    val firstRow = rows?.firstOrNull() ?: return null
+    val hasOwnRow = firstRow.size == 1 && rows.size > 1
+
+    return firstRow.first().takeIf { hasOwnRow || it == rendererContext?.getShowMenuCommand()?.subtitle?.getText() }
+}
 internal fun LockupItem.getVideoId() = rendererContext?.getVideoId()
 internal fun LockupItem.getPlaylistId() = rendererContext?.getPlaylistId()
 internal fun LockupItem.getThumbnails() = getThumbnailView()?.image
@@ -544,6 +574,10 @@ internal fun ItemWrapper.getPercentWatched() = getVideoItem()?.getPercentWatched
 internal fun ItemWrapper.getStartTimeSeconds() = getVideoItem()?.getStartTimeSeconds() ?: getTileItem()?.getStartTimeSeconds()
 internal fun ItemWrapper.getUserName() = getVideoItem()?.getUserName() ?: getMusicItem()?.getUserName() ?: getTileItem()?.getUserName()
     ?: getRadioItem()?.getUserName()
+/**
+ * The channel the lines of a tile or a lockup start with: they have no [getUserName], their views and age come along (see getViewCountText)
+ */
+internal fun ItemWrapper.getLinesChannel() = getTileItem()?.getLinesChannel() ?: getLockupItem()?.getLinesChannel()
 internal fun ItemWrapper.getPublishedTime() = getVideoItem()?.getPublishedTimeText() ?: getMusicItem()?.getViewsAndPublished() ?: getTileItem()?.getPublishedTime()
 internal fun ItemWrapper.getViewCountText() = getVideoItem()?.getViewCount() ?: getMusicItem()?.getViewsCountText() ?: getTileItem()?.getViewCountText()
 internal fun ItemWrapper.getUpcomingEventText() = getVideoItem()?.getUpcomingEventText() ?: getMusicItem()?.getUpcomingEventText()

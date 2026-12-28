@@ -140,6 +140,11 @@ public class YouTubeServiceManager implements ServiceManager {
     }
 
     @Override
+    public boolean isPoTokenReady() {
+        return FormatInfoWrapper.isPoTokenReady();
+    }
+
+    @Override
     public boolean isPoTokenRefusedInBackground() {
         return FormatInfoWrapper.isPoTokenRefusedInBackground();
     }
@@ -163,6 +168,11 @@ public class YouTubeServiceManager implements ServiceManager {
     @Override
     public boolean isPlayerDataToRefresh() {
         return AppService.instance().isPlayerDataToRefresh();
+    }
+
+    @Override
+    public void setStartWithoutPoToken(@Nullable String videoId) {
+        PoTokenGate.setStartWithoutPoToken(videoId);
     }
 
     /**
@@ -248,6 +258,25 @@ public class YouTubeServiceManager implements ServiceManager {
     }
 
     @Override
+    public void onMediaRefused(String videoId, String clientName, boolean isPlainFile) {
+        if (videoId == null || clientName == null) {
+            return;
+        }
+
+        FormatInfoWrapper.onMediaRefused(videoId, clientName, isPlainFile);
+    }
+
+    @Override
+    public void setPlainFilePlayed(boolean isPlayed) {
+        VideoInfoService.instance().setPlainFilePlayed(isPlayed);
+    }
+
+    @Override
+    public void dropOldFormats(String clientName) {
+        FormatInfoWrapper.dropOldFormats(clientName);
+    }
+
+    @Override
     public String describeClientsAtBotCheck() {
         return VideoInfoService.instance().describeBotChecks();
     }
@@ -283,6 +312,15 @@ public class YouTubeServiceManager implements ServiceManager {
         }
 
         FormatInfoWrapper.pickClient(videoId, clientName);
+    }
+
+    @Override
+    public void refreshWithClient(String videoId, String clientName) {
+        if (videoId == null || clientName == null) {
+            return;
+        }
+
+        FormatInfoWrapper.refreshWithClient(videoId, clientName);
     }
 
     @Override

@@ -82,6 +82,14 @@ public interface MediaItem {
      * Additional video info such as user, published etc.
      */
     CharSequence getSecondTitle();
+    /**
+     * The channel the second title starts with (e.g. <b>"8K Gamer"</b> of "8K Gamer • 2.3K views • 2 weeks ago"), found by its place on the
+     * card, not by its text: a name that starts with a number reads like a count.<br/>
+     * Null when the second title doesn't start with one (e.g. "4.1K views • 40 minutes ago" on the channel's own tab) or it isn't known.
+     */
+    default String getSecondTitleChannel() {
+        return null;
+    }
     String getVideoId();
     /**
      * Mime content type.<br/>

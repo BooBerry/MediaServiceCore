@@ -346,6 +346,14 @@ public class YouTubeMediaItem implements MediaItem {
         return mSecondTitle;
     }
 
+    /**
+     * The second title is made of it, the views and the age (see from), so it starts with it when it's known
+     */
+    @Override
+    public String getSecondTitleChannel() {
+        return mAuthor;
+    }
+
     public void setSecondTitle(CharSequence secondTitle) {
         mSecondTitle = secondTitle;
     }

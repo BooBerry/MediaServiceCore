@@ -630,7 +630,14 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
         // So, also check internal cache state.
         // Future translations (no media) should be polled constantly.
         return containsMedia() && AppService.instance().isPlayerCacheActual() && !PoTokenGate.isPotExpired(mClient)
-                && !isStreamsExpiring() && !isLiveCacheStale(mIsLive, mCreatedTimeMs);
+                && !isStreamsExpiring() && !isLiveCacheStale(mIsLive, mCreatedTimeMs) && !isPoTokenMadeSince();
+    }
+
+    /**
+     * A start went without the poToken, still being made then (see PoTokenGate#awaitTvPoToken): fetched again, the formats have it
+     */
+    private boolean isPoTokenMadeSince() {
+        return mPoToken == null && PoTokenGate.isPoTokenReady(mClient);
     }
 
     /**

@@ -41,21 +41,32 @@ internal var isRefusedInBackground = false
  * made 3 s after the browse screen stopped. The poToken is made when a fetch asks for it with the app in front again.
  */
 internal fun checkNotInBackground() {
+    val importance = getBackgroundImportance()
+    isRefusedInBackground = importance != null
+
+    if (importance != null) {
+        throw PoTokenException("$IN_BACKGROUND (importance $importance): no WebView made")
+    }
+}
+
+/**
+ * No WebView would be made now (see checkNotInBackground): what isn't waited for isn't begun
+ */
+internal fun isInBackground(): Boolean = getBackgroundImportance() != null
+
+/**
+ * The process' importance while it's in the background, null while it isn't, or when that isn't known (made as before then)
+ */
+private fun getBackgroundImportance(): Int? {
     val info = ActivityManager.RunningAppProcessInfo()
 
     try {
         ActivityManager.getMyMemoryState(info)
     } catch (e: RuntimeException) {
-        // Not known: made as before
-        isRefusedInBackground = false
-        return
+        return null
     }
 
-    isRefusedInBackground = info.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE
-
-    if (isRefusedInBackground) {
-        throw PoTokenException("$IN_BACKGROUND (importance ${info.importance}): no WebView made")
-    }
+    return info.importance.takeIf { it >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE }
 }
 
 /**

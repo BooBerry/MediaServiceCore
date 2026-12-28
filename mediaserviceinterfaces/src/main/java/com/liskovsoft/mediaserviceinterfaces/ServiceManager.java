@@ -42,6 +42,12 @@ public interface ServiceManager {
      * thread.
      */
     boolean isPoTokenToMake();
+    /**
+     * The poToken is made, and valid: formats fetched now have it, without waiting for one. False when the next client sends none.
+     */
+    default boolean isPoTokenReady() {
+        return false;
+    }
 
     /**
      * The last one wasn't tried, the app being in the background: it can be made at once with the app in front again
@@ -74,6 +80,14 @@ public interface ServiceManager {
      * as it runs on the main thread mostly. Called on any thread. A start told as running for a minute is taken as ended.
      */
     void setStartInProgress(boolean inProgress);
+    /**
+     * The video whose start may go without a poToken that takes a while to make: it starts near its beginning, the part the server gives
+     * without one, and isn't live as far as the app knows. Told before its formats are fetched. Any other video's fetch waits for it.
+     *
+     * @param videoId null for none
+     */
+    default void setStartWithoutPoToken(String videoId) {
+    }
     void switchNextClient();
     /**
      * As #switchNextClient, telling what it did: the client's poToken may be made again instead, the client staying
@@ -89,6 +103,25 @@ public interface ServiceManager {
      * @param clientName one of the order's, e.g. WEB: another changes nothing
      */
     void onAttestationWall(String clientName);
+    /**
+     * The client's server refused the video's media (e.g. HTTP 403): its fetches ask it after the order's others for a while
+     *
+     * @param clientName one of the order's, e.g. VISIONOS: another changes nothing
+     * @param isPlainFile it was the client's plain file (see #setPlainFilePlayed): asked last for every video played from one
+     */
+    default void onMediaRefused(String videoId, String clientName, boolean isPlainFile) {
+    }
+    /**
+     * The videos are played from their plain files, not DASH, HLS or SABR, where a client has one
+     */
+    default void setPlainFilePlayed(boolean isPlayed) {
+    }
+    /**
+     * The formats kept (e.g. the next video's, fetched ahead) that the client gave more than a while ago are dropped: it refused media
+     * since, or before with none played since
+     */
+    default void dropOldFormats(String clientName) {
+    }
     /**
      * The client asked for a sign-in, not for the viewer's age, of a video another client then played, lately: YouTube's bot check
      * refuses the session on it, and the fetches ask it after the others for a while
@@ -128,6 +161,14 @@ public interface ServiceManager {
     void clearPickedStreamType();
     void switchNextSubsFormat();
     void reloadPlayerResponse(String videoId, String reloadPlaybackToken);
+    /**
+     * The next fetch of the video's formats is for the streams playing, to be swapped for new ones: asked first of the client they came
+     * from, as another client's can't be. The others are asked when it refuses.
+     *
+     * @param clientName of the streams playing, null for not known: nothing changes
+     */
+    default void refreshWithClient(String videoId, String clientName) {
+    }
     /**
      * The SABR server rejected the poToken the video streamed with (attestation required): the next player request for the video
      * goes without it when the client can

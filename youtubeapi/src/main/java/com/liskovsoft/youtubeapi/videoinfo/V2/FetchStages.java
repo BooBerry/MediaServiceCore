@@ -25,7 +25,7 @@ public final class FetchStages {
     /**
      * Of a video, over all its fetches (e.g. the history sync's run after the app's). A request is up to six stages since its body and
      * parse are timed (see JsonPathTypeAdapter): a fetch that asks all 11 clients (N888ND4C's geo block) went past 64, and the stages
-     * dropped were the last to end, the fetch's own among them.
+     * dropped were the last to end, the fetch's own among them. Full, the ones of the fetches before go first (see #add).
      */
     static final int MAX_STAGES = 128;
     /**
@@ -170,7 +170,7 @@ public final class FetchStages {
             boolean isOfWarmUp = WARM_UP_KEY.equals(mTrace.videoId);
             // The warm-up's own stage of the step it runs doesn't wait for it
             String ownDetail = isWarmUpWait && isOfWarmUp ? withoutWarmUp(detail) : detail;
-            add(mTrace.videoId, new Stage(mName, mTrace.withMark(ownDetail), mDepth, mStartMs, endMs), this);
+            add(mTrace, new Stage(mName, mTrace.withMark(ownDetail), mDepth, mStartMs, endMs), this);
 
             if (isWarmUpWait && !isOfWarmUp) {
                 addWarmUpStages(mTrace, mDepth + 1, mStartMs, endMs);
@@ -199,10 +199,15 @@ public final class FetchStages {
         @Nullable
         private final String mVideoId;
         private final int mDepth;
+        /**
+         * When the fetch began (see Trace#startMs)
+         */
+        private final long mStartMs;
 
-        private Fork(@Nullable String videoId, int depth) {
+        private Fork(@Nullable String videoId, int depth, long startMs) {
             mVideoId = videoId;
             mDepth = depth;
+            mStartMs = startMs;
         }
 
         /**
@@ -215,7 +220,7 @@ public final class FetchStages {
             }
 
             Trace previous = sTrace.get();
-            Trace trace = new Trace(mVideoId, AHEAD);
+            Trace trace = new Trace(mVideoId, AHEAD, mStartMs);
             trace.depth = mDepth;
             sTrace.set(trace);
 
@@ -248,11 +253,16 @@ public final class FetchStages {
          */
         @Nullable
         final String mark;
+        /**
+         * When its fetch began: a stage of the video that ended before is an earlier fetch's
+         */
+        final long startMs;
         int depth;
 
-        Trace(String videoId, @Nullable String mark) {
+        Trace(String videoId, @Nullable String mark, long startMs) {
             this.videoId = videoId;
             this.mark = mark;
+            this.startMs = startMs;
         }
 
         @Nullable
@@ -272,7 +282,7 @@ public final class FetchStages {
             return NO_SPAN;
         }
 
-        Trace trace = new Trace(videoId, null);
+        Trace trace = new Trace(videoId, null, sClock.now());
         sTrace.set(trace);
 
         return begin("fetch");
@@ -285,7 +295,7 @@ public final class FetchStages {
     public static Fork fork() {
         Trace trace = sTrace.get();
 
-        return trace != null ? new Fork(trace.videoId, trace.depth) : new Fork(null, 0);
+        return trace != null ? new Fork(trace.videoId, trace.depth, trace.startMs) : new Fork(null, 0, 0);
     }
 
     /**
@@ -302,7 +312,7 @@ public final class FetchStages {
             sStages.remove(WARM_UP_KEY);
         }
 
-        Trace trace = new Trace(WARM_UP_KEY, null);
+        Trace trace = new Trace(WARM_UP_KEY, null, sClock.now());
         sTrace.set(trace);
 
         try {
@@ -329,7 +339,7 @@ public final class FetchStages {
             sStages.remove(key);
         }
 
-        Trace trace = new Trace(key, null);
+        Trace trace = new Trace(key, null, sClock.now());
         sTrace.set(trace);
 
         try {
@@ -435,7 +445,7 @@ public final class FetchStages {
             }
 
             String detail = stage.detail == null ? WARM_UP : stage.detail + ", " + WARM_UP;
-            add(trace.videoId, new Stage(stage.name, trace.withMark(detail), depth + stage.depth, Math.max(stage.startMs, startMs),
+            add(trace, new Stage(stage.name, trace.withMark(detail), depth + stage.depth, Math.max(stage.startMs, startMs),
                     Math.min(stageEndMs, endMs)));
         }
     }
@@ -459,7 +469,7 @@ public final class FetchStages {
             }
 
             String detail = stage.detail == null ? PREFETCH : stage.detail + ", " + PREFETCH;
-            add(trace.videoId, new Stage(stage.name, trace.withMark(detail), depth + stage.depth - 1, Math.max(stage.startMs, startMs),
+            add(trace, new Stage(stage.name, trace.withMark(detail), depth + stage.depth - 1, Math.max(stage.startMs, startMs),
                     Math.min(stageEndMs, endMs)));
         }
     }
@@ -522,22 +532,48 @@ public final class FetchStages {
         }
     }
 
-    private static synchronized void add(String videoId, Stage stage, Span span) {
+    private static synchronized void add(Trace trace, Stage stage, Span span) {
         sOpenSpans.remove(span);
-        add(videoId, stage);
+        add(trace, stage);
     }
 
-    private static synchronized void add(String videoId, Stage stage) {
-        List<Stage> stages = sStages.get(videoId);
+    /**
+     * FIX: the end of a start's fetch missing. Only a start takes a video's stages (see {@link #take}): the fetches of its card's
+     * previews and its history left theirs, and with {@link #MAX_STAGES} of them there the new fetch's were dropped. SRY37KYN's live stream
+     * that had ended showed two clients asked in 285 ms, then nothing to the end of its formats at 3717 ms: whether the fetch or the main
+     * thread took those 3.4 s wasn't told. The oldest of an earlier fetch goes instead, and the fetch's own time is always kept.
+     */
+    private static synchronized void add(Trace trace, Stage stage) {
+        List<Stage> stages = sStages.get(trace.videoId);
 
         if (stages == null) {
             stages = new ArrayList<>();
-            sStages.put(videoId, stages);
+            sStages.put(trace.videoId, stages);
         }
 
-        if (stages.size() < MAX_STAGES) {
-            stages.add(stage);
+        if (stages.size() >= MAX_STAGES && !removeOfEarlierFetch(stages, trace.startMs)) {
+            if (stage.depth != 0) {
+                return;
+            }
+
+            stages.remove(stages.size() - 1);
         }
+
+        stages.add(stage);
+    }
+
+    /**
+     * @return false for none: they're all of the fetch that began then, or of one beside it
+     */
+    private static boolean removeOfEarlierFetch(List<Stage> stages, long fetchStartMs) {
+        for (int i = 0; i < stages.size(); i++) {
+            if (stages.get(i).endMs < fetchStartMs) {
+                stages.remove(i);
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
