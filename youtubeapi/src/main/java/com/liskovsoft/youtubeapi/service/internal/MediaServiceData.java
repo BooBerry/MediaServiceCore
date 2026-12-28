@@ -94,7 +94,7 @@ public class MediaServiceData {
     public static final int CONTENT_WATCHED_ALL = CONTENT_WATCHED_HOME | CONTENT_WATCHED_SUBSCRIPTIONS | CONTENT_WATCHED_SHORTS;
     public static final int CONTENT_HIDDEN_DEFAULT = CONTENT_SHORTS_SUBSCRIPTIONS | CONTENT_SHORTS_HISTORY | CONTENT_SHORTS_NEWS
             | CONTENT_UPCOMING_HOME;
-    private static MediaServiceData sInstance;
+    private static volatile MediaServiceData sInstance;
     private String mScreenId;
     /**
      * Of mScreenId, which the lounge refuses without it (see BindParams#SCREEN_ID_SECRET). Null for an id made before it was required.
@@ -171,13 +171,21 @@ public class MediaServiceData {
         restoreCachedData();
     }
 
+    /**
+     * Made once: at the app's start the main thread and the sign-in thread (see KeptTokens) both ask first. Each made its own, and what
+     * was set on the one replaced by the other was lost (e.g. the Data API key).
+     */
     @NonNull
     public static MediaServiceData instance() {
         if (sInstance == null) {
-            if (GlobalPreferences.sInstance == null && !Helpers.isJUnitTest()) {
-                throw new IllegalStateException("Can't init MediaServiceData. GlobalPreferences isn't initialized yet.");
+            synchronized (MediaServiceData.class) {
+                if (sInstance == null) {
+                    if (GlobalPreferences.sInstance == null && !Helpers.isJUnitTest()) {
+                        throw new IllegalStateException("Can't init MediaServiceData. GlobalPreferences isn't initialized yet.");
+                    }
+                    sInstance = new MediaServiceData();
+                }
             }
-            sInstance = new MediaServiceData();
         }
 
         return sInstance;
