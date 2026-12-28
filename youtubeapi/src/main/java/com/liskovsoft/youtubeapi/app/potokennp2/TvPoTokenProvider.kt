@@ -665,7 +665,7 @@ internal object TvPoTokenProvider {
         // One BotGuard didn't trust isn't kept: the next run makes its own (see mintTrusted)
         if (isTrusted(made.result.playerRequestPoToken)) {
             KeptTokens.storeTvPoToken(KeptTokens.TvPoToken(made.result.playerRequestPoToken, made.result.visitorData, made.livingRoomId,
-                expirationMs, TvPoTokenWebView4.USER_AGENT))
+                expirationMs, TvPoTokenWebView4.USER_AGENT, issuedMs))
         }
 
         return made.result

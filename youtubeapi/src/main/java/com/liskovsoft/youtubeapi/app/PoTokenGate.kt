@@ -6,6 +6,8 @@ import com.liskovsoft.youtubeapi.app.potokennp2.WebPoTokenProvider
 import com.liskovsoft.youtubeapi.app.potokennp2.TvPoTokenProvider
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenResult
 import com.liskovsoft.youtubeapi.app.potokennp2.core.describePoTokenFailure
+import com.liskovsoft.youtubeapi.app.potokennp2.core.describeResponseCode
+import com.liskovsoft.youtubeapi.app.potokennp2.core.findResponseCodeError
 import com.liskovsoft.youtubeapi.app.potokennp2.core.isNetworkFailure
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.selectFactory
 import com.liskovsoft.youtubeapi.common.helpers.AppClient
@@ -63,16 +65,16 @@ internal object PoTokenGate {
      */
     const val CAUSE_CANT_CONNECT = "BotGuard can't connect"
     /**
-     * A make failed on its network a while ago (see PoTokenBackoff): none is made till its backoff ends, the failure after it, e.g.
-     * "backed off, TLS failed (www.google.com)"
+     * A make failed on its network, or was refused by BotGuard's server, a while ago (see PoTokenBackoff): none is made till its backoff
+     * ends, the failure after it, e.g. "backed off, TLS failed (www.google.com)"
      */
     const val CAUSE_BACKED_OFF = "backed off"
     private const val STAGE = "poToken"
     /**
-     * Of each thread, the last poToken whose making failed on its connection (see timePoToken), till it's taken
-     * (see takePoTokenConnectionFailure)
+     * Of each thread, the last poToken whose making failed on its connection or was answered with an HTTP error (see timePoToken), till
+     * it's taken (see takePoTokenRequestFailure)
      */
-    private val mConnectionFailure = ThreadLocal<Throwable>()
+    private val mRequestFailure = ThreadLocal<Throwable>()
     private var mWebPoToken: PoTokenResult? = null
     /**
      * Set by the poToken made ahead of a fetch's request too, on its own thread (see isPoTokenToMake)
@@ -128,9 +130,9 @@ internal object PoTokenGate {
     }
 
     /**
-     * While a make that failed on its network backs off (see PoTokenBackoff), what it failed with is thrown again at once: the web
-     * clients can't stream without theirs, so the client's attempt fails as the make did (another client is asked, see
-     * VideoInfoService#isOwnConnectionFailure), without the make's wait.
+     * While a make that failed backs off (see PoTokenBackoff), what it failed with is thrown again at once: the web clients can't stream
+     * without theirs, so the client's attempt fails as the make did (another client is asked, see VideoInfoService#WebPoTokenFailure),
+     * without the make's wait.
      *
      * @param videoId empty for the session's
      */
@@ -150,16 +152,18 @@ internal object PoTokenGate {
     }
 
     /**
-     * One that failed on its network backs off (see PoTokenBackoff), and one that couldn't connect is told to the app (see
-     * takeNetworkFailure)
+     * One that failed on its network, or that the server answered with an error, backs off (see PoTokenBackoff). Only one that couldn't
+     * connect is told to the app (see takeNetworkFailure): what it says is that the network can't connect.
      */
     internal fun onMakeFailed(backoff: PoTokenBackoff, error: Throwable) {
-        if (!isNetworkFailure(error)) {
+        val responseError = findResponseCodeError(error)
+
+        if (responseError == null && !isNetworkFailure(error)) {
             return
         }
 
         val cause = describePoTokenFailure(error)
-        backoff.onFailed(cause, error)
+        backoff.onFailed(cause, error, responseError?.retryAfterMs ?: 0)
 
         if (ConnectionErrors.isConnectionError(error)) {
             mNetworkFailureToTell.set(cause)
@@ -194,7 +198,8 @@ internal object PoTokenGate {
             return null to none(CAUSE_FAILED_FOR_VIDEO)
         }
 
-        if (mTvBackoff.isOn()) {
+        // One made in the background since (see TvPoTokenProvider#retryAfterCooldown) is taken all the same
+        if (mTvBackoff.isOn() && TvPoTokenProvider.currentResult() == null) {
             return null to backedOff(mTvBackoff)
         }
 
@@ -240,13 +245,13 @@ internal object PoTokenGate {
             return poToken
         } catch (e: RuntimeException) {
             // A BotGuard request that couldn't connect says so, e.g. "refused" (see PoTokenWebView#keepInitError), with its host when
-            // the exception names it: "TLS failed (www.google.com)"
-            val failure = ConnectionErrors.describeWithHost(e) ?: e.javaClass.simpleName
+            // the exception names it: "TLS failed (www.google.com)". One the server refused too: "http_429 (www.youtube.com)".
+            val failure = ConnectionErrors.describeWithHost(e) ?: describePoTokenFailure(e)
             endDetail = if (isBackedOff) "$CAUSE_BACKED_OFF, $failure" else failure
 
-            // Kept for the fetch: only a web client's own poToken couldn't connect (see VideoInfoService#WebPoTokenFailure)
-            if (ConnectionErrors.describe(e) != null) {
-                mConnectionFailure.set(e)
+            // Kept for the fetch: only a web client's own poToken couldn't be got (see VideoInfoService#WebPoTokenFailure)
+            if (ConnectionErrors.isConnectionError(e) || findResponseCodeError(e) != null) {
+                mRequestFailure.set(e)
             }
 
             throw e
@@ -256,16 +261,24 @@ internal object PoTokenGate {
     }
 
     /**
-     * The last poToken whose making failed on its connection on this thread (see timePoToken), taken once, null for none: a client's
-     * attempt that threw it tells its own poToken's failure from its request's (see VideoInfoService#firstInfoWith)
+     * The last poToken whose making failed on its connection, or was answered with an HTTP error, on this thread (see timePoToken), taken
+     * once, null for none: a client's attempt that threw it tells its own poToken's failure from its request's (see
+     * VideoInfoService#firstInfoWith)
      */
     @JvmStatic
-    fun takePoTokenConnectionFailure(): Throwable? {
-        val failure = mConnectionFailure.get()
-        mConnectionFailure.remove()
+    fun takePoTokenRequestFailure(): Throwable? {
+        val failure = mRequestFailure.get()
+        mRequestFailure.remove()
 
         return failure
     }
+
+    /**
+     * Of a poToken's failure (see takePoTokenRequestFailure), the error BotGuard's server answered with, e.g. "HTTP 429
+     * (www.youtube.com)". Null for another failure.
+     */
+    @JvmStatic
+    fun describeHttpError(error: Throwable): String? = describeResponseCode(error)
 
     /**
      * Should be passed to the player request: tvAppInfo.livingRoomPoTokenId
@@ -334,7 +347,7 @@ internal object PoTokenGate {
 
     /**
      * The client's poToken would be made for the video (see getPoToken), and isn't bound to it: it can be made ahead of the request. Not
-     * while a make that failed on its network backs off (see PoTokenBackoff), nor while BotGuard can't connect (see
+     * while a make that failed backs off (see PoTokenBackoff), nor while BotGuard can't connect (see
      * TvPoTokenProvider#isCoolingDown): none is made then.
      */
     @JvmStatic
@@ -344,7 +357,7 @@ internal object PoTokenGate {
     }
 
     /**
-     * A fetch would wait for it being made: not when one kept by a run before is taken, nor while a make that failed on its network
+     * A fetch would wait for it being made: not when one kept by a run before is taken, nor while a make that failed
      * backs off (see PoTokenBackoff) or BotGuard can't connect (see TvPoTokenProvider#isCoolingDown), when the app's fetch at the
      * click and its prefetch of the next video wait for nothing (EV8S1ENN: the fetch began only once the player screen was up,
      * +181-530 ms on every start). Asked on the main thread: whether the WebView is supported is asked last, the first time loads it.
@@ -359,14 +372,21 @@ internal object PoTokenGate {
      * The TV poToken's make can't connect: BotGuard's cooldown (see TvPoTokenProvider#isCoolingDown), or a backoff for a failure of its
      * connection that isn't a timeout (refused, unreachable, TLS failed, a name not resolved, see PoTokenBackoff). Made again at once, it
      * fails the same way: 7R8WXK5J #1, the warm-up's BotGuard request to www.google.com refused 4-5 s before the fix made it again. A
-     * timeout may be the box's, busy after its start, and a make again went through (JP3QJBR5 #1: "backed off, timeout").
+     * timeout may be the box's, busy after its start, and a make again went through (JP3QJBR5 #1: "backed off, timeout").<br/>
+     * Or BotGuard's server answered it with an error (e.g. HTTP 429), while that backs off: none is made till then, and the client
+     * reloaded would have no token again.
      */
     @JvmStatic
     fun isTvMakeUnreachable(): Boolean {
         if (TvPoTokenProvider.isCoolingDown())
             return true
 
-        val description = ConnectionErrors.describe(mTvBackoff.errorIfOn() ?: return false)
+        val error = mTvBackoff.errorIfOn() ?: return false
+
+        if (findResponseCodeError(error) != null)
+            return true
+
+        val description = ConnectionErrors.describe(error)
 
         return description != null && description != ConnectionErrors.TIMED_OUT
     }

@@ -3,11 +3,13 @@ package com.liskovsoft.youtubeapi.app
 import android.os.SystemClock
 
 /**
- * A poToken whose make failed on its network (see isNetworkFailure) isn't made again till its backoff ends: the TV client's request
- * goes without one at once, a web client's attempt fails at once as the make did (they can't stream without theirs). N888ND4C (a Hisense TV in China, 5 days): BotGuard's interpreter, from www.google.com, failed TLS on 73 of 87 makes and
+ * A poToken whose make failed on its network (see isNetworkFailure), or that BotGuard's server answered with an error, e.g. HTTP 429 (see
+ * findResponseCodeError), isn't made again till its backoff ends: the TV client's request goes without one at once, a web client's
+ * attempt fails at once as the make did (they can't stream without theirs). N888ND4C (a Hisense TV in China, 5 days): BotGuard's
+ * interpreter, from www.google.com, failed TLS on 73 of 87 makes and
  * timed out on 3 (20 s each) while www.youtube.com answered. Each start waited for the make, 236 s in all, 24 starts 3 s or more, and no
  * token ever came; SABR's server didn't want one (NOT_REQUIRED on every start). The backoff grows each time the make fails so again,
- * from a minute to half an hour (see BACKOFF_MS); a token made ends it.
+ * from a minute to half an hour (see BACKOFF_MS), or as long as the server asked for, up to the same half an hour; a token made ends it.
  *
  * @param clock in the time of SystemClock#elapsedRealtime
  */
@@ -42,10 +44,12 @@ internal class PoTokenBackoff(private val clock: () -> Long = { SystemClock.elap
     /**
      * @param cause e.g. "TLS failed (www.google.com)" (see describePoTokenFailure)
      * @param error what the make failed with
+     * @param minWaitMs the server asked not to be asked again for this long (see PoTokenException#retryAfterMs). Taken up to the longest
+     * backoff: one bad header doesn't leave the client without a token for a day.
      */
     @Synchronized
-    fun onFailed(cause: String, error: Throwable) {
-        untilMs = clock() + BACKOFF_MS[minOf(failures, BACKOFF_MS.size - 1)]
+    fun onFailed(cause: String, error: Throwable, minWaitMs: Long = 0) {
+        untilMs = clock() + maxOf(BACKOFF_MS[minOf(failures, BACKOFF_MS.size - 1)], minOf(minWaitMs, BACKOFF_MS.last()))
         failures++
         this.cause = cause
         this.error = error
