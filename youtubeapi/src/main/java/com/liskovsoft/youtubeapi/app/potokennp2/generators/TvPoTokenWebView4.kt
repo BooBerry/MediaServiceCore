@@ -24,6 +24,7 @@ import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenGenerator
 import com.liskovsoft.youtubeapi.app.potokennp2.core.RendererGoneException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.buildExceptionForJsError
+import com.liskovsoft.youtubeapi.app.potokennp2.core.responseCodeException
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.destroyBotGuard
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.downloadInterpreter
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.evaluateJavascriptLegacy
@@ -577,8 +578,11 @@ internal class TvPoTokenWebView4 private constructor(
 
         if (httpCode != 200) {
             // Told with the request it answered, e.g. "http_429, GenerateIT www.youtube.com" (see describePoTokenFailure)
-            onInitializationErrorCloseAndCancel(BotGuardRequestException(describeRequest(step, url),
-                PoTokenException("Invalid response code: $httpCode")))
+            onInitializationErrorCloseAndCancel(BotGuardRequestException(describeRequest(step, url), responseCodeException(response)))
+            // Its body isn't read as an answer: an error's may be an array too, which GenerateIT's caller would tell as "no integrity
+            // token" in place of this one
+            response.close()
+            return@botGuardRequest null
         }
 
         if (response.body == null) {

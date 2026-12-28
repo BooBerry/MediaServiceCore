@@ -111,7 +111,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
     @VisibleForTesting
     static final long WALL_SKIP_MS = 60 * 60 * 1_000;
     /**
-     * After the attempt of a client not asked for the web poToken that couldn't connect for one before it (see WebPoTokenFailure)
+     * After the attempt of a client not asked for the web poToken that couldn't be got for one before it (see WebPoTokenFailure)
      */
     private static final String WEB_POTOKEN_FAILED_BEFORE = "web poToken failed before";
     /**
@@ -319,7 +319,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
     private VideoInfo firstPlayable(String videoId, String clickTrackingParams, NoAnswerReason noAnswerReason) {
         // Of each client asked, its answer (null for none, e.g. its request failed)
         Map<AppClient, VideoInfo> answers = new HashMap<>();
-        // Of both rounds: the web poToken that couldn't connect isn't made again for the clients after it
+        // Of both rounds: the web poToken that couldn't be got isn't made again for the clients after it
         WebPoTokenFailure webPoTokenFailure = new WebPoTokenFailure();
         int pickedStreamType = getPickedStreamType(videoId);
         boolean isLiveDashPreferred = MediaServiceData.instance().isLiveDashPreferred();
@@ -351,7 +351,8 @@ public class VideoInfoService extends VideoInfoServiceBase {
     }
 
     /**
-     * Of a fetch (see firstPlayable): the web poToken whose making failed on its connection, null for none. WEB's poToken couldn't reach
+     * Of a fetch (see firstPlayable): the web poToken whose making failed on its connection, or whose request BotGuard's server answered
+     * with an error (e.g. HTTP 429: it backs off then, see PoTokenBackoff), null for none. WEB's poToken couldn't reach
      * BotGuard's script at www.google.com from a CN network that reached youtube.com, and that ended the fetch at WEB, after four clients
      * had answered the video was blocked in the user's country: the app showed a stack trace for 6 opens of it instead of that reason,
      * and IOS and ANDROID_VR were never asked (N888ND4C #25-#36). The clients after it that need one make it with the same BotGuard, and
@@ -636,7 +637,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
             mLastSignedIn.remove();
             // Of a request before (e.g. another client's): this attempt's is its own
             RetrofitHelper.takeFailureReason();
-            PoTokenGate.takePoTokenConnectionFailure();
+            PoTokenGate.takePoTokenRequestFailure();
             FetchStages.Span span = FetchStages.begin(type.name() + " attempt");
             VideoInfo result;
 
@@ -651,14 +652,18 @@ public class VideoInfoService extends VideoInfoServiceBase {
                 // One that couldn't connect says so, e.g. "exception: refused", as its attempt does (see Attempt#describe): its class
                 // alone (IllegalStateException) said nothing of why
                 String connectionError = ConnectionErrors.describe(e);
-                span.end(connectionError != null ? ClientAttempts.RESULT_EXCEPTION + ": " + connectionError : e.getClass().getSimpleName());
-                noAnswerReason.note(ConnectionErrors.describeWithHost(e));
+                // Its poToken's request, refused by BotGuard's server, e.g. "HTTP 429 (www.youtube.com)"
+                String httpError = connectionError == null ? PoTokenGate.describeHttpError(e) : null;
+                String requestError = connectionError != null ? connectionError : httpError;
+                span.end(requestError != null ? ClientAttempts.RESULT_EXCEPTION + ": " + requestError : e.getClass().getSimpleName());
+                noAnswerReason.note(httpError != null ? httpError : ConnectionErrors.describeWithHost(e));
 
-                // Only the client's own poToken couldn't connect, not its request: the client's failure, not the network's. The order
-                // goes on, its attempt recorded as an exception as before, and a fetch that no client gives formats for ends with the
-                // others' answers, e.g. why the video is blocked (see WebPoTokenFailure).
-                if (connectionError != null && PoTokenGate.takePoTokenConnectionFailure() == e && isWebPoTokenClient(type)) {
-                    Log.e(TAG, "%s's poToken couldn't connect (%s): the next client is asked", type, connectionError);
+                // Only the client's own poToken couldn't be got (it didn't connect, or BotGuard's server answered with an error), its
+                // request never went: the client's failure, not the network's. The order goes on, its attempt recorded as an exception
+                // as before, and a fetch that no client gives formats for ends with the others' answers, e.g. why the video is blocked
+                // (see WebPoTokenFailure).
+                if (requestError != null && PoTokenGate.takePoTokenRequestFailure() == e && isWebPoTokenClient(type)) {
+                    Log.e(TAG, "%s's poToken couldn't be got (%s): the next client is asked", type, requestError);
                     webPoTokenFailure.error = e;
                     webPoTokenFailure.clients.add(type);
                     continue;

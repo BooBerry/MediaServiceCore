@@ -17,6 +17,7 @@ import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenGenerator
 import com.liskovsoft.youtubeapi.app.potokennp2.core.RendererGoneException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.buildExceptionForJsError
+import com.liskovsoft.youtubeapi.app.potokennp2.core.responseCodeException
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.BotGuardIdentity
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.destroyBotGuard
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.evaluateJavascriptLegacy
@@ -486,7 +487,11 @@ internal class PoTokenWebView4 private constructor(
         val httpCode = response.code
 
         if (httpCode != 200) {
-            onInitializationErrorCloseAndCancel(PoTokenException("Invalid response code: $httpCode"))
+            onInitializationErrorCloseAndCancel(responseCodeException(response))
+            // Its body isn't read as an answer: an error's may be an array too, which GenerateIT's caller would tell as "no integrity
+            // token" in place of this one
+            response.close()
+            return null
         }
 
         if (response.body == null) {
