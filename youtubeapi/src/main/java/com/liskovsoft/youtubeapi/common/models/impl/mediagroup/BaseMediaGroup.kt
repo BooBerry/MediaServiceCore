@@ -29,6 +29,8 @@ internal abstract class BaseMediaGroup(private val options: MediaGroupOptions): 
     private var _channelBannerUrl: String? = null
     private var _channelSubscribed: Boolean? = null
     private var _channelHeader: ChannelHeader? = null
+    // How long the rows of the answer stay fresh (see BrowseService2.getBrowseRowsTV)
+    private var _maxAgeMs: Long = 0
     // The videos YouTube serves as shorts though their tiles don't say so (see probeShorts)
     private var probedShortIds: Set<String> = emptySet()
 
@@ -169,6 +171,14 @@ internal abstract class BaseMediaGroup(private val options: MediaGroupOptions): 
 
     fun setChannelHeader(header: ChannelHeader?) {
         _channelHeader = header
+    }
+
+    override fun getMaxAgeMs(): Long {
+        return _maxAgeMs
+    }
+
+    fun setMaxAgeMs(maxAgeMs: Long) {
+        _maxAgeMs = maxAgeMs
     }
 
     override fun isEmpty(): Boolean {

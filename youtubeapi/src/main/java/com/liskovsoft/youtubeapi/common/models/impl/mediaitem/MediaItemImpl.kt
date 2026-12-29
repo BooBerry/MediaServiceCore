@@ -69,6 +69,7 @@ internal open class WrapperMediaItem(internal val itemWrapper: ItemWrapper): Bas
     override val percentWatchedItem by lazy { itemWrapper.getPercentWatched() }
     override val startTimeSecondsItem by lazy { itemWrapper.getStartTimeSeconds() }
     override val searchQueryItem by lazy { itemWrapper.getQuery() }
+    override val clickTrackingParamsItem by lazy { itemWrapper.getClickTrackingParams() }
     //override val playlistParamsItem by lazy { itemWrapper.getParams() }
     val descriptionText by lazy { itemWrapper.getDescriptionText() }
 }

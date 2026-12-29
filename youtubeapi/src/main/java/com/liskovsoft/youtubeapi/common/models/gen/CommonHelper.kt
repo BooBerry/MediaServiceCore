@@ -145,6 +145,7 @@ internal fun VideoItem.getDescBadges() = badges?.mapNotNull { it?.metadataBadgeR
 internal fun VideoItem.getLengthText() = lengthText?.getText()
 internal fun VideoItem.getPercentWatched() = thumbnailOverlays?.firstNotNullOfOrNull { it?.thumbnailOverlayResumePlaybackRenderer?.percentDurationWatched }
 internal fun VideoItem.getStartTimeSeconds() = navigationEndpoint?.getStartTimeSeconds()
+internal fun VideoItem.getClickTrackingParams() = navigationEndpoint?.clickTrackingParams
 internal fun VideoItem.getBadgeText() = thumbnailOverlays?.firstNotNullOfOrNull { it?.thumbnailOverlayTimeStatusRenderer?.text?.getText() } ?:
     badges?.firstNotNullOfOrNull { it?.liveBadge?.label?.getText() ?: it?.upcomingEventBadge?.label?.getText() }
 internal fun VideoItem.getUserName() = shortBylineText?.getText() ?: longBylineText?.getText()
@@ -186,6 +187,7 @@ internal fun MusicItem.getLengthText() = lengthText?.getText()
 internal fun MusicItem.getViewsAndPublished() = tertiaryText?.getText()
 internal fun MusicItem.getChannelId() = menu?.getBrowseId()
 internal fun MusicItem.getPlaylistIndex() = navigationEndpoint?.getIndex()
+internal fun MusicItem.getClickTrackingParams() = navigationEndpoint?.clickTrackingParams
 internal fun MusicItem.getSubTitle() = null
 internal fun MusicItem.getViewsCountText() = null
 internal fun MusicItem.getUpcomingEventText() = null
@@ -275,6 +277,7 @@ internal fun TileItem.getPlaylistId() = onSelectCommand?.getPlaylistId() ?: getM
 internal fun TileItem.getPlaylistIndex() = 0
 internal fun TileItem.getPercentWatched() = header?.tileHeaderRenderer?.thumbnailOverlays?.firstNotNullOfOrNull { it?.thumbnailOverlayResumePlaybackRenderer?.percentDurationWatched }
 internal fun TileItem.getStartTimeSeconds() = onSelectCommand?.getStartTimeSeconds()
+internal fun TileItem.getClickTrackingParams() = onSelectCommand?.clickTrackingParams
 internal fun TileItem.getUserName() = null
 internal fun TileItem.getPublishedTime() = null
 /**
@@ -587,6 +590,11 @@ internal fun ItemWrapper.getBadgeText() = getVideoItem()?.getBadgeText() ?: getM
 ?: getPlaylistItem()?.getBadgeText() ?: getChannelItem()?.getBadgeText() ?: getLockupItem()?.getBadgeText()
 internal fun ItemWrapper.getPercentWatched() = getVideoItem()?.getPercentWatched() ?: getTileItem()?.getPercentWatched() ?: getLockupItem()?.getPercentWatched()
 internal fun ItemWrapper.getStartTimeSeconds() = getVideoItem()?.getStartTimeSeconds() ?: getTileItem()?.getStartTimeSeconds()
+/**
+ * What YouTube tracks a tap on the item by, sent back with the request the tap makes (see WatchNextApiHelper)
+ */
+internal fun ItemWrapper.getClickTrackingParams() = getVideoItem()?.getClickTrackingParams() ?: getMusicItem()?.getClickTrackingParams()
+    ?: getTileItem()?.getClickTrackingParams()
 internal fun ItemWrapper.getUserName() = getVideoItem()?.getUserName() ?: getMusicItem()?.getUserName() ?: getTileItem()?.getUserName()
     ?: getRadioItem()?.getUserName()
 /**

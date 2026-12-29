@@ -11,13 +11,15 @@ import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItem
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItemMetadata
 
 internal object WatchNextServiceWrapper: WatchNextService() {
-    override fun getMetadata(videoId: String?, playlistId: String?, playlistIndex: Int, playlistParams: String?): MediaItemMetadata? {
+    override fun getMetadata(videoId: String?, playlistId: String?, playlistIndex: Int, playlistParams: String?,
+                             clickTrackingParams: String?): MediaItemMetadata? {
         // The playlists kept on the device are the selected account's: not another's (see YouTubeSignInService.callAs)
         if (!YouTubeSignInService.instance().isSelectedAccountCall) {
-            return super.getMetadata(videoId, playlistId, playlistIndex, playlistParams)
+            return super.getMetadata(videoId, playlistId, playlistIndex, playlistParams, clickTrackingParams)
         }
 
-        return withCachedPlaylist(super.getMetadata(videoId, playlistId, playlistIndex, playlistParams), videoId, playlistId, playlistIndex)
+        return withCachedPlaylist(super.getMetadata(videoId, playlistId, playlistIndex, playlistParams, clickTrackingParams), videoId,
+            playlistId, playlistIndex)
     }
 
     /**

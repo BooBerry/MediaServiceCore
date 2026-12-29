@@ -179,7 +179,12 @@ public class YouTubeMediaItemService implements MediaItemService {
 
     @Override
     public MediaItemMetadata getMetadata(String videoId, String playlistId, int playlistIndex, String playlistParams) {
-        return getWatchNextService().getMetadata(videoId, playlistId, playlistIndex, playlistParams);
+        return getMetadata(videoId, playlistId, playlistIndex, playlistParams, null);
+    }
+
+    private MediaItemMetadata getMetadata(String videoId, String playlistId, int playlistIndex, String playlistParams,
+                                          String clickTrackingParams) {
+        return getWatchNextService().getMetadata(videoId, playlistId, playlistIndex, playlistParams, clickTrackingParams);
     }
 
     @Override
@@ -215,10 +220,16 @@ public class YouTubeMediaItemService implements MediaItemService {
      */
     @Override
     public Observable<MediaItemMetadata> getMetadataObserve(String videoId, String playlistId, int playlistIndex, String playlistParams) {
+        return getMetadataObserve(videoId, playlistId, playlistIndex, playlistParams, null);
+    }
+
+    @Override
+    public Observable<MediaItemMetadata> getMetadataObserve(String videoId, String playlistId, int playlistIndex, String playlistParams,
+                                                            String clickTrackingParams) {
         return RxHelper.create(emitter -> {
             // Of a request before on this thread
             RetrofitHelper.takeNoAnswerReason();
-            MediaItemMetadata metadata = getMetadata(videoId, playlistId, playlistIndex, playlistParams);
+            MediaItemMetadata metadata = getMetadata(videoId, playlistId, playlistIndex, playlistParams, clickTrackingParams);
 
             if (metadata != null) {
                 readCards(metadata);

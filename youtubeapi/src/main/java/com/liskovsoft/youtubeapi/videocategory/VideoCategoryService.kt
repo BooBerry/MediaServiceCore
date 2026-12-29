@@ -1,5 +1,6 @@
 package com.liskovsoft.youtubeapi.videocategory
 
+import android.os.SystemClock
 import com.google.gson.Gson
 import com.liskovsoft.googleapi.youtubedata3.YouTubeDataApi
 import com.liskovsoft.googleapi.youtubedata3.data.SnippetResponse
@@ -19,9 +20,9 @@ import com.liskovsoft.mediaserviceinterfaces.data.VideoChannel
 import com.liskovsoft.sharedutils.mylogger.Log
 import com.liskovsoft.youtubeapi.app.AppService
 import com.liskovsoft.youtubeapi.common.helpers.AppClient
+import com.liskovsoft.youtubeapi.common.helpers.PostDataType
 import com.liskovsoft.youtubeapi.common.helpers.QueryBuilder
 import com.liskovsoft.youtubeapi.service.internal.MediaServiceData
-import com.liskovsoft.youtubeapi.videocategory.VideoCategoryResult.PlayerMicroformatRenderer
 import okhttp3.HttpUrl
 import retrofit2.Call
 import java.io.InterruptedIOException
@@ -31,6 +32,7 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -39,14 +41,22 @@ import java.util.concurrent.TimeUnit
  * The same sources give the publish dates (e.g. of the shorts, whose cards come without).
  * Only the player tells the live streams that ended (e.g. on the History cards, which come without the date that says it).
  * Only the Data API gives the channels of many videos at once, with their handles.<br/>
- * With a key, one Data API request covers 50 videos. Without one, or when it fails, it's one WEB player request per video:
+ * With a key, one Data API request covers 50 videos. Without one, or when it fails, it's one player request per video:
  * only the player response carries the category and the date (microformat). It's there even when the video isn't playable
  * with this client, so no po token or signature is needed.<br/>
+ * YouTube's bot check refuses some of those requests, more of them to a new visitor (e.g. after an install): they go as the clients
+ * it refuses least, and a video refused isn't taken for one without a category or a date (see [isRefused]).<br/>
  * The shared Data API key (constants.json) is never used here: every install shares its quota.
  */
 internal object VideoCategoryService {
     private val TAG = VideoCategoryService::class.java.simpleName
-    private val CLIENT = AppClient.WEB
+    // The requests the bot check refused on an emulator with a new visitor (2026-12-28): none of 80 of TV_SIMPLY, none of 140 of
+    // WEB_MUSIC, 62 of 140 of WEB, 9 of 20 of MWEB. TV_SIMPLY's answer has no microformat, so it's for the title and the live streams.
+    private val DETAILS_CLIENT = AppClient.TV_SIMPLY
+    // Asked in this order. WEB_MUSIC doesn't tell the date of a live or upcoming stream, WEB does. Else they tell the same.
+    private val MICROFORMAT_CLIENTS = arrayOf(AppClient.WEB_MUSIC, AppClient.WEB)
+    private const val REFUSED_PAUSE_MS = 10 * 60 * 1_000L // as long as the player's (see VideoInfoService#BOT_CHECK_SKIP_MS)
+    private const val STATUS_LOGIN_REQUIRED = "LOGIN_REQUIRED"
     private const val MAX_PARALLEL_REQUESTS = 8
     private const val TIMEOUT_MS = 10_000L // the caller waits for the whole batch
     private const val DATA_API_TIMEOUT_MS = 5_000L // the player lookup still has its own time after it
@@ -57,7 +67,6 @@ internal object VideoCategoryService {
     private const val CHECK_VIDEO_ID = "jNQXAC9IVRw"
     private val QUOTA_REASONS = listOf("quotaExceeded", "dailyLimitExceeded")
     private const val NO_DATE = 0L // the video has no date (e.g. private)
-    private val EMPTY_MICROFORMAT = PlayerMicroformatRenderer(null, null, null)
     // The offset that ends a date, e.g. "-07:00" ("Z" is UTC)
     private val DATE_OFFSET = Regex("([+-])(\\d{2}):?(\\d{2})$")
     // The Data API gives the category id, the player its name (in English)
@@ -69,7 +78,7 @@ internal object VideoCategoryService {
         "32" to "Action/Adventure", "33" to "Classics", "34" to "Comedy", "35" to "Documentary", "36" to "Drama", "37" to "Family",
         "38" to "Foreign", "39" to "Horror", "40" to "Sci-Fi/Fantasy", "41" to "Thriller", "42" to "Shorts", "43" to "Shows",
         "44" to "Trailers")
-    private val mVideoCategoryApi = RetrofitHelper.create(VideoCategoryApi::class.java)
+    private var mVideoCategoryApi = RetrofitHelper.create(VideoCategoryApi::class.java)
     private val mYouTubeDataApi = RetrofitHelper.create(YouTubeDataApi::class.java)
     private val mExecutor = Executors.newFixedThreadPool(MAX_PARALLEL_REQUESTS)
     // The key that failed (e.g. out of quota) isn't tried again until then
@@ -77,6 +86,9 @@ internal object VideoCategoryService {
     private var mFailedKey: String? = null
     @Volatile
     private var mRetryKeyAfterMs = 0L
+    // The lookup of a video (see getMicroformatResult) -> till when it isn't asked again, elapsed realtime. The cards wait for the
+    // lookups: while YouTube refuses them, each load would wait for the same ones.
+    private val mRefusedUntilMs = ConcurrentHashMap<String, Long>()
 
     /**
      * @return video id -> category. Failed videos are left out.
@@ -522,36 +534,50 @@ internal object VideoCategoryService {
     }
 
     /**
-     * @return the category, empty when the video has none or null when every request failed
+     * @return the category, empty when the video has none (e.g. private) or null when it isn't known: every request failed or was refused
      */
     private fun getCategory(videoId: String): String? {
-        return getMicroformat(videoId)?.let { it.category ?: "" }
+        return getMicroformatResult(videoId, false)?.let { it.microformat?.playerMicroformatRenderer?.category ?: "" }
     }
 
     /**
-     * @return the publish time (ms), [NO_DATE] when the video has none (e.g. private) or null when every request failed
+     * @return the publish time (ms), [NO_DATE] when the video has none (e.g. private) or null when it isn't known: every request failed
+     * or was refused
      */
     private fun getPublishedDate(videoId: String): Long? {
-        return getMicroformat(videoId)?.let { parseDateMs(it.publishDate ?: it.uploadDate) ?: NO_DATE }
+        return getMicroformatResult(videoId, true)?.let { getPublishedMs(it) ?: NO_DATE }
     }
 
     /**
-     * @return null when every request failed. What the response doesn't tell is null, all of it when it tells nothing (e.g. a
-     * deleted video, or a bot check).
+     * The title as the channel wrote it: the player's isn't translated, whatever the language it's asked in, where the cards' is
+     * (2026-12-28). One request, not tried again: the caller has its own way with a failure.
+     * @return null when the response has none (e.g. a private video) or the request failed, which RetrofitHelper#takeFailureReason tells
+     * @throws IllegalStateException the connection failed, e.g. timed out (a refused one is null, with the reason)
+     */
+    @JvmStatic
+    fun getUnlocalizedTitle(videoId: String): String? {
+        return RetrofitHelper.get(createPlayerCall(videoId, DETAILS_CLIENT), false)
+            ?.videoDetails?.title?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * @return null when they aren't known: every request failed or was refused. What the response doesn't tell is null, all of it when it
+     * tells nothing (e.g. a deleted video).
      */
     private fun getCardDetails(videoId: String): VideoCardDetails? {
-        val result = getPlayerResult(videoId) ?: return null
-        val microformat = result.microformat?.playerMicroformatRenderer
+        val result = getMicroformatResult(videoId, true) ?: return null
+        val details = result.videoDetails
 
-        return VideoCardDetails(result.videoDetails?.author, result.videoDetails?.viewCount?.toLongOrNull(),
-            parseDateMs(microformat?.publishDate ?: microformat?.uploadDate))
+        return VideoCardDetails(result.microformat?.playerMicroformatRenderer?.pageOwnerDetails?.name ?: details?.author,
+            details?.viewCount?.toLongOrNull(), getPublishedMs(result))
     }
 
     /**
-     * @return whether the video is a live stream that ended, null when it's live or upcoming or every request failed
+     * @return whether the video is a live stream that ended, null when it's live or upcoming, or the response doesn't tell, or every
+     * request failed
      */
     private fun getStreamed(videoId: String): Boolean? {
-        return getPlayerResult(videoId)?.let { isStreamed(it) }
+        return getPlayerResult(videoId, DETAILS_CLIENT)?.let { isStreamed(it) }
     }
 
     /**
@@ -562,9 +588,8 @@ internal object VideoCategoryService {
     internal fun isStreamed(result: VideoCategoryResult): Boolean? {
         val details = result.videoDetails ?: return null
         val isLiveContent = details.isLiveContent ?: return null
-        val isLiveNow = result.microformat?.playerMicroformatRenderer?.liveBroadcastDetails?.isLiveNow
 
-        if (details.isUpcoming == true || isLiveNow == true) {
+        if (details.isUpcoming == true || details.isLive == true) {
             return null
         }
 
@@ -572,23 +597,91 @@ internal object VideoCategoryService {
     }
 
     /**
-     * @return the microformat, empty when the response has none or null when every request failed
+     * The response of the first of [MICROFORMAT_CLIENTS] that tells it. When one is refused or its request fails, the next is asked, and
+     * when they're refused, the video isn't asked for it again for a while ([REFUSED_PAUSE_MS]).
+     * @param isDateNeeded the next client is asked too when the microformat has no date (e.g. WEB_MUSIC's of a live stream)
+     * @return the response, without a microformat when the video has none (e.g. private, deleted). Null when it isn't known: a request
+     * failed or was refused, and no other one tells it.
      */
-    private fun getMicroformat(videoId: String): PlayerMicroformatRenderer? {
-        return getPlayerResult(videoId)?.let { it.microformat?.playerMicroformatRenderer ?: EMPTY_MICROFORMAT }
+    private fun getMicroformatResult(videoId: String, isDateNeeded: Boolean): VideoCategoryResult? {
+        // Its own for the date: a live stream's may be refused where its category is told
+        val lookup = if (isDateNeeded) "$videoId date" else videoId
+
+        if (isRefusedLately(lookup)) {
+            return null
+        }
+
+        var undated: VideoCategoryResult? = null
+        var isRefused = false
+        var isFailed = false
+
+        for (client in MICROFORMAT_CLIENTS) {
+            val result = getPlayerResult(videoId, client)
+
+            if (result == null) {
+                isFailed = true
+            } else if (isRefused(result)) {
+                isRefused = true
+            } else if (isDateNeeded && result.microformat?.playerMicroformatRenderer != null && getPublishedMs(result) == null) {
+                undated = result
+            } else {
+                return result
+            }
+        }
+
+        // One whose request failed may tell it next time
+        if (isRefused && !isFailed) {
+            onRefused(lookup)
+        }
+
+        return if (isRefused || isFailed) null else undated
+    }
+
+    /**
+     * YouTube refused the request, not the video: the bot check ("Sign in to confirm you're not a bot", in the language it's asked in).
+     * The answer tells nothing of the video. A private video's has the same status with its messages, an age-restricted one's has the
+     * details.
+     */
+    @JvmStatic
+    internal fun isRefused(result: VideoCategoryResult): Boolean {
+        val status = result.playabilityStatus ?: return false
+
+        return status.status == STATUS_LOGIN_REQUIRED && status.messages.isNullOrEmpty() && result.videoDetails == null
+    }
+
+    private fun isRefusedLately(lookup: String): Boolean {
+        return (mRefusedUntilMs[lookup] ?: return false) > SystemClock.elapsedRealtime()
+    }
+
+    private fun onRefused(lookup: String) {
+        val nowMs = SystemClock.elapsedRealtime()
+
+        mRefusedUntilMs.values.removeAll { it <= nowMs }
+        mRefusedUntilMs[lookup] = nowMs + REFUSED_PAUSE_MS
+
+        Log.d(TAG, "Refused: %s, not asked for %s min", lookup, REFUSED_PAUSE_MS / 60_000)
+    }
+
+    /**
+     * @return the publish time (ms) or null when the response doesn't tell it
+     */
+    private fun getPublishedMs(result: VideoCategoryResult): Long? {
+        val microformat = result.microformat?.playerMicroformatRenderer
+
+        return parseDateMs(microformat?.publishDate ?: microformat?.uploadDate)?.takeIf { it > 0 }
     }
 
     /**
      * Retries a failed request [MAX_RETRIES] times.
      * @return null when every request failed
      */
-    private fun getPlayerResult(videoId: String): VideoCategoryResult? {
+    private fun getPlayerResult(videoId: String, client: AppClient): VideoCategoryResult? {
         for (attempt in 0..MAX_RETRIES) {
             if (Thread.currentThread().isInterrupted) {
                 return null // the batch timed out or was dropped
             }
 
-            val result = requestCategory(videoId)
+            val result = requestPlayer(videoId, client)
 
             if (result != null) {
                 return result
@@ -621,14 +714,23 @@ internal object VideoCategoryService {
         return if (sign == "+") timeMs - offsetMs else timeMs + offsetMs
     }
 
-    private fun requestCategory(videoId: String): VideoCategoryResult? {
-        val query = QueryBuilder(CLIENT)
+    /**
+     * A call runs once: a retry needs a new one.<br/>
+     * Without the playback's own data (its nonce and the player's signature timestamp), which would load YouTube's player JS first: what
+     * the lookups are after is there without.
+     */
+    private fun createPlayerCall(videoId: String, client: AppClient): Call<VideoCategoryResult?> {
+        val query = QueryBuilder(client)
+            .setType(PostDataType.Browse)
             .setVideoId(videoId)
             .build()
 
-        // A call runs once: a retry needs a new one
-        val wrapper = mVideoCategoryApi.getVideoCategory(query, AppService.instance().visitorData,
-            CLIENT.userAgent, CLIENT.innerTubeName, CLIENT.clientVersion)
+        return mVideoCategoryApi.getVideoCategory(query, AppService.instance().visitorData,
+            client.userAgent, client.innerTubeName, client.clientVersion)
+    }
+
+    private fun requestPlayer(videoId: String, client: AppClient): VideoCategoryResult? {
+        val wrapper = createPlayerCall(videoId, client)
 
         // No auth: the lookup shouldn't touch the account
         RetrofitOkHttpHelper.addAuthSkip(wrapper.request())
@@ -640,6 +742,14 @@ internal object VideoCategoryService {
         }
 
         return if (response?.isSuccessful == true) response.body() else null
+    }
+
+    /**
+     * For testing (mocking) purposes only
+     */
+    internal fun setVideoCategoryApi(videoCategoryApi: VideoCategoryApi) {
+        mVideoCategoryApi = videoCategoryApi
+        mRefusedUntilMs.clear()
     }
 
     /**

@@ -804,6 +804,17 @@ internal open class BrowseService2 {
     }
 
     /**
+     * The first page of a playlist, unfiltered, continued as any grid. Of the TV client alone: the page of the web one, signed out, has
+     * no videos of a private playlist, which would look like an empty one.
+     * @param playlistId the playlist's id, not "VL" + it
+     * @return empty when the playlist has no videos, null when it can't be read. YouTube answers 404 for a playlist it doesn't know, and
+     * for Watch later signed out (2026-12-28).
+     */
+    open fun getPlaylist(playlistId: String): MediaGroup? {
+        return getBrowseGridTV({ BrowseApiHelper.getChannelQuery(it, "VL$playlistId") }, MediaGroup.TYPE_UNDEFINED)
+    }
+
+    /**
      * Every video of a playlist in one group, for a search inside it (see ContentService.getPlaylistVideosObserve)
      * @param playlistId the playlist's id, not "VL" + it
      * @return null when a page failed, as [getPlaylistItems]
@@ -1468,11 +1479,14 @@ internal open class BrowseService2 {
             val bannerUrl = it.getChannelBannerUrl()
             val isSubscribed = it.isChannelSubscribed()
             val header = it.getChannelHeaderInfo()
+            // How long YouTube says the rows stay fresh (e.g. 1200 s for Home): the app loads them again when shown after that
+            val maxAgeMs = (it.responseContext?.maxAgeSeconds ?: 0).coerceAtLeast(0) * 1_000L
             result.forEach { group ->
                 (group as? BaseMediaGroup)?.apply {
                     setChannelBannerUrl(bannerUrl)
                     setChannelSubscribed(isSubscribed)
                     setChannelHeader(header)
+                    setMaxAgeMs(maxAgeMs)
                 }
             }
 
