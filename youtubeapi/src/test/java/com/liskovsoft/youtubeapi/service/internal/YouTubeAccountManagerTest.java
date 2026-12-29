@@ -143,6 +143,79 @@ public class YouTubeAccountManagerTest {
     }
 
     /**
+     * Stored twice, before an account signed in again in another language of the app matched the stored one: it's one again, and the
+     * account in use stays selected with its sign-in and settings, whichever of the two it is
+     */
+    @Test
+    public void accountStoredTwiceIsOneAgainAndStaysSelected() {
+        assertRestoredAsSelected(false, true);
+        assertRestoredAsSelected(true, false);
+    }
+
+    @Test
+    public void accountStoredTwiceNotSelectedIsOneAgain() {
+        List<Account> accounts = new AccountList();
+
+        YouTubeAccountManager.addStoredAccounts(accounts, specs(
+                storedTwice(false, false), storedTwice(true, false), stored("Other", "other@example.com")));
+
+        assertEquals(2, accounts.size());
+    }
+
+    /**
+     * No accounts are stored as a space, and a broken one has no token
+     */
+    @Test
+    public void brokenAccountNotRestored() {
+        List<Account> accounts = new AccountList();
+
+        YouTubeAccountManager.addStoredAccounts(accounts, new String[] {" "});
+
+        assertTrue(accounts.isEmpty());
+    }
+
+    private static void assertRestoredAsSelected(boolean isFirstSelected, boolean isSecondSelected) {
+        YouTubeAccount first = storedTwice(false, isFirstSelected);
+        YouTubeAccount second = storedTwice(true, isSecondSelected);
+        YouTubeAccount selected = isFirstSelected ? first : second;
+        YouTubeAccount other = isFirstSelected ? second : first;
+        other.setDriveRefreshToken("drive-token");
+        List<Account> accounts = new AccountList();
+
+        YouTubeAccountManager.addStoredAccounts(accounts, specs(first, second));
+
+        assertEquals(1, accounts.size());
+        YouTubeAccount restored = (YouTubeAccount) accounts.get(0);
+        assertTrue(restored.isSelected());
+        assertEquals(selected.getRefreshToken(), restored.getRefreshToken());
+        assertEquals(selected.getProfileName(), restored.getProfileName());
+        // Only the other one had it
+        assertEquals("drive-token", restored.getDriveRefreshToken());
+    }
+
+    /**
+     * @param isMarked signed in with a right-to-left language: with direction marks (see ServiceHelper.combineItems)
+     */
+    private static YouTubeAccount storedTwice(boolean isMarked, boolean isSelected) {
+        String start = isMarked ? "\u200F\u202A" : "";
+        String end = isMarked ? "\u202C\u200F" : "";
+        YouTubeAccount account = stored(start + "Nathan Grennan" + end, start + "first@example.com" + end);
+        account.setProfileName(isMarked ? "marked-profile" : "profile", null);
+        account.setSelected(isSelected);
+        return account;
+    }
+
+    private static String[] specs(YouTubeAccount... accounts) {
+        String[] specs = new String[accounts.length];
+
+        for (int i = 0; i < accounts.length; i++) {
+            specs[i] = accounts[i].toString();
+        }
+
+        return specs;
+    }
+
+    /**
      * As YouTube gives it: without the token, which is the sign-in's (null)
      */
     private static YouTubeAccount profile(String name, String email, String pageIdToken, String refreshToken) {

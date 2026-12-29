@@ -7,6 +7,7 @@ import com.liskovsoft.googleapi.drive3.DriveServiceInt;
 import com.liskovsoft.googleapi.oauth2.OAuth2Service;
 import com.liskovsoft.googleapi.oauth2.manager.OAuth2AccountManager;
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
+import com.liskovsoft.googlecommon.common.helpers.ServiceHelper;
 import com.liskovsoft.googlecommon.common.models.auth.AccessToken;
 import com.liskovsoft.googlecommon.common.models.auth.UserCode;
 import com.liskovsoft.googlecommon.service.oauth.YouTubeAccount;
@@ -110,12 +111,15 @@ public class GoogleSignInService implements SignInService {
      */
     @VisibleForTesting
     static void checkAccount(Account account, @Nullable String driveEmail) {
-        if (account.getEmail() == null || account.getEmail().equalsIgnoreCase(driveEmail)) {
+        // Drive's has no direction marks
+        String email = ServiceHelper.removeDirectionMarks(account.getEmail());
+
+        if (email == null || email.equalsIgnoreCase(driveEmail)) {
             return;
         }
 
         throw new IllegalStateException(String.format("Google Drive was signed in to %s, not %s",
-                driveEmail != null ? driveEmail : "another account", account.getEmail()));
+                driveEmail != null ? driveEmail : "another account", email));
     }
 
     /**

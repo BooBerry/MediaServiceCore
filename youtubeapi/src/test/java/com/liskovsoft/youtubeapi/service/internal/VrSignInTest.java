@@ -70,6 +70,17 @@ public class VrSignInTest {
     }
 
     /**
+     * In a right-to-left language the emails have direction marks (see ServiceHelper#combineItems), the one stored before it was chosen none
+     */
+    @Test
+    public void vrSignInOfTheSameAccountInAnotherLanguage() {
+        String marked = "\u200F\u202Afirst@example.com\u202C\u200F";
+
+        YouTubeAccountManager.checkVrAccount(stored("Nathan", "first@example.com"), Collections.singletonList(vrAccount(marked)));
+        YouTubeAccountManager.checkVrAccount(stored("Nathan", marked), Collections.singletonList(vrAccount("first@example.com")));
+    }
+
+    /**
      * The code entered for another Google account: its token would go with this account's videos as another one's
      */
     @Test

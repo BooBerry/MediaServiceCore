@@ -4,6 +4,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
 
+import com.liskovsoft.googlecommon.common.helpers.ServiceHelper;
 import com.liskovsoft.googlecommon.common.models.auth.AccessToken;
 import com.liskovsoft.mediaserviceinterfaces.SignInService.OnAccountChange;
 import com.liskovsoft.mediaserviceinterfaces.oauth.Account;
@@ -19,9 +20,12 @@ import com.liskovsoft.sharedutils.rx.RxHelper;
 import com.liskovsoft.youtubeapi.service.YouTubeSignInService;
 import com.liskovsoft.googlecommon.service.oauth.YouTubeAccount;
 import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService;
+import com.liskovsoft.youtubeapi.websignin.WebSignInService;
 
 import io.reactivex.Observable;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public class YouTubeAccountManager {
@@ -116,24 +120,29 @@ public class YouTubeAccountManager {
      */
     @VisibleForTesting
     static void checkVrAccount(Account account, List<AccountInt> vrAccounts) {
-        if (account.getEmail() == null) {
+        // The stored one may be of another language of the app: with direction marks, or without
+        String email = ServiceHelper.removeDirectionMarks(account.getEmail());
+
+        if (email == null) {
             return;
         }
 
         StringBuilder emails = new StringBuilder();
 
         for (AccountInt vrAccount : vrAccounts) {
-            if (account.getEmail().equalsIgnoreCase(vrAccount.getEmail())) {
+            String vrEmail = ServiceHelper.removeDirectionMarks(vrAccount.getEmail());
+
+            if (email.equalsIgnoreCase(vrEmail)) {
                 return;
             }
 
-            if (vrAccount.getEmail() != null && emails.indexOf(vrAccount.getEmail()) == -1) {
-                emails.append(emails.length() > 0 ? ", " : "").append(vrAccount.getEmail());
+            if (vrEmail != null && emails.indexOf(vrEmail) == -1) {
+                emails.append(emails.length() > 0 ? ", " : "").append(vrEmail);
             }
         }
 
         throw new IllegalStateException(String.format("The VR app was signed in to %s, not %s",
-                emails.length() > 0 ? emails : "another account", account.getEmail()));
+                emails.length() > 0 ? emails : "another account", email));
     }
 
     /**
@@ -305,6 +314,8 @@ public class YouTubeAccountManager {
         if (account != null && mAccounts.contains(account)) {
             mAccounts.remove(account);
             persistAccounts();
+            // Its web sign-in is kept apart
+            WebSignInService.signOut(account);
 
             onAccountChanged();
         }
@@ -351,12 +362,8 @@ public class YouTubeAccountManager {
         String data = getAccountManagerData();
 
         if (data != null) {
-            String[] split = Helpers.splitArray(data);
             mAccounts.clear();
-
-            for (String spec : split) {
-                mAccounts.add(YouTubeAccount.from(spec));
-            }
+            addStoredAccounts(mAccounts, Helpers.splitArray(data));
         }
 
         if (assignProfileNames(mAccounts, true)) {
@@ -364,6 +371,32 @@ public class YouTubeAccountManager {
         }
 
         //notifyListeners();
+    }
+
+    /**
+     * The selected one last. An account can be stored twice: signed in again in another language of the app, before they matched
+     * (see YouTubeAccount#equals). It's one again here, and the one added last stays (see AccountList#add): so the account in use stays
+     * selected, with its own sign-in and settings.
+     */
+    @VisibleForTesting
+    static void addStoredAccounts(List<Account> accounts, String[] specs) {
+        List<YouTubeAccount> stored = new ArrayList<>();
+
+        for (String spec : specs) {
+            YouTubeAccount account = YouTubeAccount.from(spec);
+
+            // Not a broken one
+            if (account != null) {
+                stored.add(account);
+            }
+        }
+
+        // Stable: the others stay in their order
+        Collections.sort(stored, (first, second) -> Boolean.compare(first.isSelected(), second.isSelected()));
+
+        for (YouTubeAccount account : stored) {
+            accounts.add(account);
+        }
     }
 
     /**

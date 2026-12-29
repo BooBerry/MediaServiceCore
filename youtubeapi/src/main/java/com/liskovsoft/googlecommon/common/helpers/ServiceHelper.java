@@ -33,6 +33,7 @@ public class ServiceHelper {
     private static final String TIME_TEXT_DELIM = ":";
     // Regex to extract hours, minutes, and seconds
     private static final Pattern sIsoDurationPattern = Pattern.compile("PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?");
+    private static final Pattern sDirectionMarksPattern = Pattern.compile("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]");
 
     @Nullable
     public static String videoIdToFullUrl(String videoId) {
@@ -149,6 +150,15 @@ public class ServiceHelper {
         }
 
         return result.length() != 0 ? result : null;
+    }
+
+    /**
+     * The text as YouTube has it: without the marks {@link #combineItems} puts around it in a right-to-left language. For a text that's
+     * compared with another answer's or kept as a key, e.g. an account's email.
+     */
+    @Nullable
+    public static String removeDirectionMarks(@Nullable String text) {
+        return text != null ? sDirectionMarksPattern.matcher(text).replaceAll("") : null;
     }
 
     /**

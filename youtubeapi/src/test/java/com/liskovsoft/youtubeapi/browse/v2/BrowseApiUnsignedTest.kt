@@ -13,6 +13,7 @@ import com.liskovsoft.youtubeapi.common.models.gen.getFeedbackToken2
 import com.liskovsoft.youtubeapi.common.models.gen.getTitle
 import com.liskovsoft.youtubeapi.common.models.gen.isLive
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.MediaGroupOptions
+import com.liskovsoft.youtubeapi.next.v2.gen.WatchNextResultContinuation
 import com.liskovsoft.youtubeapi.next.v2.gen.getItems
 import com.liskovsoft.youtubeapi.next.v2.gen.getContinuationToken
 import org.junit.Assert.assertNotNull
@@ -137,12 +138,20 @@ class BrowseApiUnsignedTest {
 
     @Test
     fun testThatSportsCanBeContinued() {
-        val sports = getSports()
+        val nextPageKeys = getSports()?.getShelves()?.mapNotNull { it?.getContinuationToken() }
 
-        // recommended
-        val nextPageKey = sports?.getShelves()?.lastOrNull()?.getContinuationToken()
+        assertTrue("Contains rows with a next page", !nextPageKeys.isNullOrEmpty())
 
-        checkContinuationTV(nextPageKey, true)
+        // How long a row is changes from one answer to the next: some end with their second page
+        val isContinued = nextPageKeys!!.any {
+            val nextPage = getContinuationTV(it)
+
+            assertNotNull("Contains items", nextPage?.getItems()?.getOrNull(0))
+
+            nextPage?.getContinuationToken() != null
+        }
+
+        assertTrue("Contains next token", isContinued)
     }
 
     @Ignore("Don't work anymore")
@@ -343,16 +352,10 @@ class BrowseApiUnsignedTest {
         }
     }
 
-    private fun checkContinuationTV(token: String?, checkNextToken: Boolean = true) {
-        val continuationResult = mService.getContinuationResultTV(BrowseApiHelper.getContinuationQuery(AppClient.TV, token!!))
+    private fun getContinuationTV(token: String): WatchNextResultContinuation? {
+        val continuationResult = mService.getContinuationResultTV(BrowseApiHelper.getContinuationQuery(AppClient.TV, token))
 
-        val continuation = RetrofitHelper.get(continuationResult)
-
-        assertNotNull("Contains items", continuation?.getItems()?.getOrNull(0))
-
-        if (checkNextToken) {
-            assertNotNull("Contains next token", continuation?.getContinuationToken())
-        }
+        return RetrofitHelper.get(continuationResult)
     }
 
     private fun getSubscriptions(): BrowseResult? {
