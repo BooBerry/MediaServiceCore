@@ -300,7 +300,7 @@ internal class QueryBuilder(private val client: AppClient) {
                         "html5Preference": "HTML5_PREF_WANTS",
                         "lactMilliseconds": 60000,
                         "isInlinePlaybackNoAd": true,
-                        "signatureTimestamp": $it,
+                        ${createSignatureTimestamp(it)}
                         ${createEncryptedHostFlags()}
                     },
                     "devicePlaybackCapabilities": {
@@ -312,6 +312,12 @@ internal class QueryBuilder(private val client: AppClient) {
             """
         } ?: ""
     }
+
+    /**
+     * None for a client asked without its player's (see AppService#getSignatureTimestamp)
+     */
+    private fun createSignatureTimestamp(timestamp: Int): String =
+        if (timestamp < 0 && !client.isPlayerJsRequired) "" else "\"signatureTimestamp\": $timestamp,"
 
     /**
      * web_embedded player requests may need to include encryptedHostFlags in its contentPlaybackContext.

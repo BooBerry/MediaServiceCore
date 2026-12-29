@@ -176,7 +176,8 @@ internal data class ChannelBellResultTV(
 }
 
 internal data class BrowseResultTV(
-    val contents: Contents?
+    val contents: Contents?,
+    val responseContext: ResponseContext? = null
 ) {
     data class Contents(
         val tvBrowseRenderer: TvBrowseRenderer?

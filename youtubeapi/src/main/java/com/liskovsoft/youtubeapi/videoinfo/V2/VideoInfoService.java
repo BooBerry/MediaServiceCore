@@ -45,6 +45,8 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import kotlin.Lazy;
+import kotlin.LazyKt;
 import retrofit2.Call;
 import retrofit2.Response;
 
@@ -56,6 +58,10 @@ public class VideoInfoService extends VideoInfoServiceBase {
      */
     public static final AppClient SUBTITLES_CLIENT = AppClient.VISIONOS;
     private static final AppClient TV_CLIENT = AppClient.TV_DOWNGRADED;
+    /**
+     * Needs no poToken and no player script (see askReadyClientFirst)
+     */
+    private static final AppClient READY_CLIENT = AppClient.VISIONOS;
     private static final AppClient WEB_CLIENT = AppClient.WEB_EMBED;
     private static VideoInfoService sInstance;
     private final VideoInfoApi mVideoInfoApi;
@@ -141,6 +147,17 @@ public class VideoInfoService extends VideoInfoServiceBase {
     @Nullable
     private volatile PickedClient mPickedClient;
     /**
+     * Of the video playing, the client its streams are fetched again from (see refreshWithClient), null for none. Set on the main thread,
+     * read by the fetch.
+     */
+    @Nullable
+    private volatile PickedClient mRefreshClient;
+    private volatile long mRefreshClientUntilMs;
+    /**
+     * For the fetch asked for with it, which may wait for the fetches' lock first
+     */
+    private static final long REFRESH_CLIENT_MS = 30_000;
+    /**
      * Of one video, the stream type its formats are wanted for (see pickStreamType), null for none. Picked on the main thread, read by
      * the fetch.
      */
@@ -186,6 +203,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
      * next video run on other threads: guarded by itself.
      */
     private final Map<AppClient, Long> mBotChecks = new HashMap<>();
+    private final MediaRefusals mMediaRefusals = new MediaRefusals();
     /**
      * Of each client at the attestation wall (see onAttestationWall), till when it's asked last, on the device's clock: read from the
      * data kept by the runs before once, null till then
@@ -234,6 +252,11 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
         NoAnswerReason noAnswerReason = new NoAnswerReason();
         VideoInfo result = firstPlayable(videoId, clickTrackingParams, noAnswerReason);
+
+        if (getRefreshClient(videoId) != null) {
+            // Of that one fetch
+            mRefreshClient = null;
+        }
 
         // Nothing of it is kept, nor fixed with more requests (see isFetchSuperseded)
         if (isFetchSuperseded()) {
@@ -595,8 +618,10 @@ public class VideoInfoService extends VideoInfoServiceBase {
         final AppClient[] types = getVideoInfoTypes();
         //final AppClient beginType = getDefaultClient();
         final AppClient beginType = getFirstClient(videoId, types);
+        final List<AppClient> askOrder = getAskOrder(videoId, types, beginType);
+        final AppClient notReady = askReadyClientFirst(videoId, askOrder);
 
-        for (final AppClient type : getAskOrder(videoId, types, beginType)) {
+        for (final AppClient type : askOrder) {
             // No client is asked for a fetch nobody waits for, beside the one that went on (see isFetchSuperseded)
             if (isFetchSuperseded()) {
                 return null;
@@ -695,6 +720,11 @@ public class VideoInfoService extends VideoInfoServiceBase {
             boolean accepted = result != null && infoTester.test(result);
             Attempt attempt = toAttempt(videoId, type, result, accepted);
 
+            if (accepted && notReady != null && type == READY_CLIENT) {
+                // Why the formats aren't the order's first client's, for the diagnostics and for a failure of theirs, the video's own
+                ClientAttempts.record(videoId, Attempt.playerNotReady(notReady.name()));
+            }
+
             ClientAttempts.record(videoId, attempt);
             span.end(attempt.describe());
 
@@ -750,18 +780,24 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
     /**
      * The order's clients from the one asked first round to the one before it, those at the attestation wall (see onAttestationWall)
-     * or the bot check (see noteBotChecks) last. Not the one picked for the video: it's asked first as it was picked.
+     * or the bot check (see noteBotChecks) after them, and those whose servers refused the video's media (see onMediaRefused) last. Not
+     * the one picked for the video: it's asked first as it was picked.
      */
     @VisibleForTesting
     List<AppClient> getAskOrder(@Nullable String videoId, AppClient[] types, AppClient beginType) {
         List<AppClient> result = new ArrayList<>();
         List<AppClient> walled = new ArrayList<>();
-        AppClient picked = getPickedClient(videoId);
+        List<AppClient> refused = new ArrayList<>();
+        AppClient refresh = getRefreshClient(videoId);
+        AppClient picked = refresh != null ? refresh : getPickedClient(videoId);
         AppClient type = beginType;
 
         // Bounded: a first one not of the order (e.g. the order changed since) is never come round to again, the order's all follow it
         for (int i = 0; i <= types.length; i++) {
-            (type != picked && (isAtAttestationWall(type) || isAtBotCheck(type)) ? walled : result).add(type);
+            List<AppClient> clients = type == picked ? result
+                    : mMediaRefusals.contains(videoId, type) ? refused
+                    : isAtAttestationWall(type) || isAtBotCheck(type) ? walled : result;
+            clients.add(type);
             type = Helpers.getNextValue(types, type);
 
             if (type == beginType) {
@@ -770,8 +806,38 @@ public class VideoInfoService extends VideoInfoServiceBase {
         }
 
         result.addAll(walled);
+        result.addAll(refused);
 
         return result;
+    }
+
+    /**
+     * While the player of the client asked first is being preprocessed, with none to stand in for it (the first run after an install, see
+     * AppServiceCoreCached#isPlayerToPreprocess), the client that needs none is asked before it: the first video plays meanwhile. When it
+     * refuses the video, the others follow as usual. KERE6R1E: a first video, 15 s after the first launch, waited 14.6 s for the TV player
+     * (654 KB of script); S1TJNCED 9.8 s.<br/>
+     * Not for a video whose client or stream type was picked, nor a run a fix moved to a client.
+     *
+     * @param askOrder changed
+     * @return the client that would have been asked first, null for no change
+     */
+    @Nullable
+    private AppClient askReadyClientFirst(@Nullable String videoId, List<AppClient> askOrder) {
+        AppClient first = askOrder.get(0);
+
+        if (!first.isPlayerJsRequired() || mNextInfoType != null || getPickedClient(videoId) != null || getPickedStreamType(videoId) != 0
+                || getRefreshClient(videoId) != null || !askOrder.contains(READY_CLIENT) || isAtAttestationWall(READY_CLIENT)
+                || isAtBotCheck(READY_CLIENT) || mMediaRefusals.contains(videoId, READY_CLIENT)
+                || !AppService.instance().isPlayerToPreprocess(first)) {
+            return null;
+        }
+
+        Log.d(TAG, "%s's player isn't preprocessed yet: %s is asked first", first, READY_CLIENT);
+        FetchStages.mark(READY_CLIENT.name() + " first", first.name() + "'s player isn't preprocessed yet");
+        askOrder.remove(READY_CLIENT);
+        askOrder.add(0, READY_CLIENT);
+
+        return first;
     }
 
     /**
@@ -790,6 +856,23 @@ public class VideoInfoService extends VideoInfoServiceBase {
                 getData().setAttestationWalls(writeWalls(walls));
             }
         }
+    }
+
+    /**
+     * The client's server refused the video's media (HTTP 401 or 403, the attestation wall, its SABR session): asked last for it for a
+     * while (see MediaRefusals)
+     *
+     * @param isPlainFile it was the client's plain file: asked last for every video played from one
+     */
+    public void onMediaRefused(String videoId, AppClient client, boolean isPlainFile) {
+        mMediaRefusals.add(videoId, client, isPlainFile);
+    }
+
+    /**
+     * See MediaRefusals#setPlainFilePlayed
+     */
+    public void setPlainFilePlayed(boolean isPlayed) {
+        mMediaRefusals.setPlainFilePlayed(isPlayed);
     }
 
     /**
@@ -1012,12 +1095,15 @@ public class VideoInfoService extends VideoInfoServiceBase {
     public boolean switchNextFormat(boolean force) {
         // Try to reset pot cache for the last video
         if (!force && !mIsUnplayable && mActualInfoType != null && PoTokenGate.resetCache(mActualInfoType)) {
+            // The client that refused the video is asked again, with another poToken
+            mMediaRefusals.remove(mActualInfoType);
             return false;
         }
 
         // And last, try to switch the client. Past the one picked for the video too: it failed, the ones after it are tried. So is the
         // stream type picked: its client failed, and the others may have the other type only.
         mPickedClient = null;
+        mRefreshClient = null;
         mPickedStreamType = null;
         nextVideoInfoType();
         return mNextInfoType == getVideoInfoTypes()[0];
@@ -1044,6 +1130,25 @@ public class VideoInfoService extends VideoInfoServiceBase {
      */
     public void pickClient(String videoId, AppClient client) {
         mPickedClient = videoId != null && client != null ? new PickedClient(videoId, client) : null;
+    }
+
+    /**
+     * The video's streams are fetched again to be played on with, by the next fetch of the video: asked first of the client they're
+     * from, whatever the order and the run say by now. Another client's can't be swapped in. PYPESHJF #1: VISIONOS, first in the user's
+     * order, was at the bot check as an eight-hour video began on TV, and answered again by its refresh 6 h later: both refreshes came
+     * back with VISIONOS's formats, and the video stopped for a reload. The others are asked when it refuses.
+     */
+    public void refreshWithClient(String videoId, AppClient client) {
+        mRefreshClientUntilMs = SystemClock.elapsedRealtime() + REFRESH_CLIENT_MS;
+        mRefreshClient = new PickedClient(videoId, client);
+    }
+
+    @Nullable
+    private AppClient getRefreshClient(@Nullable String videoId) {
+        PickedClient refresh = mRefreshClient;
+
+        return refresh != null && refresh.videoId.equals(videoId) && SystemClock.elapsedRealtime() < mRefreshClientUntilMs
+                ? refresh.client : null;
     }
 
     /**
@@ -1106,10 +1211,16 @@ public class VideoInfoService extends VideoInfoServiceBase {
     }
 
     /**
-     * Of the video, the client its formats are asked of first: the one picked for it, else the one switched to, else the first of the
-     * order
+     * Of the video, the client its formats are asked of first: the one its streams are refreshed from, else the one picked for it, else
+     * the one switched to, else the first of the order
      */
     private AppClient getFirstClient(@Nullable String videoId, AppClient[] types) {
+        AppClient refresh = getRefreshClient(videoId);
+
+        if (refresh != null && Arrays.asList(types).contains(refresh)) {
+            return refresh;
+        }
+
         AppClient picked = getPickedClient(videoId);
 
         // Not one of the order's (e.g. the order changed since): the others would be asked round and round, never back to it
@@ -1423,6 +1534,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
         resetInfoTypeToDefault();
         // The new order's first one is asked again, refused or not before
         clearLoginSkip();
+        mMediaRefusals.clear();
     }
 
     public boolean isRestrictedVideosAllowed() {
@@ -1469,6 +1581,13 @@ public class VideoInfoService extends VideoInfoServiceBase {
         if (result != null && result.isRent()) {
             Log.e(TAG, "Found rent content. Show trailer instead...");
             result = getVideoInfo(client, result.getTrailerVideoId(), clickTrackingParams);
+        }
+
+        // Live, which the app didn't know (e.g. opened from a link): it isn't played from its beginning, all the server gives without a
+        // poToken (see PoTokenGate#START_WAIT_MS)
+        if (result != null && result.isLive() && !result.isUnplayable() && PoTokenGate.awaitInFull(client)) {
+            Log.d(TAG, "%s's answer is live and came without the poToken: asking again with it", client);
+            result = getVideoInfo(client, videoId, clickTrackingParams);
         }
 
         return result;
@@ -1678,15 +1797,32 @@ public class VideoInfoService extends VideoInfoServiceBase {
     }
 
     private VideoInfoHls getVideoInfoIOSHls(String videoId, String clickTrackingParams) {
-        String videoInfoQuery = VideoInfoApiHelper.getVideoInfoQuery(IOS_CLIENT, videoId, clickTrackingParams);
-        return getVideoInfoHls(IOS_CLIENT, videoInfoQuery);
+        return RetrofitHelper.get(createVideoInfoIOSHlsCall(videoId, clickTrackingParams), IOS_CLIENT.isAuthSupported() && mUseAuth);
     }
 
-    private VideoInfoHls getVideoInfoHls(AppClient client, String videoInfoQuery) {
-        Call<VideoInfoHls> wrapper = mVideoInfoApi.getVideoInfoHls(videoInfoQuery, mAppService.getVisitorData(),
-                client.getUserAgent(), client.getInnerTubeName(), client.getClientVersion());
+    private Call<VideoInfoHls> createVideoInfoIOSHlsCall(String videoId, String clickTrackingParams) {
+        String videoInfoQuery = VideoInfoApiHelper.getVideoInfoQuery(IOS_CLIENT, videoId, clickTrackingParams);
 
-        return RetrofitHelper.get(wrapper, client.isAuthSupported() && mUseAuth);
+        return mVideoInfoApi.getVideoInfoHls(videoInfoQuery, mAppService.getVisitorData(),
+                IOS_CLIENT.getUserAgent(), IOS_CLIENT.getInnerTubeName(), IOS_CLIENT.getClientVersion());
+    }
+
+    /**
+     * The seek previews a response lacks, from the iOS client: asked for once the player wants them (see
+     * YouTubeMediaItemFormatInfo#createStoryboard), on its thread. The start doesn't wait for them (115-207 ms on 5 of 6138 starts in
+     * the diagnostics of 2026-12), nor fails with them. The request is made up now, of the fetch's own session: by the time it's sent,
+     * another video may have its own playback nonce (see AppService#resetClientPlaybackNonce). An answer is kept, one without
+     * previews too, while a request that threw is made again by the next ask.
+     */
+    private Lazy<String> createStoryboardFallback(String videoId, String clickTrackingParams) {
+        Call<VideoInfoHls> call = createVideoInfoIOSHlsCall(videoId, clickTrackingParams);
+
+        return LazyKt.lazy(() -> {
+            // Signed out, as the fixes' requests (see applyFixesIfNeeded). A call is only good for one try.
+            VideoInfoHls videoInfoHls = RetrofitHelper.get(call.clone(), false);
+
+            return videoInfoHls != null ? videoInfoHls.getStoryboardSpec() : null;
+        });
     }
 
     private void applyFixesIfNeeded(VideoInfo result, String videoId, String clickTrackingParams) {
@@ -1699,11 +1835,11 @@ public class VideoInfoService extends VideoInfoServiceBase {
         // The high bitrate formats come in the iOS client's HLS manifest, which the player plays only merged with DASH formats (see the
         // app's VideoLoaderController#processFormatInfo): with SABR formats, which a SABR start plays without it, its request was waited
         // for and unused, 83-606 ms on many starts and 12.2 s once, a web player load in it (RFH1606Q jZ5fuS2R0eE, 4A6ZHHRE, AX3FKJJ1,
-        // X1VT1GQG). The seek previews a response lacks are still got from it.
+        // X1VT1GQG). The seek previews a response lacks come with them, or later (see createStoryboardFallback).
         boolean isFormatsFix = shouldObtainExtendedFormats(result) && !result.isSabrFormats();
         boolean isStoryboardFix = result.isStoryboardBroken();
 
-        if (isFormatsFix || isStoryboardFix) {
+        if (isFormatsFix) {
             Log.d(TAG, "Enable high bitrate formats...");
 
             // No fix asked for a fetch another one went on beside (see writeUnlessSuperseded)
@@ -1711,15 +1847,18 @@ public class VideoInfoService extends VideoInfoServiceBase {
                 return;
             }
 
-            // What it's for: the high bitrate formats, the seek previews the response lacks, or both
-            String reason = isFormatsFix && isStoryboardFix ? "formats, storyboard" : isFormatsFix ? "formats" : "storyboard";
+            // What it's for: the high bitrate formats, and the seek previews the response lacks
+            String reason = isStoryboardFix ? "formats, storyboard" : "formats";
             VideoInfoHls videoInfoHls = FetchStages.time("HLS fix", reason, () -> getVideoInfoIOSHls(videoId, clickTrackingParams));
-            if (videoInfoHls != null && isFormatsFix) {
+            if (videoInfoHls != null) {
                 result.setHlsManifestUrl(videoInfoHls.getHlsManifestUrl());
+
+                if (isStoryboardFix) {
+                    result.setStoryboardSpec(videoInfoHls.getStoryboardSpec());
+                }
             }
-            if (videoInfoHls != null && result.isStoryboardBroken()) {
-                result.setStoryboardSpec(videoInfoHls.getStoryboardSpec());
-            }
+        } else if (isStoryboardFix) {
+            result.setStoryboardFallback(createStoryboardFallback(videoId, clickTrackingParams));
         }
 
         applyTranslationLanguagesFix(result, videoId);

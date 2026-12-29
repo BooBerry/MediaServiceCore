@@ -116,6 +116,22 @@ class AppServiceCore {
     }
 
     /**
+     * The client's player is loaded: its timestamp and nonce are there without a wait
+     */
+    public boolean isPlayerLoaded(@Nullable AppClient client) {
+        // NOP: the data is made again for each extraction
+        return true;
+    }
+
+    /**
+     * The client's formats would wait for its player being preprocessed, seconds to a minute and more
+     */
+    public boolean isPlayerToPreprocess(@Nullable AppClient client) {
+        // NOP: as above
+        return false;
+    }
+
+    /**
      * The app info is due its refresh soon, or past it: the next fetch would get it again, and load the player of a new url
      */
     public boolean isPlayerDataToRefresh() {

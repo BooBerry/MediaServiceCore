@@ -30,6 +30,7 @@ import com.liskovsoft.youtubeapi.service.internal.MediaServiceData;
 import com.liskovsoft.youtubeapi.utils.UtilsService;
 import com.liskovsoft.youtubeapi.browse.v1.BrowseService;
 import com.liskovsoft.sharedutils.rx.RxHelper;
+import com.liskovsoft.googlecommon.common.helpers.AccountChanges;
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.BaseMediaGroup;
 import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper;
@@ -175,6 +176,11 @@ class YouTubeContentService implements ContentService {
     @Override
     public void clearSubscriptionsShorts() {
         SubscriptionsShortsCache.clear();
+    }
+
+    @Override
+    public long getLastChangeTimeMs() {
+        return AccountChanges.getLastChangeTimeMs();
     }
 
     @Override
