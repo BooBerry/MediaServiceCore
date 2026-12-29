@@ -20,6 +20,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+import kotlin.Lazy;
+
 public class VideoInfo {
     private static final String PARAM_EVENT_ID = "ei";
     private static final String PARAM_VM = "vm";
@@ -98,6 +100,7 @@ public class VideoInfo {
                "$.storyboards.playerLiveStoryboardSpecRenderer.spec",
     })
     private String mStoryboardSpec;
+    private Lazy<String> mStoryboardFallback;
 
     @JsonPath("$.playabilityStatus.errorScreen.playerLegacyDesktopYpcTrailerRenderer.trailerVideoId")
     private String mTrailerVideoId;
@@ -236,6 +239,18 @@ public class VideoInfo {
 
     public void setStoryboardSpec(String storyboardSpec) {
         mStoryboardSpec = storyboardSpec;
+    }
+
+    /**
+     * Of an answer without a storyboard (see isStoryboardBroken): another client's, asked for by its first read. Null for none.
+     */
+    @Nullable
+    public Lazy<String> getStoryboardFallback() {
+        return mStoryboardFallback;
+    }
+
+    public void setStoryboardFallback(@Nullable Lazy<String> storyboardFallback) {
+        mStoryboardFallback = storyboardFallback;
     }
 
     public VideoDetails getVideoDetails() {
