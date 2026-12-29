@@ -1,6 +1,7 @@
 package com.liskovsoft.youtubeapi.browse.v2.gen
 
 import com.google.gson.Gson
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.liskovsoft.sharedutils.TestHelpers
@@ -67,6 +68,29 @@ class ChannelHeaderTest {
         assertEquals("An average climber with above average content", header?.fullDescription)
         assertNull(header?.descriptionTitle)
         assertNull(header?.info)
+    }
+
+    /**
+     * Without the panel: only a prompt of its own is taken off, in any language, not the description's words after dots
+     */
+    @Test
+    fun onlyThePromptIsTakenOff() {
+        assertEquals("We film wildlife", withoutPanel("We film wildlife", " ...mehr"))
+        assertEquals("We film wildlife", withoutPanel("We film wildlife", "\u2026もっと見る"))
+        assertEquals("We film wildlife", withoutPanel("We film wildlife", " ...Tampilkan lainnya"))
+        assertEquals("We film wildlife \u2026and restore habitats", withoutPanel("We film wildlife", " \u2026and restore habitats"))
+        assertEquals("Wildlife ...more", withoutPanel("Wildlife ...more"))
+    }
+
+    private fun withoutPanel(vararg texts: String): String? {
+        val json = readJson()
+        val renderer = header(json).getAsJsonObject("selectableDescription").getAsJsonObject("selectableTextRenderer")
+        renderer.remove("onSelectCommand")
+        renderer.add("compactDescription", JsonObject().apply {
+            add("runs", JsonArray().apply { texts.forEach { add(JsonObject().apply { addProperty("text", it) }) } })
+        })
+
+        return readPage(json).getChannelHeaderInfo()?.fullDescription
     }
 
     /**

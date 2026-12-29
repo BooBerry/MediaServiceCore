@@ -360,9 +360,10 @@ internal fun ChannelHeaderRenderer.getInfo() = (getAboutPanel()?.content?.aboutC
     ?.mapNotNull { textOf((it as? Map<*, *>)?.get("label")) }
 private fun ChannelHeaderRenderer.getAboutPanel() = selectableDescription?.selectableTextRenderer?.onSelectCommand
     ?.showEngagementPanelEndpoint?.engagementPanel?.engagementPanelSectionListRenderer
-// " ...more" is a run of its own, the last, in the account's language
+// " ...more" is a run of its own, the last, in the account's language: a word or two. FIX: more of them after the dots are the description's
 private fun TextItem.withoutMore() = copy(runs = runs?.let { if (it.size > 1 && isMore(it.last()?.text)) it.dropLast(1) else it })
-private fun isMore(text: String?) = text?.trimStart()?.let { it.startsWith("...") || it.startsWith("\u2026") } == true
+private fun isMore(text: String?) = text?.trim()?.let { it.startsWith("...") || it.startsWith("\u2026") } == true &&
+    text.trim().trimStart('.', '\u2026').trim().split(MORE_DELIM).size <= MORE_MAX_WORDS
 // A plain string, or {"content": ...} as other view models have it (see AboutChannelViewModel)
 private fun textOf(value: Any?): String? = ((value as? String) ?: ((value as? Map<*, *>)?.get("content") as? String))?.takeIf { it.isNotBlank() }
 private fun BrowseResultTV.getContent() = contents?.tvBrowseRenderer?.content?.tvSurfaceContentRenderer?.content
@@ -389,6 +390,8 @@ internal fun Shelf.containsShorts(): Boolean = shelfRenderer?.containsShorts() =
 
 ////////////
 
+private const val MORE_MAX_WORDS = 2
+private val MORE_DELIM = Regex("\\s+")
 private const val TV_SHELVE_ROW_SIZE = 3 // the modern grid layout is actually rows with the same size
 
 // Filter Subscriptions/Channel uploads from "Most relevant" and "Shorts".
