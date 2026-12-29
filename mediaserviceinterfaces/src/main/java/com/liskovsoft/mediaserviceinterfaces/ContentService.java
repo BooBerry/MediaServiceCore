@@ -89,6 +89,15 @@ public interface ContentService {
      */
     void clearSubscriptionsShorts();
     /**
+     * When the app last changed something YouTube recommends from, in System.currentTimeMillis: a watch, a like or dislike, a
+     * subscription, a feedback (e.g. Not interested), the history cleared. Home loaded before it is out of date, as YouTube's apps
+     * load it again then.<br/>
+     * 0 when none was made since the app started.
+     */
+    default long getLastChangeTimeMs() {
+        return 0;
+    }
+    /**
      * See {@link #getChannelFeed(String...)}
      */
     Observable<MediaGroup> getChannelFeedObserve(String... channelIds);

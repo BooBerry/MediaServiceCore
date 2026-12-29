@@ -27,12 +27,22 @@ internal object WatchNextApiHelper {
      * NOTE: Sometimes "params" presents too. E.g.: "params":"OAI%3D"
      */
     fun getWatchNextQuery(client: AppClient, videoId: String?, playlistId: String?, playlistIndex: Int, playlistParams: String?): String {
+        return getWatchNextQuery(client, videoId, playlistId, playlistIndex, playlistParams, null)
+    }
+
+    /**
+     * @param clickTrackingParams those of the tile tapped to open the video ("context.clickTracking"), as YouTube's own app sends them:
+     *                            what it learns which of the feed's videos are watched by
+     */
+    fun getWatchNextQuery(client: AppClient, videoId: String?, playlistId: String?, playlistIndex: Int, playlistParams: String?,
+                          clickTrackingParams: String?): String {
         return QueryBuilder(client)
             .setType(PostDataType.Browse)
             .setVideoId(videoId ?: "") // To load next data by index, videoId should be empty
             .setPlaylistId(playlistId)
             .setPlaylistIndex(playlistIndex)
             .setParams(playlistParams) // Sometimes "params" presents too. E.g.: "params":"OAI%3D"
+            .setClickTrackingParams(clickTrackingParams)
             .build()
     }
 

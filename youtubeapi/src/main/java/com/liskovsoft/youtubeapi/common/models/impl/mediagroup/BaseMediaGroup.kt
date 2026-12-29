@@ -27,6 +27,8 @@ internal abstract class BaseMediaGroup(private val options: MediaGroupOptions): 
     // The rows of a channel's page: the art of the channel and whether the account is subscribed to it (see BrowseService2.getBrowseRowsTV)
     private var _channelBannerUrl: String? = null
     private var _channelSubscribed: Boolean? = null
+    // How long the rows of the answer stay fresh (see BrowseService2.getBrowseRowsTV)
+    private var _maxAgeMs: Long = 0
     // The videos YouTube serves as shorts though their tiles don't say so (see probeShorts)
     private var probedShortIds: Set<String> = emptySet()
 
@@ -159,6 +161,14 @@ internal abstract class BaseMediaGroup(private val options: MediaGroupOptions): 
 
     fun setChannelSubscribed(subscribed: Boolean?) {
         _channelSubscribed = subscribed
+    }
+
+    override fun getMaxAgeMs(): Long {
+        return _maxAgeMs
+    }
+
+    fun setMaxAgeMs(maxAgeMs: Long) {
+        _maxAgeMs = maxAgeMs
     }
 
     override fun isEmpty(): Boolean {

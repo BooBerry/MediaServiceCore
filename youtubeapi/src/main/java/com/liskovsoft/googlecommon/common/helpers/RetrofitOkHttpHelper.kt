@@ -9,6 +9,7 @@ import com.liskovsoft.youtubeapi.common.helpers.AppConstants
 import com.liskovsoft.youtubeapi.app.AppService
 import okhttp3.Headers
 import okhttp3.HttpUrl
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.Collections
@@ -127,9 +128,25 @@ internal object RetrofitOkHttpHelper {
         val builder = base.newBuilder()
         // Each /next as it went (see NextExchanges)
         builder.eventListenerFactory(NextExchanges.eventListenerFactory(base.eventListenerFactory))
+        addAnswerReader(builder)
         addCommonHeaders(builder)
         //addCronetInterceptor(builder)
         return builder.build()
+    }
+
+    /**
+     * The first interceptor, before the base client's: the answers it reads are decompressed (see UnzippingInterceptor), and the
+     * request it reads of them is the one sent, with the account's header (see addCommonHeaders)
+     */
+    private fun addAnswerReader(builder: OkHttpClient.Builder) {
+        builder.interceptors().add(0, Interceptor { chain ->
+            val response = chain.proceed(chain.request())
+
+            ConsistencyTokens.onResponse(response)
+            AccountChanges.onResponse(response)
+
+            response
+        })
     }
 
     private fun addCommonHeaders(builder: OkHttpClient.Builder) {
@@ -163,7 +180,8 @@ internal object RetrofitOkHttpHelper {
                 }
             }
 
-            val authRequest = requestBuilder.build()
+            // With the account's consistency tokens, which need its header
+            val authRequest = ConsistencyTokens.attach(requestBuilder.build())
             val response = chain.proceed(authRequest)
             val header = authRequest.header("Authorization")
 

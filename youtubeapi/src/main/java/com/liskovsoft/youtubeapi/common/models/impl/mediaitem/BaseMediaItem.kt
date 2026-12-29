@@ -76,6 +76,7 @@ open class BaseMediaItem : MediaItem {
     protected open val hasNewContentItem: Boolean? = null
     protected open val hasUploadsItem: Boolean? = null
     protected open val searchQueryItem: String? = null
+    protected open val clickTrackingParamsItem: String? = null
 
     protected companion object {
         //var sId: Int = 0
@@ -285,7 +286,7 @@ open class BaseMediaItem : MediaItem {
     }
 
     override fun getClickTrackingParams(): String? {
-        return null
+        return clickTrackingParamsItem
     }
 
     override fun getSearchQuery(): String? {

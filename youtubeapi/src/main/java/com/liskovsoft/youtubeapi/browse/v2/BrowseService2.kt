@@ -1467,10 +1467,13 @@ internal open class BrowseService2 {
             // A channel's page: the art of the channel behind it, and whether the account is subscribed to it
             val bannerUrl = it.getChannelBannerUrl()
             val isSubscribed = it.isChannelSubscribed()
+            // How long YouTube says the rows stay fresh (e.g. 1200 s for Home): the app loads them again when shown after that
+            val maxAgeMs = (it.responseContext?.maxAgeSeconds ?: 0).coerceAtLeast(0) * 1_000L
             result.forEach { group ->
                 (group as? BaseMediaGroup)?.apply {
                     setChannelBannerUrl(bannerUrl)
                     setChannelSubscribed(isSubscribed)
+                    setMaxAgeMs(maxAgeMs)
                 }
             }
 

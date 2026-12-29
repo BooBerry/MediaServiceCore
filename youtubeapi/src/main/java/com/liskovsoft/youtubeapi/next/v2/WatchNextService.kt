@@ -55,9 +55,17 @@ internal open class WatchNextService {
         return getMetadata(videoId, playlistId, playlistIndex, null)
     }
 
-    open fun getMetadata(videoId: String?, playlistId: String?, playlistIndex: Int, playlistParams: String?): MediaItemMetadata? {
+    fun getMetadata(videoId: String?, playlistId: String?, playlistIndex: Int, playlistParams: String?): MediaItemMetadata? {
+        return getMetadata(videoId, playlistId, playlistIndex, playlistParams, null)
+    }
+
+    /**
+     * @param clickTrackingParams those of the tile tapped to open the video (see WatchNextApiHelper.getWatchNextQuery)
+     */
+    open fun getMetadata(videoId: String?, playlistId: String?, playlistIndex: Int, playlistParams: String?,
+                         clickTrackingParams: String?): MediaItemMetadata? {
         val answer = NextExchanges.purpose(NextExchanges.PURPOSE_METADATA, videoId) {
-            getWatchNext(videoId, playlistId, playlistIndex, playlistParams)
+            getWatchNext(videoId, playlistId, playlistIndex, playlistParams, clickTrackingParams)
         }
         val watchNext = answer.result ?: return null
 
@@ -161,9 +169,10 @@ internal open class WatchNextService {
      * Once the one without the account is refused too, it isn't asked for SIGNED_OUT_PAUSE_MS: ECARW981 2026-12-19 (a VPN, 70 min),
      * 1 of the 38 that finished answered, each held 5-10 s before its refusal, which every load of the metadata waited for.
      */
-    private fun getWatchNext(videoId: String?, playlistId: String?, playlistIndex: Int, playlistParams: String?): WatchNextAnswer {
+    private fun getWatchNext(videoId: String?, playlistId: String?, playlistIndex: Int, playlistParams: String?,
+                             clickTrackingParams: String? = null): WatchNextAnswer {
         val client = MediaGroupOptions.create(MediaGroup.TYPE_SUGGESTIONS).clientTV
-        val query = WatchNextApiHelper.getWatchNextQuery(client, videoId, playlistId, playlistIndex, playlistParams)
+        val query = WatchNextApiHelper.getWatchNextQuery(client, videoId, playlistId, playlistIndex, playlistParams, clickTrackingParams)
         val visitorData = mAppService.visitorData
         val api = mWatchNextApi
         // As RetrofitHelper.get, its answer read for a refusal as automated queries
