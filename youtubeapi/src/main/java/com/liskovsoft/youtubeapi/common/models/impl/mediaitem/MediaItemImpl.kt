@@ -26,6 +26,7 @@ internal open class WrapperMediaItem(internal val itemWrapper: ItemWrapper): Bas
             YouTubeHelper.createInfo(subTitle)
         }
     }
+    override val secondTitleChannelItem by lazy { userName ?: itemWrapper.getLinesChannel() }
     override val subTitle by lazy { itemWrapper.getSubTitle() } // quality tag (e.g. 4K, LIVE) or full second title
     override val userName by lazy { itemWrapper.getUserName() }
     override val publishedTime by lazy { itemWrapper.getPublishedTime() }
@@ -67,6 +68,7 @@ internal open class WrapperMediaItem(internal val itemWrapper: ItemWrapper): Bas
     override val percentWatchedItem by lazy { itemWrapper.getPercentWatched() }
     override val startTimeSecondsItem by lazy { itemWrapper.getStartTimeSeconds() }
     override val searchQueryItem by lazy { itemWrapper.getQuery() }
+    override val clickTrackingParamsItem by lazy { itemWrapper.getClickTrackingParams() }
     //override val playlistParamsItem by lazy { itemWrapper.getParams() }
     val descriptionText by lazy { itemWrapper.getDescriptionText() }
 }
@@ -84,6 +86,7 @@ internal class NextMediaItem(private val nextVideoItem: NextVideoItem): BaseMedi
     override val channelIdItem: String? = null
     override val titleItem by lazy { nextVideoItem.getTitle() }
     override val secondTitleItem by lazy { YouTubeHelper.createInfo(nextVideoItem.getAuthor()) }
+    override val secondTitleChannelItem by lazy { nextVideoItem.getAuthor() }
     override val cardThumbImageUrl by lazy { nextVideoItem.getThumbnails()?.getOptimalResThumbnailUrl() }
     override val backgroundThumbImageUrl by lazy { nextVideoItem.getThumbnails()?.getHighResThumbnailUrl() }
     override val playlistIdItem by lazy { nextVideoItem.getPlaylistId() }
@@ -148,5 +151,6 @@ internal class NotificationMediaItem(private val item: NotificationItem): BaseMe
     override val backgroundThumbImageUrl by lazy { item.getThumbnails()?.getHighResThumbnailUrl() }
     override val titleItem by lazy { item.getTitle() }
     override val secondTitleItem by lazy { YouTubeHelper.createInfo(item.getUserName(), item.getPublishedTime()) }
+    override val secondTitleChannelItem by lazy { item.getUserName() }
     val hideNotificationToken: String? by lazy { item.getNotificationToken() }
 }

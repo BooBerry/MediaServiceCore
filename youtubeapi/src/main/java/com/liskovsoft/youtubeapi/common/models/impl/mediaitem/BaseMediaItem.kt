@@ -44,6 +44,7 @@ open class BaseMediaItem : MediaItem {
     protected open val videoIdItem: String? = null
     protected open val titleItem: String? = null
     protected open val secondTitleItem: CharSequence? = null
+    protected open val secondTitleChannelItem: String? = null
     protected open val subTitle: CharSequence? = null
     protected open val userName: String? = null
     protected open val publishedTime: String? = null
@@ -75,6 +76,7 @@ open class BaseMediaItem : MediaItem {
     protected open val hasNewContentItem: Boolean? = null
     protected open val hasUploadsItem: Boolean? = null
     protected open val searchQueryItem: String? = null
+    protected open val clickTrackingParamsItem: String? = null
 
     protected companion object {
         //var sId: Int = 0
@@ -116,6 +118,10 @@ open class BaseMediaItem : MediaItem {
 
     override fun getSecondTitle(): CharSequence? {
         return _secondTitleItem
+    }
+
+    override fun getSecondTitleChannel(): String? {
+        return secondTitleChannelItem
     }
 
     fun setSecondTitle(details: CharSequence?) {
@@ -280,7 +286,7 @@ open class BaseMediaItem : MediaItem {
     }
 
     override fun getClickTrackingParams(): String? {
-        return null
+        return clickTrackingParamsItem
     }
 
     override fun getSearchQuery(): String? {

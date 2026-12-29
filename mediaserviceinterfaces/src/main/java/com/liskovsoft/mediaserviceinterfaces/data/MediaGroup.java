@@ -109,4 +109,12 @@ public interface MediaGroup {
     default Boolean isChannelSubscribed() {
         return null;
     }
+    /**
+     * How long the rows stay fresh from when they were loaded, as YouTube says with its answer (e.g. 20 min for Home): YouTube's apps
+     * load them again when they're shown after that.<br/>
+     * 0 when YouTube doesn't say.
+     */
+    default long getMaxAgeMs() {
+        return 0;
+    }
 }

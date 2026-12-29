@@ -33,6 +33,12 @@ public interface ContentService {
      * The signed-in account's Watch later as a grid (MediaGroup.TYPE_WATCH_LATER), unfiltered
      */
     MediaGroup getWatchLater();
+    /**
+     * The first page of a playlist as YouTube lists it, unfiltered, or of one kept on the device
+     * @param playlistId the playlist's id, not "VL" + it
+     * @return empty when the playlist has no videos, null when it can't be read
+     */
+    MediaGroup getPlaylist(String playlistId);
     List<MediaGroup> getHome();
     /**
      * The rows of My videos on this thread: the videos, then the shorts (see getMyVideosObserve)
@@ -88,6 +94,15 @@ public interface ContentService {
      * e.g. Subscriptions is refreshed
      */
     void clearSubscriptionsShorts();
+    /**
+     * When the app last changed something YouTube recommends from, in System.currentTimeMillis: a watch, a like or dislike, a
+     * subscription, a feedback (e.g. Not interested), the history cleared. Home loaded before it is out of date, as YouTube's apps
+     * load it again then.<br/>
+     * 0 when none was made since the app started.
+     */
+    default long getLastChangeTimeMs() {
+        return 0;
+    }
     /**
      * See {@link #getChannelFeed(String...)}
      */

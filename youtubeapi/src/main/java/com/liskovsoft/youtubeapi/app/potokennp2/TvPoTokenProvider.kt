@@ -14,6 +14,7 @@ import com.liskovsoft.youtubeapi.app.potokennp2.core.describePoTokenFailure
 import com.liskovsoft.youtubeapi.app.potokennp2.core.isBotGuardUnreachable
 import com.liskovsoft.youtubeapi.app.potokennp2.core.isNoNetwork
 import com.liskovsoft.youtubeapi.app.potokennp2.generators.TvPoTokenWebView4
+import com.liskovsoft.youtubeapi.app.potokennp2.misc.isRefusedInBackground
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.runOnMainThread
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.runOnMainThreadSync
 import com.liskovsoft.youtubeapi.common.helpers.AppClient
@@ -106,6 +107,10 @@ internal object TvPoTokenProvider {
     @Volatile
     private var endedAttempts = 0
     /**
+     * What the last of these attempts failed with, null for made: a call that waited for it is told (see Taken#error). Under the lock.
+     */
+    private var lastAttemptError: Exception? = null
+    /**
      * The token kept by a run before may be taken (see KeptTokens), till this run resets the token
      */
     @Volatile
@@ -175,7 +180,8 @@ internal object TvPoTokenProvider {
 
     /**
      * @param cause why none was made (see describePoTokenFailure), with NONE
-     * @param error what the make failed with, with NONE: whether to make one again soon is told by it (see PoTokenGate#getTvPoToken)
+     * @param error what the make failed with, with NONE, or with WAITED when the other call's did: whether to make one again soon is told
+     * by it (see PoTokenGate#getTvPoToken)
      */
     class Taken(val result: PoTokenResult?, val source: Source, val cause: String? = null, val error: Throwable? = null)
 
@@ -194,6 +200,20 @@ internal object TvPoTokenProvider {
 
         return !isPotExpired() && nowMs >= refreshAtMs(issuedMs, expirationMs)
                 && (refreshFailedMs < 0 || nowMs - refreshFailedMs >= REFRESH_RETRY_MS)
+    }
+
+    /**
+     * In how long the one made is due to be made again (see isPotExpiring), 0 for now. Null for none made, or one that expired: the next
+     * fetch or warm-up makes that one.
+     */
+    fun getRefreshDelayMs(): Long? {
+        if (result == null || isPotExpired()) {
+            return null
+        }
+
+        val retryAtMs = if (refreshFailedMs >= 0) refreshFailedMs + REFRESH_RETRY_MS else 0L
+
+        return maxOf(refreshAtMs(issuedMs, expirationMs), retryAtMs, System.currentTimeMillis()) - System.currentTimeMillis()
     }
 
     /**
@@ -250,7 +270,7 @@ internal object TvPoTokenProvider {
         return try {
             synchronized(lock) {
                 // One ended while this call waited for it: its result is this one's too, made or not
-                if (endedAttempts != endedBefore) Taken(validResult(), Source.WAITED) else getPoTokenSync()
+                if (endedAttempts != endedBefore) Taken(validResult(), Source.WAITED, error = lastAttemptError) else getPoTokenSync()
             }
         } catch (e: Exception) {
             Log.e(TAG, "Could not obtain TV poToken", e)
@@ -298,7 +318,11 @@ internal object TvPoTokenProvider {
                 }
             }
         } catch (e: Exception) {
-            refreshFailedMs = System.currentTimeMillis()
+            // With the app in the background no BotGuard ran: made again at once when the app is back in front
+            if (!isRefusedInBackground) {
+                refreshFailedMs = System.currentTimeMillis()
+            }
+
             onAttemptEnded(e)
             Log.e(TAG, "Could not refresh TV poToken", e)
         }
@@ -434,12 +458,17 @@ internal object TvPoTokenProvider {
         validResult()?.let { return taken(it) }
         takeKept()?.let { return Taken(it, Source.KEPT) }
 
+        lastAttemptError = null
+
         try {
             val made = makePoTokenSync()
             // BotGuard reached its servers: made, or the /tv page had no living room id (see onAttemptEnded)
             onAttemptEnded(null)
 
             return if (made != null) Taken(made, Source.MADE) else Taken(null, Source.NONE, CAUSE_NO_LIVING_ROOM_ID)
+        } catch (e: Exception) {
+            lastAttemptError = e
+            throw e
         } finally {
             endedAttempts++
         }

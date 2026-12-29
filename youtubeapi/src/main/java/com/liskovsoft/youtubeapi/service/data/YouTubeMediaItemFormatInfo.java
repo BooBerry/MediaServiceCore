@@ -30,6 +30,8 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import kotlin.Lazy;
+
 public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
     private static final String TAG = YouTubeMediaItemFormatInfo.class.getSimpleName();
     private String mLengthSeconds;
@@ -62,6 +64,10 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
     private String mVisitorMonitoringData; // used in tracking
     private String mOfParam; // used in tracking
     private String mStoryboardSpec;
+    /**
+     * See VideoInfo#getStoryboardFallback
+     */
+    private Lazy<String> mStoryboardFallback;
     private boolean mIsUnplayable;
     private String mPlayabilityReason;
     private String mPlayabilityStatus;
@@ -161,6 +167,7 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
         formatInfo.mOfParam = videoInfo.getOfParam();
         // END Tracking params
         formatInfo.mStoryboardSpec = videoInfo.getStoryboardSpec();
+        formatInfo.mStoryboardFallback = videoInfo.getStoryboardFallback();
         formatInfo.mIsUnplayable = videoInfo.isUnplayable() && !formatInfo.containsUrlFormats();
         formatInfo.mIsProtected = videoInfo.isProtected();
         formatInfo.mIsAuth = videoInfo.isAuth();
@@ -395,13 +402,18 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
         return YouTubeUrlListBuilder.from(this).buildUriList();
     }
 
+    /**
+     * Not on the main thread: the first call may ask another client for it (see VideoInfo#getStoryboardFallback)
+     */
     @Override
     public MediaItemStoryboard createStoryboard() {
-        if (mStoryboardSpec == null) {
+        String spec = mStoryboardSpec == null && mStoryboardFallback != null ? mStoryboardFallback.getValue() : mStoryboardSpec;
+
+        if (spec == null) {
             return null;
         }
 
-        YouTubeStoryParser storyParser = YouTubeStoryParser.from(mStoryboardSpec);
+        YouTubeStoryParser storyParser = YouTubeStoryParser.from(spec);
         storyParser.setSegmentDurationUs(getSegmentDurationUs());
         // TODO: need to calculate real segment shift for 60 hrs streams (e.g. euronews live)
         storyParser.setStartSegmentNum(getStartSegmentNum());
@@ -630,7 +642,14 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
         // So, also check internal cache state.
         // Future translations (no media) should be polled constantly.
         return containsMedia() && AppService.instance().isPlayerCacheActual() && !PoTokenGate.isPotExpired(mClient)
-                && !isStreamsExpiring() && !isLiveCacheStale(mIsLive, mCreatedTimeMs);
+                && !isStreamsExpiring() && !isLiveCacheStale(mIsLive, mCreatedTimeMs) && !isPoTokenMadeSince();
+    }
+
+    /**
+     * A start went without the poToken, still being made then (see PoTokenGate#awaitTvPoToken): fetched again, the formats have it
+     */
+    private boolean isPoTokenMadeSince() {
+        return mPoToken == null && PoTokenGate.isPoTokenReady(mClient);
     }
 
     /**

@@ -29,6 +29,7 @@ import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.sharedutils.rx.RxHelper;
 import com.liskovsoft.googlecommon.common.helpers.NoAnswerException;
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
+import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper;
 import com.liskovsoft.youtubeapi.actions.ActionsService;
 import com.liskovsoft.youtubeapi.actions.ActionsServiceWrapper;
 import com.liskovsoft.youtubeapi.block.SponsorBlockService;
@@ -173,7 +174,12 @@ public class YouTubeMediaItemService implements MediaItemService {
 
     @Override
     public MediaItemMetadata getMetadata(String videoId, String playlistId, int playlistIndex, String playlistParams) {
-        return getWatchNextService().getMetadata(videoId, playlistId, playlistIndex, playlistParams);
+        return getMetadata(videoId, playlistId, playlistIndex, playlistParams, null);
+    }
+
+    private MediaItemMetadata getMetadata(String videoId, String playlistId, int playlistIndex, String playlistParams,
+                                          String clickTrackingParams) {
+        return getWatchNextService().getMetadata(videoId, playlistId, playlistIndex, playlistParams, clickTrackingParams);
     }
 
     @Override
@@ -188,6 +194,7 @@ public class YouTubeMediaItemService implements MediaItemService {
 
             if (metadata != null) {
                 syncItem(item, metadata);
+                readCards(metadata);
                 emitter.onNext(metadata);
                 emitter.onComplete();
             } else {
@@ -208,18 +215,91 @@ public class YouTubeMediaItemService implements MediaItemService {
      */
     @Override
     public Observable<MediaItemMetadata> getMetadataObserve(String videoId, String playlistId, int playlistIndex, String playlistParams) {
+        return getMetadataObserve(videoId, playlistId, playlistIndex, playlistParams, null);
+    }
+
+    @Override
+    public Observable<MediaItemMetadata> getMetadataObserve(String videoId, String playlistId, int playlistIndex, String playlistParams,
+                                                            String clickTrackingParams) {
         return RxHelper.create(emitter -> {
             // Of a request before on this thread
             RetrofitHelper.takeNoAnswerReason();
-            MediaItemMetadata metadata = getMetadata(videoId, playlistId, playlistIndex, playlistParams);
+            MediaItemMetadata metadata = getMetadata(videoId, playlistId, playlistIndex, playlistParams, clickTrackingParams);
 
             if (metadata != null) {
+                readCards(metadata);
                 emitter.onNext(metadata);
                 emitter.onComplete();
             } else {
                 emitter.tryOnError(new NoAnswerException(RetrofitHelper.takeNoAnswerReason()));
             }
         });
+    }
+
+    /**
+     * FIX: reads what the suggestions' cards show, on this thread: each of an item's fields is looked for in YouTube's answer the first
+     * time it's asked for (see WrapperMediaItem), and kept. The cards of every row did on the main thread as the video began to play:
+     * 467 to 1,515 ms at once on five devices, frames dropped with it (MKZ1Q409 #1, NP6NAV29 #2, FBX0CWS2 #1, E5BWXG4H #1).
+     */
+    private static void readCards(MediaItemMetadata metadata) {
+        List<MediaGroup> groups = metadata.getSuggestions();
+
+        if (groups == null) {
+            return;
+        }
+
+        try {
+            for (MediaGroup group : groups) {
+                List<MediaItem> items = group != null ? group.getMediaItems() : null;
+
+                if (items == null) {
+                    continue;
+                }
+
+                for (MediaItem item : items) {
+                    if (item != null) {
+                        readCard(item);
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            // Read as the cards are made, as before
+            Log.e(TAG, "Can't read the suggestions: %s", e.getMessage());
+        }
+    }
+
+    /**
+     * The fields a card is made of
+     */
+    private static void readCard(MediaItem item) {
+        item.getType();
+        item.getContentType();
+        item.getTitle();
+        item.getSecondTitle();
+        item.getAuthor();
+        item.getVideoId();
+        item.getChannelId();
+        item.getChannelHandle();
+        item.getPlaylistId();
+        item.getPlaylistIndex();
+        item.getParams();
+        item.getReloadPageKey();
+        item.getCardImageUrl();
+        item.getBackgroundImageUrl();
+        item.getVideoPreviewUrl();
+        item.getBadgeText();
+        item.getDurationMs();
+        item.getPercentWatched();
+        item.getStartTimeSeconds();
+        item.getMembersLabel();
+        item.getChannelTab();
+        item.getSearchQuery();
+        item.hasNewContent();
+        item.isLive();
+        item.isUpcoming();
+        item.isMovie();
+        item.isShow();
+        YouTubeHelper.isShort(item, false);
     }
 
     @Override

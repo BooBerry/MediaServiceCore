@@ -476,6 +476,13 @@ public class MediaServiceData {
         return PoTokenGate.isPotSupported();
     }
 
+    /**
+     * The device has a WebView: without one no poToken is made on it
+     */
+    public boolean isWebViewSupported() {
+        return PoTokenGate.isWebViewSupported();
+    }
+
     public boolean isLegacyUIEnabled() {
         return mIsLegacyUIEnabled;
     }

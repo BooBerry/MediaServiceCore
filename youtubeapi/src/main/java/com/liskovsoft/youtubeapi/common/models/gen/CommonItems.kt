@@ -712,7 +712,12 @@ internal data class NotificationStateItem(
 
 internal data class ResponseContext(
     val serviceTrackingParams: List<TrackingParam?>?,
-    val globalConfigGroup: GlobalConfigGroup?
+    val globalConfigGroup: GlobalConfigGroup?,
+    /**
+     * How long the answer stays fresh, in seconds: YouTube's apps load it again after that (1200 for Home of the TV client). 0 or
+     * null when it doesn't say.
+     */
+    val maxAgeSeconds: Int? = null
 )
 
 internal data class TrackingParam(

@@ -196,12 +196,27 @@ internal object BrowseService2Wrapper: BrowseService2() {
      */
     override fun getPlaylistVideos(playlistId: String): MediaGroup? {
         if (PlaylistServiceWrapper.isCachedPlaylist(playlistId)) {
-            // An empty one has no group (see getCachedGroup): it has nothing to find, it didn't fail
-            return getCachedGroup(playlistId, MediaGroup.TYPE_CHANNEL_UPLOADS, isRefreshed = false)
-                ?: YouTubeMediaGroup(MediaGroup.TYPE_CHANNEL_UPLOADS).apply { mediaItems = emptyList() }
+            return getPlaylistOnDevice(playlistId)
         }
 
         return super.getPlaylistVideos(playlistId) ?: getCachedGroup(playlistId, MediaGroup.TYPE_CHANNEL_UPLOADS, isRefreshed = false)
+    }
+
+    override fun getPlaylist(playlistId: String): MediaGroup? {
+        // The playlists kept on the device are the selected account's: not another's (see YouTubeSignInService.callAs)
+        if (YouTubeSignInService.instance().isSelectedAccountCall && PlaylistServiceWrapper.isCachedPlaylist(playlistId)) {
+            return getPlaylistOnDevice(playlistId)
+        }
+
+        return super.getPlaylist(playlistId)
+    }
+
+    /**
+     * An empty one has no group (see getCachedGroup): it has nothing to find, it didn't fail
+     */
+    private fun getPlaylistOnDevice(playlistId: String): MediaGroup {
+        return getCachedGroup(playlistId, MediaGroup.TYPE_CHANNEL_UPLOADS, isRefreshed = false)
+            ?: YouTubeMediaGroup(MediaGroup.TYPE_CHANNEL_UPLOADS).apply { mediaItems = emptyList() }
     }
 
     /**
