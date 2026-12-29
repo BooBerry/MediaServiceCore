@@ -16,7 +16,6 @@ import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.MediaGroupOptions
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.SuggestionsGroup
 import com.liskovsoft.youtubeapi.next.v2.gen.DislikesResult
-import com.liskovsoft.youtubeapi.next.v2.gen.UnlocalizedTitleResult
 import com.liskovsoft.youtubeapi.next.v2.gen.WatchNextResult
 import com.liskovsoft.youtubeapi.next.v2.gen.WatchNextResultContinuation
 import com.liskovsoft.youtubeapi.next.v2.gen.getDislikeCount
@@ -25,6 +24,7 @@ import com.liskovsoft.youtubeapi.next.v2.gen.isEmpty
 import com.liskovsoft.youtubeapi.next.v2.impl.MediaItemMetadataImpl
 import com.liskovsoft.youtubeapi.notifications.NotificationStorage
 import com.liskovsoft.youtubeapi.service.YouTubeSignInService
+import com.liskovsoft.youtubeapi.videocategory.VideoCategoryService
 
 internal open class WatchNextService {
     private companion object {
@@ -144,9 +144,42 @@ internal open class WatchNextService {
         return MediaItemMetadataImpl(watchNext).channelHandles.takeIf { it.isNotEmpty() }
     }
 
+    /**
+     * The title as the channel wrote it: the cards and the metadata may have it translated. YouTube's /oembed tells it, but refuses a
+     * few videos (HTTP 401): 4 of 337 from 15 searches, 22 of 24 of one channel (2026-12-28). Its answer for an upcoming one has no title.
+     * The player response tells theirs, one more request: e.g. "Inside the IRA's War Against Britain | Full Documentary" (WKartru6lyA).
+     * @return null when there's none. RetrofitHelper#takeFailureReason tells why: /oembed's refusal, or the player's failure after it.
+     * @throws IllegalStateException a connection failed, e.g. timed out (a refused one is null, with the reason)
+     */
     fun getUnlocalizedTitle(videoId: String?): String? {
-        return getUnlocalizedTitleResult(videoId)?.title
+        if (videoId == null) {
+            return null
+        }
+
+        val response = RetrofitHelper.getResponse(mWatchNextApi.getUnlocalizedTitle(WatchNextApiHelper.getUnlocalizedTitleQuery(videoId)))
+
+        response?.body()?.title?.takeIf { it.isNotBlank() }?.let { return it }
+
+        if (response == null || !(response.isSuccessful || isRefused(response.code()))) {
+            return null
+        }
+
+        val refusal = RetrofitHelper.takeFailureReason()
+        val title = VideoCategoryService.getUnlocalizedTitle(videoId)
+
+        if (title == null) {
+            // Why the player's request failed says when to ask again, e.g. HTTP 429. One that answered without a title (e.g. a private
+            // video) has nothing to tell.
+            RetrofitHelper.setFailureReason(RetrofitHelper.takeFailureReason() ?: refusal)
+        }
+
+        return title
     }
+
+    /**
+     * The server's answer about this video. Too many requests isn't: they'd be more with another one.
+     */
+    private fun isRefused(code: Int): Boolean = code in 400..499 && code != 429
 
     /**
      * @property isSignedOut answered without the account, the one with it refused (see getWatchNext)
@@ -219,16 +252,6 @@ internal open class WatchNextService {
         }
 
         val wrapper = mWatchNextApi.getDislikes(videoId)
-
-        return RetrofitHelper.get(wrapper)
-    }
-
-    private fun getUnlocalizedTitleResult(videoId: String?): UnlocalizedTitleResult? {
-        if (videoId == null) {
-            return null
-        }
-
-        val wrapper = mWatchNextApi.getUnlocalizedTitle(WatchNextApiHelper.getUnlocalizedTitleQuery(videoId))
 
         return RetrofitHelper.get(wrapper)
     }

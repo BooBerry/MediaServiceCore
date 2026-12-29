@@ -203,5 +203,10 @@ public interface MediaItemService {
      */
     Observable<String> checkDataApiKeyObserve(String key);
     Observable<DislikeData> getDislikeDataObserve(String videoId);
+    /**
+     * The video's title as its channel wrote it, not translated: one request, two for the few videos YouTube refuses the first of or
+     * gives no title in it (e.g. an upcoming one).<br/>
+     * Fails when it has none (e.g. a private video), with the reason.
+     */
     Observable<String> getUnlocalizedTitleObserve(String videoId);
 }
