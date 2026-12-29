@@ -438,6 +438,36 @@ class AppServiceCoreCached extends AppServiceCore {
     }
 
     @Override
+    public boolean isPlayerLoaded(@Nullable AppClient client) {
+        // Without the lock: as above
+        return restoreExtractor(client) != null && !(mAppInfo != null && isAppInfoExpired());
+    }
+
+    /**
+     * None is loaded in this run, and none is there to load without its preprocess: neither the app info's nor the last one that worked,
+     * which would stand in for it (see getStandIn). E.g. the first run after an install, its warm-up preprocessing the player.
+     */
+    @Override
+    public boolean isPlayerToPreprocess(@Nullable AppClient client) {
+        // Without the lock: as above
+        if (restoreExtractor(client) != null) {
+            return false;
+        }
+
+        boolean isTcl = isTcl(client);
+        AppInfoCached appInfo = mAppInfo;
+        String playerUrl = appInfo != null ? appInfo.getPlayerUrl() : null;
+
+        if (playerUrl != null && isPlayerPreprocessed(isTcl, playerUrl)) {
+            return false;
+        }
+
+        String lastUrl = getLastPlayerUrl(isTcl);
+
+        return lastUrl == null || !isPlayerPreprocessed(isTcl, lastUrl);
+    }
+
+    @Override
     public boolean isPlayerCacheActual() {
         // Without the locks: a load of either player isn't waited for
         return mWebPlayerDataExtractor != null || mTclPlayerDataExtractor != null;

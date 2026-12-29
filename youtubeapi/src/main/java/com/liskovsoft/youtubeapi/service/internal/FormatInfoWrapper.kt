@@ -15,6 +15,7 @@ import com.liskovsoft.googlecommon.common.helpers.ConnectionErrors
 import com.liskovsoft.youtubeapi.app.AppService
 import com.liskovsoft.youtubeapi.app.PoTokenGate
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.isLowRamUnderPressure
+import com.liskovsoft.youtubeapi.app.potokennp2.misc.isInBackground
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.isRefusedInBackground
 import com.liskovsoft.youtubeapi.app.ReloadPlaybackGate
 import com.liskovsoft.youtubeapi.common.helpers.AppClient
@@ -122,6 +123,11 @@ internal object FormatInfoWrapper {
     private val mPoTokenAhead = AtomicBoolean()
     private val mPlayerDataAhead = AtomicBoolean()
     private val mPoTokenRefresh = AtomicBoolean()
+    /**
+     * Till the poToken in use is due its refresh (see timePoTokenRefresh), null for none set yet. Under its lock.
+     */
+    private var mPoTokenTimer: Disposable? = null
+    private val mPoTokenTimerLock = Any()
     private val mPlayerDataRefresh = AtomicBoolean()
     /**
      * The detail of a fetch's lock wait while the player data's refresh holds the lock (see refreshPlayerDataLater)
@@ -191,6 +197,10 @@ internal object FormatInfoWrapper {
      * mostly does within ms, its requests cancelled with it. Then it goes on beside it (see takeLock).
      */
     private const val ABANDONED_WAIT_MS = 1_000L
+    /**
+     * See dropOldFormats
+     */
+    private const val NEW_FORMATS_MS = 60_000L
     /**
      * A wait for the lock looks at its holder again this often: the cancel of a holder's task tells nobody
      */
@@ -1016,7 +1026,7 @@ internal object FormatInfoWrapper {
         getVideoInfoService().checkTranslationLanguages(videoId, fork)
 
         if (PoTokenGate.isPoTokenToMake(client, videoId)) {
-            runAhead(mPoTokenAhead) { fork.run { PoTokenGate.getPoToken(client, videoId) } }
+            runAhead(mPoTokenAhead) { fork.run { PoTokenGate.makePoTokenAhead(client, videoId) } }
         }
 
         if (!AppService.instance().isPlayerDataWarm(client)) {
@@ -1050,8 +1060,10 @@ internal object FormatInfoWrapper {
     private fun refreshPoTokenLater() {
         // Called in the fetch's finally: nothing thrown here may replace its result
         try {
-            if (!isPoTokenRefreshToStart())
+            if (!isPoTokenRefreshToStart()) {
+                timePoTokenRefresh()
                 return
+            }
 
             // The delay ends on a computation thread, which isn't for work that waits
             RxHelper.runAsync({
@@ -1059,6 +1071,24 @@ internal object FormatInfoWrapper {
             }, REFRESH_DELAY_MS)
         } catch (e: Exception) {
             Log.e(TAG, "Can't check the poToken: %s", e.message)
+        }
+    }
+
+    /**
+     * The poToken in use is made again when it's due, whatever the app does then: a fetch and the app coming back only find it due when
+     * they come after that. QK8RZ9BG: it expired during a 100 min video, and the autoplay after it waited 1.7 s for "TV, expired, made";
+     * 632YMN78: in a browse screen left for 2.5 h, 1.6 s of the click. Not with the app in the background, where no WebView is made: it's
+     * found due as the app comes back (see refreshPoTokenIfDue). One timer at a time, set again after each fetch, warm-up and refresh.
+     */
+    private fun timePoTokenRefresh() {
+        val delayMs = PoTokenGate.getPoTokenRefreshDelayMs(getVideoInfoService().nextClient) ?: return
+
+        synchronized(mPoTokenTimerLock) {
+            mPoTokenTimer?.dispose()
+            mPoTokenTimer = RxHelper.runAsync({
+                if (!isInBackground())
+                    refreshPoTokenIfDue()
+            }, maxOf(delayMs, REFRESH_DELAY_MS))
         }
     }
 
@@ -1119,6 +1149,20 @@ internal object FormatInfoWrapper {
     }
 
     /**
+     * Of the video start running (see setStartInProgress), when it began, in the time of SystemClock#elapsedRealtime; -1 for none, or
+     * one that has run for START_HOLD_MAX_MS, its end not told
+     */
+    fun getStartBeganMs(): Long = synchronized(mStartLock) {
+        if (mStartBeganMs >= 0 && SystemClock.elapsedRealtime() - mStartBeganMs < START_HOLD_MAX_MS) mStartBeganMs else -1L
+    }
+
+    /**
+     * See ServiceManager#isPoTokenReady
+     */
+    @JvmStatic
+    fun isPoTokenReady(): Boolean = PoTokenGate.isPoTokenReady(getVideoInfoService().nextClient)
+
+    /**
      * The poToken refresh that fell due (see refreshPoTokenLater) runs now, unless a video start runs (see setStartInProgress): then once
      * it ends, or once it's run for START_HOLD_MAX_MS, its end not told
      */
@@ -1171,6 +1215,13 @@ internal object FormatInfoWrapper {
             Log.e(TAG, "Can't make the poToken again: %s", e.message)
         } finally {
             mPoTokenRefresh.set(false)
+        }
+
+        try {
+            // The new one's, or this one's again after it failed
+            timePoTokenRefresh()
+        } catch (e: Exception) {
+            Log.e(TAG, "Can't time the poToken refresh: %s", e.message)
         }
     }
 
@@ -1320,6 +1371,38 @@ internal object FormatInfoWrapper {
 
         getVideoInfoService().pickClient(videoId, client)
         invalidateCache()
+    }
+
+    /**
+     * See VideoInfoService#onMediaRefused
+     */
+    @JvmStatic
+    fun onMediaRefused(videoId: String, clientName: String, isPlainFile: Boolean) {
+        val client = AppClient.values().firstOrNull { it.name == clientName } ?: return
+
+        getVideoInfoService().onMediaRefused(videoId, client, isPlainFile)
+    }
+
+    /**
+     * The client refused a video, and played none since: what it gave for another one before now may be refused the same, after the start
+     * waited for it. A1Y4TYF9 #12-#17: TV_SAMSUNG's formats fetched ahead, 290 and 370 s old, answered 403 at the first request of two
+     * videos in a row. Fetched again as the video opens, they're as new as can be, and the clients that refused are asked last.
+     */
+    @JvmStatic
+    fun dropOldFormats(clientName: String) {
+        val nowMs = System.currentTimeMillis()
+
+        mCache.drop { (it.getClientInfo() as? AppClient)?.name == clientName && nowMs - it.getCreatedTimeMs() > NEW_FORMATS_MS }
+    }
+
+    /**
+     * See VideoInfoService#refreshWithClient
+     */
+    @JvmStatic
+    fun refreshWithClient(videoId: String, clientName: String) {
+        val client = AppClient.values().firstOrNull { it.name == clientName } ?: return
+
+        getVideoInfoService().refreshWithClient(videoId, client)
     }
 
     @JvmStatic
@@ -1523,7 +1606,11 @@ internal object FormatInfoWrapper {
 
         checkSigned()
 
-        val videoInfo = getVideoInfoService().getVideoInfo(videoId, clickTrackingParams)
+        val videoInfo = try {
+            getVideoInfoService().getVideoInfo(videoId, clickTrackingParams)
+        } finally {
+            PoTokenGate.onFetchEnded()
+        }
 
         val formatInfo = YouTubeMediaItemFormatInfo.from(videoInfo)
 

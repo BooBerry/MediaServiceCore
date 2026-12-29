@@ -5,6 +5,7 @@ import android.content.Context;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
 import com.liskovsoft.youtubeapi.app.models.AppInfo;
@@ -150,6 +151,17 @@ public class AppService {
             return nonce;
         }
 
+        if (isPlayerSkipped(client)) {
+            synchronized (this) {
+                if (mClientPlaybackNonce == null) {
+                    // As a player whose own code for it isn't found (see WebPlayerDataExtractor#createClientPlaybackNonce)
+                    mClientPlaybackNonce = YouTubeHelper.generateCPNParameter2();
+                }
+
+                return mClientPlaybackNonce;
+            }
+        }
+
         // Not under the lock: the TV request held it for the subtitles' web player load (3.5 s on a cold start with a new player). The
         // player's load waits on that player's lock only.
         PlayerDataExtractor playerDataExtractor = mAppServiceCore.getPlayerDataExtractor(client);
@@ -216,6 +228,10 @@ public class AppService {
      * Used in get_video_info
      */
     public String getSignatureTimestamp(@Nullable AppClient client) {
+        if (isPlayerSkipped(client)) {
+            return null;
+        }
+
         PlayerDataExtractor playerDataExtractor = mAppServiceCore.getPlayerDataExtractor(client);
 
         if (playerDataExtractor == null) {
@@ -268,6 +284,22 @@ public class AppService {
      */
     public boolean isPlayerDataWarm(@Nullable AppClient client) {
         return mAppServiceCore.isPlayerDataWarm(client);
+    }
+
+    /**
+     * The client's formats would wait for its player being preprocessed (see VideoInfoService#askReadyClientFirst)
+     */
+    public boolean isPlayerToPreprocess(@Nullable AppClient client) {
+        return mAppServiceCore.isPlayerToPreprocess(client);
+    }
+
+    /**
+     * The client's request goes without the player's timestamp, and with a nonce of our own: its formats need no player script (see
+     * AppClient#isPlayerJsRequired), and none is loaded. KWBGDHPX 12-15 09:23:40: a reload's VISIONOS attempt waited 33.4 s for a new web
+     * player, for its timestamp only.
+     */
+    private boolean isPlayerSkipped(@Nullable AppClient client) {
+        return client != null && !client.isPlayerJsRequired() && !mAppServiceCore.isPlayerLoaded(client);
     }
 
     /**

@@ -1,6 +1,8 @@
 package com.liskovsoft.youtubeapi.app
 
+import android.os.SystemClock
 import com.liskovsoft.googlecommon.common.helpers.ConnectionErrors
+import com.liskovsoft.sharedutils.rx.RxHelper
 import com.liskovsoft.youtubeapi.app.potoken.PoTokenService
 import com.liskovsoft.youtubeapi.app.potokennp2.WebPoTokenProvider
 import com.liskovsoft.youtubeapi.app.potokennp2.TvPoTokenProvider
@@ -14,6 +16,10 @@ import com.liskovsoft.youtubeapi.common.helpers.AppClient
 import com.liskovsoft.youtubeapi.service.internal.FormatInfoWrapper
 import com.liskovsoft.youtubeapi.service.internal.KeptTokens
 import com.liskovsoft.youtubeapi.videoinfo.V2.FetchStages
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -56,10 +62,15 @@ internal object PoTokenGate {
      */
     const val TAKEN_NONE = "none"
     /**
-     * The video's fetch couldn't make one before: it isn't tried again for it
+     * The video's fetch couldn't make one before: it isn't tried again for it for a while (see isTvPotFailedFor). With why, when that's
+     * known: "failed for this video, http_429"
      */
     const val CAUSE_FAILED_FOR_VIDEO = "failed for this video"
     const val CAUSE_ANOTHER_FAILED = "another call's failed"
+    /**
+     * Still being made as the start had waited START_WAIT_MS for it: this client's attempt goes without one (see awaitTvPoToken)
+     */
+    const val CAUSE_STILL_BEING_MADE = "still being made"
     /**
      * BotGuard couldn't reach its servers in the last attempts: the TV token isn't waited for (see TvPoTokenProvider#isCoolingDown)
      */
@@ -91,10 +102,59 @@ internal object PoTokenGate {
     private var mTvPotRejected = false
     /**
      * The video whose fetch the TV poToken couldn't be made for: the fetch doesn't try again (e.g. for the decipher after the request),
-     * the next video's does
+     * the next video's does, and the video's own does after TV_POT_FAILED_MS (see isTvPotFailedFor). Not for a make that failed on its
+     * network, which backs off by itself (see PoTokenBackoff).
      */
     @Volatile
     private var mTvPotFailedVideoId: String? = null
+    /**
+     * When it failed, in the time of SystemClock#elapsedRealtime, -1 for not known
+     */
+    @Volatile
+    private var mTvPotFailedAtMs: Long = -1
+    /**
+     * Why it failed (see describePoTokenFailure), null for not known
+     */
+    @Volatile
+    private var mTvPotFailedCause: String? = null
+    /**
+     * A fetch and the reloads its error fixes start within seconds take the failure. Later it's tried again: Y7WXTSR6 #2 #3, a video
+     * resumed after days, whose make failed as the network came up, was reloaded with "failed for this video" till it was given up.
+     */
+    internal const val TV_POT_FAILED_MS = 60_000L
+    /**
+     * A video start waits this long for a TV poToken being made, then asks for its formats without one: the server serves the TV client
+     * without one at first (EV8S1ENN's 52 fetches and N888ND4C's starts all played so), and the app has the streams fetched again with
+     * it once it's made, when the server asks for one (see electriceel's VideoLoaderController#refreshMissingToken). 22 starts waited
+     * 1-14.5 s, on boxes busy with their own start: QM1N1TZH 14.5 s, 4BHEPKH4 7.9 s, KERE6R1E 7.6 s, PK59ZH6J 2.7-7.3 s, YC5SSART 4.5 s.
+     *
+     * Only one near the video's beginning (see setStartWithoutPoToken): without a token the server gives its first 50 s or so. Resumed
+     * at 0:41, 1:10, 2:35 and 4:02, it was refused at its first segments, and reloaded with a token made anew. Nor a live stream's (see
+     * awaitInFull), stopped after 50 s for another client's.
+     */
+    internal const val START_WAIT_MS = 1_000L
+    private const val WAIT_POLL_MS = 50L
+    /**
+     * Of a fetch's thread, the clients that go without the TV poToken still being made (see awaitTvPoToken): all their attempts send goes
+     * without, whenever the token comes, as an attempt has the same one in all it sends. An answer passed over for the next client's may
+     * be played after all (see VideoInfoService#firstPlayable). Till the fetch ends (see onFetchEnded).
+     */
+    private val mClientsWithout = ThreadLocal<Set<AppClient>>()
+    /**
+     * Of a fetch's thread: it waits for the TV poToken in full (see awaitInFull). Till the fetch ends.
+     */
+    private val mIsAwaitedInFull = ThreadLocal<Boolean>()
+    /**
+     * The video whose start may go without the TV poToken, null for none (see setStartWithoutPoToken)
+     */
+    @Volatile
+    private var mStartWithoutVideoId: String? = null
+    /**
+     * Of resetTvCache: a make that ran as the cache was reset and failed doesn't mark its video (Y7WXTSR6 #3: a fetch 1.0 s in had its
+     * token reset by the error's fix, marked the video 0.3 s later, and the fix's reload then went without one)
+     */
+    @Volatile
+    private var mTvCacheResets = 0
     /**
      * Why there's no TV poToken, when it's for another reason than none being made yet
      */
@@ -186,16 +246,17 @@ internal object PoTokenGate {
      * The living room (TV) client uses its own BotGuard config (request key and challenge from tv_config)
      *
      * @param videoId of the fetch that wants it, null for none (e.g. the warm-up)
+     * @param awaitingClient the client whose attempt waits for it, null for a call that nothing waits for (e.g. ahead of the fetch)
      * @return the token, and how it was got (see the TAKEN_ constants)
      */
-    private fun getTvPoToken(videoId: String?): Pair<String?, String> {
+    private fun getTvPoToken(videoId: String?, awaitingClient: AppClient?): Pair<String?, String> {
         // The TV poToken is a session one (not bound to the video id). Missing when the fetch asked, another call took one meanwhile.
         if (!isTvPotMissing()) {
             return mTvPoToken?.playerRequestPoToken to TAKEN_FROM_ANOTHER
         }
 
-        if (videoId != null && videoId == mTvPotFailedVideoId) {
-            return null to none(CAUSE_FAILED_FOR_VIDEO)
+        if (isTvPotFailedFor(videoId)) {
+            return null to none(mTvPotFailedCause?.let { "$CAUSE_FAILED_FOR_VIDEO, $it" } ?: CAUSE_FAILED_FOR_VIDEO)
         }
 
         // One made in the background since (see TvPoTokenProvider#retryAfterCooldown) is taken all the same
@@ -203,20 +264,153 @@ internal object PoTokenGate {
             return null to backedOff(mTvBackoff)
         }
 
+        return if (videoId != null && awaitingClient != null && canStartWithout())
+            awaitTvPoToken(videoId, awaitingClient)
+        else
+            makeTvPoToken(videoId)
+    }
+
+    /**
+     * Not after the server or the video failed the one before: the formats are fetched again for the new one
+     */
+    private fun canStartWithout(): Boolean = when (getTvPotMakeReason()) {
+        null, MADE_VIDEO_FAILED, MADE_RESET -> false
+        // None is made without it: told at once
+        else -> WebPoTokenProvider.isWebViewSupported()
+    }
+
+    /**
+     * Made on a thread of its own, or by the call that makes one already. The start of a video that may go without one (see
+     * setStartWithoutPoToken) doesn't wait for it past START_WAIT_MS, any other fetch does (e.g. the next video's, fetched ahead: its
+     * streams have the token from the first request).
+     */
+    private fun awaitTvPoToken(videoId: String, client: AppClient): Pair<String?, String> {
+        val fork = FetchStages.fork()
+        val make = FutureTask { fork.run { makeTvPoToken(videoId) } }
+        RxHelper.runAsync(make)
+        val calledMs = SystemClock.elapsedRealtime()
+
+        while (true) {
+            try {
+                return make.get(WAIT_POLL_MS, TimeUnit.MILLISECONDS)
+            } catch (e: TimeoutException) {
+                val startBeganMs = FormatInfoWrapper.getStartBeganMs()
+
+                if (videoId == mStartWithoutVideoId && mIsAwaitedInFull.get() != true
+                    && startBeganMs >= 0 && SystemClock.elapsedRealtime() - maxOf(calledMs, startBeganMs) >= START_WAIT_MS) {
+                    goWithout(client)
+                    return null to none(CAUSE_STILL_BEING_MADE)
+                }
+            } catch (e: InterruptedException) {
+                // The fetch is given up: nobody waits for its token
+                Thread.currentThread().interrupt()
+                goWithout(client)
+                return null to none(CAUSE_STILL_BEING_MADE)
+            } catch (e: ExecutionException) {
+                return null to none(describePoTokenFailure(e.cause ?: e))
+            }
+        }
+    }
+
+    /**
+     * This thread's fetch ended: the next one takes the poToken made meanwhile (see mClientsWithout)
+     */
+    @JvmStatic
+    fun onFetchEnded() {
+        mClientsWithout.remove()
+        mIsAwaitedInFull.remove()
+    }
+
+    /**
+     * See ServiceManager#setStartWithoutPoToken
+     */
+    @JvmStatic
+    fun setStartWithoutPoToken(videoId: String?) {
+        mStartWithoutVideoId = videoId
+    }
+
+    /**
+     * On this fetch's thread, the client's attempt went without the poToken still being made (see awaitTvPoToken), and its answer needs
+     * one after all: asked again, it waits for the token however long that takes
+     *
+     * @return false when it didn't go without one
+     */
+    @JvmStatic
+    fun awaitInFull(client: AppClient): Boolean {
+        if (!isWithout(client)) {
+            return false
+        }
+
+        mClientsWithout.set(mClientsWithout.get().orEmpty() - client)
+        mIsAwaitedInFull.set(true)
+
+        return true
+    }
+
+    private fun goWithout(client: AppClient) {
+        mClientsWithout.set(mClientsWithout.get().orEmpty() + client)
+    }
+
+    /**
+     * On this fetch's thread, the client's attempt goes without the poToken (see awaitTvPoToken)
+     */
+    private fun isWithout(client: AppClient): Boolean = mClientsWithout.get().orEmpty().contains(client)
+
+    /**
+     * The TV poToken is made: the next fetch has it, waiting for nothing
+     */
+    @JvmStatic
+    fun isPoTokenReady(client: AppClient?): Boolean =
+        client != null && client.isTvPotRequired && !mTvPotRejected && TvPoTokenProvider.currentResult() != null
+
+    private fun makeTvPoToken(videoId: String?): Pair<String?, String> {
+        val resetsBefore = mTvCacheResets
         val taken = TvPoTokenProvider.getPoToken()
         val poToken = taken.result
         mTvPoToken = poToken
-        mTvPotFailedVideoId = if (poToken == null) videoId else null
+        keepTvPotFailure(videoId, taken, resetsBefore)
         mTvPotMissingReason = if (poToken == null) MADE_FAILED_BEFORE else null
 
         if (poToken != null) {
             mTvBackoff.onMade()
-        } else {
-            // Another call's that failed (WAITED) backed off already
+        } else if (taken.source != TvPoTokenProvider.Source.WAITED) {
+            // Another call's that failed (WAITED) backs off by that call
             taken.error?.let { onMakeFailed(mTvBackoff, it) }
         }
 
         return poToken?.playerRequestPoToken to describeTaken(taken)
+    }
+
+    /**
+     * The TV poToken couldn't be made for the video's fetch less than TV_POT_FAILED_MS ago
+     */
+    private fun isTvPotFailedFor(videoId: String?): Boolean {
+        val failedAtMs = mTvPotFailedAtMs
+
+        return videoId != null && videoId == mTvPotFailedVideoId
+                && (failedAtMs < 0 || SystemClock.elapsedRealtime() - failedAtMs < TV_POT_FAILED_MS)
+    }
+
+    /**
+     * @param resetsBefore of the time the call began (see mTvCacheResets)
+     */
+    private fun keepTvPotFailure(videoId: String?, taken: TvPoTokenProvider.Taken, resetsBefore: Int) {
+        val isFailed = taken.result == null && taken.error?.let { isNetworkFailure(it) } != true && mTvCacheResets == resetsBefore
+
+        if (!isFailed) {
+            clearTvPotFailure()
+            return
+        }
+
+        mTvPotFailedAtMs = SystemClock.elapsedRealtime()
+        mTvPotFailedCause = taken.cause ?: taken.error?.let { describePoTokenFailure(it) }
+        mTvPotFailedVideoId = videoId
+    }
+
+    private fun clearTvPotFailure() {
+        mTvPotFailedVideoId = null
+        mTvPotFailedAtMs = -1
+        mTvPotFailedCause = null
     }
 
     internal fun describeTaken(taken: TvPoTokenProvider.Taken): String = when (taken.source) {
@@ -285,7 +479,7 @@ internal object PoTokenGate {
      */
     @JvmStatic
     fun getLivingRoomPoTokenId(client: AppClient): String? =
-        if (client.isTvPotRequired && !mTvPotRejected) TvPoTokenProvider.livingRoomPoTokenId else null
+        if (client.isTvPotRequired && !mTvPotRejected && !isWithout(client)) TvPoTokenProvider.livingRoomPoTokenId else null
 
     /**
      * Timed as a stage of the fetch open on this thread (see FetchStages), its detail the client, why the TV one is made, and how it
@@ -293,7 +487,14 @@ internal object PoTokenGate {
      */
     @JvmStatic
     @JvmOverloads
-    fun getPoToken(client: AppClient, videoId: String? = null): String? {
+    fun getPoToken(client: AppClient, videoId: String? = null): String? = getPoToken(client, videoId, true)
+
+    /**
+     * As getPoToken, on a thread nothing waits for: made to its end, however long that takes
+     */
+    fun makePoTokenAhead(client: AppClient, videoId: String?): String? = getPoToken(client, videoId, false)
+
+    private fun getPoToken(client: AppClient, videoId: String?, isAwaited: Boolean): String? {
         releaseOtherProviders(client)
         return when {
             client.isWebPotRequired -> {
@@ -308,6 +509,7 @@ internal object PoTokenGate {
                     FetchStages.mark(STAGE, "${client.name}, $TAKEN_REJECTED")
                     null
                 }
+                isWithout(client) -> null
                 isPoTokenInUse(client, videoId) -> mTvPoToken?.playerRequestPoToken
                 // The request goes without one at once, as it would after waiting for an attempt that fails (EV8S1ENN: 52 of 52 fetches
                 // waited 0.61-20 s for one, and requested without it)
@@ -316,7 +518,7 @@ internal object PoTokenGate {
                     null
                 }
                 else -> timePoToken(FormatInfoWrapper.warmUpDetail(FormatInfoWrapper.WARM_UP_POTOKEN, getTvPotDetail(client))) {
-                    getTvPoToken(videoId)
+                    getTvPoToken(videoId, if (isAwaited) client else null)
                 }
             }
             else -> null
@@ -353,7 +555,7 @@ internal object PoTokenGate {
     @JvmStatic
     fun isPoTokenToMake(client: AppClient, videoId: String?): Boolean {
         return client.isTvPotRequired && !mTvPotRejected && !TvPoTokenProvider.isCoolingDown() && WebPoTokenProvider.isWebViewSupported()
-                && isTvPotMissing() && (videoId == null || videoId != mTvPotFailedVideoId) && !mTvBackoff.isOn()
+                && isTvPotMissing() && !isTvPotFailedFor(videoId) && !mTvBackoff.isOn()
     }
 
     /**
@@ -414,6 +616,13 @@ internal object PoTokenGate {
     }
 
     /**
+     * In how long isPoTokenToRefresh says so for the client's poToken in use, null for none in use
+     */
+    @JvmStatic
+    fun getPoTokenRefreshDelayMs(client: AppClient): Long? =
+        if (client.isTvPotRequired && !mTvPotRejected && mTvPoToken != null) TvPoTokenProvider.getRefreshDelayMs() else null
+
+    /**
      * BotGuard couldn't connect, and the cooldown's time is up: the TV poToken is made in the background, as a refresh is (see
      * TvPoTokenProvider#retryAfterCooldown)
      */
@@ -464,13 +673,19 @@ internal object PoTokenGate {
     fun getVisitorData(client: AppClient): String? {
         return when {
             client.isWebPotRequired -> mWebPoToken?.visitorData
-            client.isTvPotRequired -> if (mTvPotRejected) null else mTvPoToken?.visitorData
+            client.isTvPotRequired -> if (mTvPotRejected || isWithout(client)) null else mTvPoToken?.visitorData
             else -> null
         }
     }
 
     @JvmStatic
     fun isPotSupported() = WebPoTokenProvider.isPotSupported()
+
+    /**
+     * See WebPoTokenProvider#isWebViewSupported
+     */
+    @JvmStatic
+    fun isWebViewSupported() = WebPoTokenProvider.isWebViewSupported()
 
     @JvmStatic
     fun isPotExpired(client: AppClient): Boolean {
@@ -483,10 +698,14 @@ internal object PoTokenGate {
 
     /**
      * After the client's video failed: its poToken may be why, so the next run doesn't take it either
+     *
+     * @return whether the client is worth asking again, with another one. Not without a WebView, where none is made: 089YZ04F #1, TV
+     * was asked again and stopped at the same place 7.5 s later.
      */
     @JvmStatic
     fun resetCache(client: AppClient): Boolean {
         return when {
+            !WebPoTokenProvider.isWebViewSupported() -> false
             client.isWebPotRequired -> resetWebCache()
             client.isTvPotRequired -> !mTvPotRejected && resetTvCache(MADE_VIDEO_FAILED).also { if (it) KeptTokens.clearTvPoToken() }
             else -> false
@@ -522,8 +741,9 @@ internal object PoTokenGate {
         if (currentTimeMs < mTvCacheResetTimeMs)
             return false
 
+        mTvCacheResets++
         mTvPoToken = null
-        mTvPotFailedVideoId = null
+        clearTvPotFailure()
         mTvPotMissingReason = reason
         TvPoTokenProvider.reset()
 

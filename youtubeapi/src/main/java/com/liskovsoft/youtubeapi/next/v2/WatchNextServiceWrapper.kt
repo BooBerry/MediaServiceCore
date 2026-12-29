@@ -77,6 +77,8 @@ internal object WatchNextServiceWrapper: WatchNextService() {
                     YouTubeMediaItem().apply {
                         title = it.title
                         secondTitle = PlaylistItemInfo.getSecondTitle(it, null, nowMs)
+                        // The channel by itself, as on the playlist's own page (see BrowseService2Wrapper.getCachedGroup)
+                        author = PlaylistItemInfo.getAuthor(it, null)
                         cardImageUrl = it.iconUrl
                         this.videoId = it.videoId
                         channelId = it.channelId

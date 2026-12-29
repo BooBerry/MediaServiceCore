@@ -130,6 +130,15 @@ internal class FormatInfoCache {
         mClears++
     }
 
+    /**
+     * The ones kept that the tester tells so of. A fetch that runs keeps what it gets.
+     */
+    @Synchronized
+    fun drop(tester: (MediaItemFormatInfo) -> Boolean) {
+        mCached = mCached?.takeUnless(tester)
+        mPrefetched = mPrefetched?.takeUnless(tester)
+    }
+
     private fun isUsableFor(formatInfo: MediaItemFormatInfo, videoId: String?): Boolean =
         videoId != null && formatInfo.getVideoId() == videoId && formatInfo.isCacheActual()
 
