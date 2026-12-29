@@ -328,6 +328,13 @@ class YouTubeContentService implements ContentService {
     }
 
     @Override
+    public MediaGroup getPlaylist(String playlistId) {
+        checkSigned();
+
+        return getBrowseService2().getPlaylist(playlistId);
+    }
+
+    @Override
     public Observable<MediaGroup> getWatchLaterObserve() {
         return RxHelper.fromCallable(this::getWatchLater);
     }
