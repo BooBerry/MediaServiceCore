@@ -45,6 +45,8 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import kotlin.Lazy;
+import kotlin.LazyKt;
 import retrofit2.Call;
 import retrofit2.Response;
 
@@ -1795,15 +1797,32 @@ public class VideoInfoService extends VideoInfoServiceBase {
     }
 
     private VideoInfoHls getVideoInfoIOSHls(String videoId, String clickTrackingParams) {
-        String videoInfoQuery = VideoInfoApiHelper.getVideoInfoQuery(IOS_CLIENT, videoId, clickTrackingParams);
-        return getVideoInfoHls(IOS_CLIENT, videoInfoQuery);
+        return RetrofitHelper.get(createVideoInfoIOSHlsCall(videoId, clickTrackingParams), IOS_CLIENT.isAuthSupported() && mUseAuth);
     }
 
-    private VideoInfoHls getVideoInfoHls(AppClient client, String videoInfoQuery) {
-        Call<VideoInfoHls> wrapper = mVideoInfoApi.getVideoInfoHls(videoInfoQuery, mAppService.getVisitorData(),
-                client.getUserAgent(), client.getInnerTubeName(), client.getClientVersion());
+    private Call<VideoInfoHls> createVideoInfoIOSHlsCall(String videoId, String clickTrackingParams) {
+        String videoInfoQuery = VideoInfoApiHelper.getVideoInfoQuery(IOS_CLIENT, videoId, clickTrackingParams);
 
-        return RetrofitHelper.get(wrapper, client.isAuthSupported() && mUseAuth);
+        return mVideoInfoApi.getVideoInfoHls(videoInfoQuery, mAppService.getVisitorData(),
+                IOS_CLIENT.getUserAgent(), IOS_CLIENT.getInnerTubeName(), IOS_CLIENT.getClientVersion());
+    }
+
+    /**
+     * The seek previews a response lacks, from the iOS client: asked for once the player wants them (see
+     * YouTubeMediaItemFormatInfo#createStoryboard), on its thread. The start doesn't wait for them (115-207 ms on 5 of 6138 starts in
+     * the diagnostics of 2026-12), nor fails with them. The request is made up now, of the fetch's own session: by the time it's sent,
+     * another video may have its own playback nonce (see AppService#resetClientPlaybackNonce). An answer is kept, one without
+     * previews too, while a request that threw is made again by the next ask.
+     */
+    private Lazy<String> createStoryboardFallback(String videoId, String clickTrackingParams) {
+        Call<VideoInfoHls> call = createVideoInfoIOSHlsCall(videoId, clickTrackingParams);
+
+        return LazyKt.lazy(() -> {
+            // Signed out, as the fixes' requests (see applyFixesIfNeeded). A call is only good for one try.
+            VideoInfoHls videoInfoHls = RetrofitHelper.get(call.clone(), false);
+
+            return videoInfoHls != null ? videoInfoHls.getStoryboardSpec() : null;
+        });
     }
 
     private void applyFixesIfNeeded(VideoInfo result, String videoId, String clickTrackingParams) {
@@ -1816,11 +1835,11 @@ public class VideoInfoService extends VideoInfoServiceBase {
         // The high bitrate formats come in the iOS client's HLS manifest, which the player plays only merged with DASH formats (see the
         // app's VideoLoaderController#processFormatInfo): with SABR formats, which a SABR start plays without it, its request was waited
         // for and unused, 83-606 ms on many starts and 12.2 s once, a web player load in it (RFH1606Q jZ5fuS2R0eE, 4A6ZHHRE, AX3FKJJ1,
-        // X1VT1GQG). The seek previews a response lacks are still got from it.
+        // X1VT1GQG). The seek previews a response lacks come with them, or later (see createStoryboardFallback).
         boolean isFormatsFix = shouldObtainExtendedFormats(result) && !result.isSabrFormats();
         boolean isStoryboardFix = result.isStoryboardBroken();
 
-        if (isFormatsFix || isStoryboardFix) {
+        if (isFormatsFix) {
             Log.d(TAG, "Enable high bitrate formats...");
 
             // No fix asked for a fetch another one went on beside (see writeUnlessSuperseded)
@@ -1828,15 +1847,18 @@ public class VideoInfoService extends VideoInfoServiceBase {
                 return;
             }
 
-            // What it's for: the high bitrate formats, the seek previews the response lacks, or both
-            String reason = isFormatsFix && isStoryboardFix ? "formats, storyboard" : isFormatsFix ? "formats" : "storyboard";
+            // What it's for: the high bitrate formats, and the seek previews the response lacks
+            String reason = isStoryboardFix ? "formats, storyboard" : "formats";
             VideoInfoHls videoInfoHls = FetchStages.time("HLS fix", reason, () -> getVideoInfoIOSHls(videoId, clickTrackingParams));
-            if (videoInfoHls != null && isFormatsFix) {
+            if (videoInfoHls != null) {
                 result.setHlsManifestUrl(videoInfoHls.getHlsManifestUrl());
+
+                if (isStoryboardFix) {
+                    result.setStoryboardSpec(videoInfoHls.getStoryboardSpec());
+                }
             }
-            if (videoInfoHls != null && result.isStoryboardBroken()) {
-                result.setStoryboardSpec(videoInfoHls.getStoryboardSpec());
-            }
+        } else if (isStoryboardFix) {
+            result.setStoryboardFallback(createStoryboardFallback(videoId, clickTrackingParams));
         }
 
         applyTranslationLanguagesFix(result, videoId);
