@@ -1,38 +1,32 @@
 package com.liskovsoft.youtubeapi.common.models.impl.mediaitem
 
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
 import com.liskovsoft.sharedutils.helpers.Helpers
 import com.liskovsoft.youtubeapi.browse.v2.gen.*
 import com.liskovsoft.youtubeapi.common.models.gen.*
 import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper
+import com.liskovsoft.mediaserviceinterfaces.data.FeedbackEndpoint
+import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.youtubeapi.next.v2.gen.*
+import com.liskovsoft.youtubeapi.panel.PanelService
 import com.liskovsoft.youtubeapi.notifications.gen.*
 
-private const val MEMBERS_BADGE_COLOR = 0xFF2BA640.toInt() // YouTube sponsor green
-
-/** Colors the members-first / members-only label so it stands out on the card's subtitle line. */
-private fun colorizeMembers(label: String): CharSequence =
-    SpannableString(label).apply {
-        setSpan(ForegroundColorSpan(MEMBERS_BADGE_COLOR), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-    }
-
-internal class WrapperMediaItem(private val itemWrapper: ItemWrapper): BaseMediaItem() {
+/**
+ * @param itemWrapper as it came (e.g. to be kept between the runs, see BaseMediaGroup.getKeptItemWrappers)
+ */
+internal open class WrapperMediaItem(internal val itemWrapper: ItemWrapper): BaseMediaItem() {
     override val typeItem by lazy { itemWrapper.getType() }
     override val videoIdItem by lazy { itemWrapper.getVideoId() }
     override val titleItem by lazy { itemWrapper.getTitle() }
     override val secondTitleItem by lazy {
-        // Appended (in green) to the end of the subtitle line so members-first/only cards are recognizable
-        val membersLabel = itemWrapper.getMembersBadgeText()?.let { colorizeMembers(it) }
         val videoInfo = arrayOf(userName, viewCountText, publishedTime, upcomingEventText)
         val hasVideoInfo = !Helpers.allNulls(*videoInfo)
         if (hasVideoInfo) {
-            YouTubeHelper.createInfo(*videoInfo, membersLabel)
+            YouTubeHelper.createInfo(*videoInfo)
         } else {
-            YouTubeHelper.createInfo(subTitle, membersLabel)
+            YouTubeHelper.createInfo(subTitle)
         }
     }
+    override val secondTitleChannelItem by lazy { userName ?: itemWrapper.getLinesChannel() }
     override val subTitle by lazy { itemWrapper.getSubTitle() } // quality tag (e.g. 4K, LIVE) or full second title
     override val userName by lazy { itemWrapper.getUserName() }
     override val publishedTime by lazy { itemWrapper.getPublishedTime() }
@@ -46,18 +40,45 @@ internal class WrapperMediaItem(private val itemWrapper: ItemWrapper): BaseMedia
     override val badgeTextItem by lazy { itemWrapper.getBadgeText() }
     override val lengthText by lazy { itemWrapper.getLengthText() }
     override val channelIdItem by lazy { itemWrapper.getChannelId() }
+    override val channelHandleItem by lazy { itemWrapper.getChannelHandle() }
     override val playlistParamsItem by lazy { itemWrapper.getChannelParams() }
     override val isLiveItem by lazy { itemWrapper.isLive() }
     override val isUpcomingItem by lazy { itemWrapper.isUpcoming() }
     override val isShortsItem by lazy { itemWrapper.isShorts() }
+    override val hasPortraitThumbnailItem by lazy { itemWrapper.getThumbnails()?.isPortrait() }
+    override val isDateMissingItem by lazy { itemWrapper.isDateMissing() }
     override val isMovieItem by lazy { itemWrapper.isMovie() }
+    override val isShowItem by lazy { itemWrapper.isShow() }
+    override val membersLabelItem by lazy { itemWrapper.getMembersLabel() }
+    override val channelTabItem by lazy { itemWrapper.getChannelTab() }
     override val feedbackTokenItem by lazy { itemWrapper.getFeedbackToken() }
     override val feedbackTokenItem2 by lazy { itemWrapper.getFeedbackToken2() }
+    override val feedbackEndpointItem by lazy { itemWrapper.getFeedbackEndpoint()?.let {
+            // Ignore endpoint on channels. It mainly contains only channel id (useless)
+            if (videoId == null)
+                return@let null
+
+            val (tag, params) = it
+            object : FeedbackEndpoint {
+                override fun getPanelId(): String = tag
+                override fun getParams(): String = params
+            }
+        }
+    }
     override val percentWatchedItem by lazy { itemWrapper.getPercentWatched() }
     override val startTimeSecondsItem by lazy { itemWrapper.getStartTimeSeconds() }
     override val searchQueryItem by lazy { itemWrapper.getQuery() }
+    override val clickTrackingParamsItem by lazy { itemWrapper.getClickTrackingParams() }
     //override val playlistParamsItem by lazy { itemWrapper.getParams() }
     val descriptionText by lazy { itemWrapper.getDescriptionText() }
+}
+
+/**
+ * A video whose tile has no feedback of its own (e.g. of Kids): the one of its Home context menu ("Not interested"), which
+ * YouTube gives for any video (see PanelService.getHomeFeedbackEndpoint). Not a playlist: its video id is the first video's.
+ */
+internal class HomeFeedbackMediaItem(itemWrapper: ItemWrapper): WrapperMediaItem(itemWrapper) {
+    override val feedbackEndpointItem by lazy { videoId?.takeIf { type == MediaItem.TYPE_VIDEO }?.let { PanelService.getHomeFeedbackEndpoint(it) } }
 }
 
 internal class NextMediaItem(private val nextVideoItem: NextVideoItem): BaseMediaItem() {
@@ -65,6 +86,7 @@ internal class NextMediaItem(private val nextVideoItem: NextVideoItem): BaseMedi
     override val channelIdItem: String? = null
     override val titleItem by lazy { nextVideoItem.getTitle() }
     override val secondTitleItem by lazy { YouTubeHelper.createInfo(nextVideoItem.getAuthor()) }
+    override val secondTitleChannelItem by lazy { nextVideoItem.getAuthor() }
     override val cardThumbImageUrl by lazy { nextVideoItem.getThumbnails()?.getOptimalResThumbnailUrl() }
     override val backgroundThumbImageUrl by lazy { nextVideoItem.getThumbnails()?.getHighResThumbnailUrl() }
     override val playlistIdItem by lazy { nextVideoItem.getPlaylistId() }
@@ -89,10 +111,19 @@ internal class GuideMediaItem(private val guideItem: GuideItem): BaseMediaItem()
     override val hasUploadsItem = true
 }
 
-internal class TabMediaItem(private val tabItem: TabRenderer, private val groupType: Int): BaseMediaItem() {
+/**
+ * @param withChannelId with the id of the channel the tab filters the Subscriptions by. Not for the Channels section: its cards open
+ * the tab (the reload page key), and a channel id would make them channels.
+ */
+internal class TabMediaItem(private val tabItem: TabRenderer, private val groupType: Int, private val withChannelId: Boolean = false): BaseMediaItem() {
     override val titleItem by lazy { tabItem.getTitle() }
     override val reloadPageKeyItem by lazy { tabItem.getReloadToken() }
     //override val channelIdItem by lazy { tabItem.getBrowseId() }
+    override val channelIdItem by lazy { if (withChannelId) tabItem.getSubscribedChannelId() else null }
+    /**
+     * The channel of the tab, also when the card has no channel id: its shorts are read by it (see BrowseService2.getChannelShortsAsGrid)
+     */
+    val subscribedChannelId: String? by lazy { tabItem.getSubscribedChannelId() }
     //override val playlistParamsItem by lazy { tabItem.getBrowseParams() }
     override val cardThumbImageUrl by lazy { tabItem.getThumbnails()?.getOptimalResThumbnailUrl() }
     override val backgroundThumbImageUrl by lazy { tabItem.getThumbnails()?.getHighResThumbnailUrl() }
@@ -120,5 +151,6 @@ internal class NotificationMediaItem(private val item: NotificationItem): BaseMe
     override val backgroundThumbImageUrl by lazy { item.getThumbnails()?.getHighResThumbnailUrl() }
     override val titleItem by lazy { item.getTitle() }
     override val secondTitleItem by lazy { YouTubeHelper.createInfo(item.getUserName(), item.getPublishedTime()) }
+    override val secondTitleChannelItem by lazy { item.getUserName() }
     val hideNotificationToken: String? by lazy { item.getNotificationToken() }
 }

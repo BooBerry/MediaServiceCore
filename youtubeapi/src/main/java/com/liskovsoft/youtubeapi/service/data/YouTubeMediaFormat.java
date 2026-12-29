@@ -17,10 +17,13 @@ public class YouTubeMediaFormat implements MediaFormat {
     private String mMimeType;
     private String mITag;
     private boolean mIsDrc;
+    private boolean mIsVb;
+    private boolean mIsSr;
     private String mClen;
     private String mBitrate;
     private String mProjectionType;
     private String mXtags;
+    private String mAudioTrackId;
     private int mWidth;
     private int mHeight;
     private String mInit;
@@ -40,6 +43,8 @@ public class YouTubeMediaFormat implements MediaFormat {
     private int mTargetDurationSec;
     private int mMaxDvrDurationSec;
     private int mApproxDurationMs;
+    private String mCaptionName;
+    private String mCaptionVssId;
 
     public static MediaFormat from(AdaptiveVideoFormat format) {
         YouTubeMediaFormat mediaFormat = createBaseFormat(format);
@@ -75,6 +80,7 @@ public class YouTubeMediaFormat implements MediaFormat {
         String iTag = format.getITag() == 0 ? "" : String.valueOf(format.getITag());
         mediaFormat.mITag = iTag;
         mediaFormat.mIsDrc = format.isDrc();
+        mediaFormat.mIsVb = format.isVb();
         mediaFormat.mClen = format.getContentLength();
         String bitrate = format.getBitrate() == 0 ? "" : String.valueOf(format.getBitrate());
         mediaFormat.mBitrate = bitrate;
@@ -90,11 +96,16 @@ public class YouTubeMediaFormat implements MediaFormat {
         mediaFormat.mSegmentUrlList = format.getSegmentUrlList();
         mediaFormat.mGlobalSegmentList = format.getGlobalSegmentList();
         mediaFormat.mLanguage = format.getLanguage();
+        mediaFormat.mXtags = format.getXtags();
+        mediaFormat.mIsSr = format.isSr();
+        mediaFormat.mAudioTrackId = format.getAudioTrackId();
         mediaFormat.mTargetDurationSec = format.getTargetDurationSec();
         mediaFormat.mLmt = format.getLastModified();
         mediaFormat.mQualityLabel = format.getQualityLabel();
         mediaFormat.mMaxDvrDurationSec = format.getMaxDvrDurationSec();
         mediaFormat.mApproxDurationMs = Helpers.parseInt(format.getApproxDurationMs());
+        mediaFormat.mCaptionName = format.getCaptionName();
+        mediaFormat.mCaptionVssId = format.getCaptionVssId();
 
         return mediaFormat;
     }
@@ -132,6 +143,16 @@ public class YouTubeMediaFormat implements MediaFormat {
     }
 
     @Override
+    public boolean isVb() {
+        return mIsVb;
+    }
+
+    @Override
+    public boolean isSr() {
+        return mIsSr;
+    }
+
+    @Override
     public String getClen() {
         return mClen;
     }
@@ -157,6 +178,11 @@ public class YouTubeMediaFormat implements MediaFormat {
     @Override
     public String getXtags() {
         return mXtags;
+    }
+
+    @Override
+    public String getAudioTrackId() {
+        return mAudioTrackId;
     }
 
     @Override
@@ -298,6 +324,16 @@ public class YouTubeMediaFormat implements MediaFormat {
     @Override
     public int getApproxDurationMs() {
         return mApproxDurationMs;
+    }
+
+    @Override
+    public String getCaptionName() {
+        return mCaptionName;
+    }
+
+    @Override
+    public String getCaptionVssId() {
+        return mCaptionVssId;
     }
 
     public String getIndexRange() {

@@ -2,9 +2,12 @@ package com.liskovsoft.youtubeapi.videoinfo.models.formats;
 
 import androidx.annotation.NonNull;
 
+import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.googlecommon.common.converters.jsonpath.JsonPath;
 import com.liskovsoft.youtubeapi.formatbuilders.utils.ITagUtils;
+import com.liskovsoft.youtubeapi.formatbuilders.utils.XTags;
+import com.liskovsoft.youtubeapi.videoinfo.models.CaptionTrack;
 import com.liskovsoft.youtubeapi.videoinfo.models.VideoUrlHolder;
 
 import java.util.List;
@@ -47,7 +50,20 @@ public class VideoFormat {
     private int mAverageBitrate;
     @JsonPath("$.projectionType")
     private String mProjectionType;
+    @JsonPath("$.xtags")
     private String mXtags;
+    /**
+     * Of a protected format (e.g. a film of YouTube Movies): the first DRM system it can be licensed for, e.g. FAIRPLAY, WIDEVINE. Null
+     * for a clear one (see VideoInfo#isProtected).
+     */
+    @JsonPath("$.drmFamilies[0]")
+    private String mDrmFamily;
+    @JsonPath("$.audioTrack.id")
+    private String mAudioTrackId;
+    @JsonPath("$.audioTrack.audioIsDefault")
+    private boolean mIsDefaultAudio;
+    @JsonPath("$.audioTrack.isAutoDubbed")
+    private boolean mIsAutoDubbed;
     @JsonPath("$.width")
     private int mWidth = -1;
     @JsonPath("$.height")
@@ -83,6 +99,15 @@ public class VideoFormat {
     private int mMaxDvrDurationSec;
     @JsonPath("$.isDrc")
     private boolean mIsDrc;
+    @JsonPath("$.isVb")
+    private boolean mIsVb;
+    // A live stream's caption formats (text/mp4) name the caption track they carry
+    @JsonPath("$.captionTrack.displayName")
+    private String mCaptionName;
+    @JsonPath("$.captionTrack.vssId")
+    private String mCaptionVssId;
+    @JsonPath("$.captionTrack.kind")
+    private String mCaptionKind;
     private VideoUrlHolder mUrlHolder;
 
     public String getUrl() {
@@ -111,6 +136,17 @@ public class VideoFormat {
 
     public boolean isDrc() {
         return mIsDrc;
+    }
+
+    public boolean isVb() {
+        return mIsVb;
+    }
+
+    /**
+     * Upscaled by YouTube's servers from a lower resolution (see XTags)
+     */
+    public boolean isSr() {
+        return XTags.isSr(mXtags, getUrlHolder().getXtags());
     }
 
     public String getContentLength() {
@@ -143,6 +179,14 @@ public class VideoFormat {
 
     public void setXtags(String xtags) {
         mXtags = xtags;
+    }
+
+    public String getAudioTrackId() {
+        return mAudioTrackId;
+    }
+
+    public boolean isAutoDubbed() {
+        return mIsAutoDubbed;
     }
 
     public int getWidth() {
@@ -257,7 +301,24 @@ public class VideoFormat {
     }
 
     public String getLanguage() {
-        return mLanguage != null ? mLanguage : getUrlHolder().getLanguage();
+        if (mLanguage != null) {
+            return mLanguage;
+        }
+
+        String urlHolderLang = getUrlHolder().getLanguage();
+
+        return urlHolderLang != null ? urlHolderLang : YouTubeHelper.getSabrLanguage(mAudioTrackId, mIsAutoDubbed, mIsDefaultAudio);
+    }
+
+    /**
+     * Named as a video's subtitles are (see CaptionTrack#getName): auto-generated ones end with the translate marker
+     */
+    public String getCaptionName() {
+        return CaptionTrack.toName(mCaptionName, mCaptionKind);
+    }
+
+    public String getCaptionVssId() {
+        return mCaptionVssId;
     }
 
     public String getApproxDurationMs() {
@@ -302,9 +363,23 @@ public class VideoFormat {
     }
 
     /**
-     * TODO: to be removed. Temp SABR fix
+     * Its URL was refused (see FormatUrlRefusedException): the format is the SABR URL's, as when the answer has no URLs (see isBroken)
      */
+    public void clearUrl() {
+        mUrl = null;
+        mCipher = null;
+        mSignatureCipher = null;
+        getUrlHolder().clear();
+    }
+
     public boolean isBroken() {
         return Helpers.allNulls(mUrl, mCipher, mSignatureCipher);
+    }
+
+    /**
+     * The format is protected: it can't be played without a license (see #mDrmFamily)
+     */
+    public boolean isProtected() {
+        return mDrmFamily != null;
     }
 }

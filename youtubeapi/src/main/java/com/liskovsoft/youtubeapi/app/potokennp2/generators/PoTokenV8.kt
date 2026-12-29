@@ -1,8 +1,6 @@
 package com.liskovsoft.youtubeapi.app.potokennp2.generators
 
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
 import androidx.annotation.MainThread
 import com.liskovsoft.sharedutils.mylogger.Log
 import com.liskovsoft.sharedutils.okhttp.OkHttpManager
@@ -29,14 +27,16 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
+/**
+ * TODO: remove me later. It's impossible to build full fledged browser-like environment using the V8 engine
+ */
 internal class PoTokenV8 private constructor(
     context: Context,
     private var onInitDone: () -> Unit
 ) : PoTokenGenerator {
     private val v8Wrapper: V8Wrapper = V8Wrapper()
     private val poTokenEmitters = mutableListOf<Pair<String, (String) -> Unit>>()
-    private var expirationMs: Long = -1
-    var initError: Throwable? = null
+    private var initError: Throwable? = null
     private val v8NpmLibFilenames =
         listOf(
             "${potLibPrefix}v8/polyfill.js",
@@ -44,6 +44,8 @@ internal class PoTokenV8 private constructor(
             "${potLibPrefix}v8/bootstrap.js",
             "${potLibPrefix}v8/po_token.js"
         )
+    override var expirationMs: Long = -1
+        private set
 
     //region Initialization
     init {
@@ -198,7 +200,6 @@ internal class PoTokenV8 private constructor(
 
         // MOD: backport Instant.now().plusSeconds
         // leave 10 minutes of margin just to be sure
-        //expirationInstant = Instant.now().plusSeconds(expirationTimeInSeconds - 600)
         expirationMs = System.currentTimeMillis() + ((expirationTimeInSeconds - 600) * 1_000)
 
         v8Wrapper.executeVoidScript(
@@ -264,12 +265,6 @@ internal class PoTokenV8 private constructor(
 
         Log.d(TAG, "Generated poToken: identifier=$identifier poToken=$poToken")
         popPoTokenEmitter(identifier)?.invoke(poToken)
-    }
-
-    override fun isExpired(): Boolean {
-        // MOD: java.time backport
-        //return Instant.now().isAfter(expirationInstant)
-        return System.currentTimeMillis() > expirationMs
     }
 
     //endregion
@@ -341,17 +336,17 @@ internal class PoTokenV8 private constructor(
             null
         )
 
-        val httpCode = response.code()
+        val httpCode = response.code
 
         if (httpCode != 200) {
             onInitializationErrorCloseAndCancel(PoTokenException("Invalid response code: $httpCode"))
         }
 
-        if (response.body() == null) {
+        if (response.body == null) {
             onInitializationErrorCloseAndCancel(PoTokenException("Response body is empty. Response code: $httpCode"))
         }
 
-        return response.body()?.string()
+        return response.body?.string()
     }
 
     /**
@@ -409,18 +404,6 @@ internal class PoTokenV8 private constructor(
             potWv.initError?.let { throw it }
 
             return potWv
-        }
-
-        /**
-         * Runs [runnable] on the main thread using `Handler(Looper.getMainLooper()).post()`, and
-         * if the `post` fails emits an error on [emitterIfPostFails].
-         */
-        private fun runOnMainThread(
-            runnable: Runnable
-        ) {
-            if (!Handler(Looper.getMainLooper()).post(runnable)) {
-                throw PoTokenException("Could not run on main thread")
-            }
         }
     }
 }

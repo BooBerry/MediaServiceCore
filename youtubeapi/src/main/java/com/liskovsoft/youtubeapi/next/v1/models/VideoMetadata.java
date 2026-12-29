@@ -32,8 +32,6 @@ public class VideoMetadata {
     private String mViewCount2;
     @JsonPath({"$.likesCount.simpleText", "$.likesCount.runs[0].text"})
     private String mLikesCount;
-    @JsonPath({"$.dislikesCount.simpleText", "$.dislikesCount.runs[0].text"})
-    private String mDislikesCount;
     @JsonPath({"$.description.simpleText", "$.description.runs[0].text"})
     private String mDescription;
     @JsonPath({"$.publishedTimeText.simpleText", "$.publishedTimeText.runs[0].text"})
@@ -80,10 +78,6 @@ public class VideoMetadata {
 
     public String getLikesCount() {
         return mLikesCount;
-    }
-
-    public String getDislikesCount() {
-        return mDislikesCount;
     }
 
     public String getDescription() {

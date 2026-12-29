@@ -9,9 +9,12 @@ import com.liskovsoft.googlecommon.common.models.auth.UserCode;
 import com.liskovsoft.googlecommon.common.models.auth.info.AccountInt;
 import com.liskovsoft.googlecommon.common.models.auth.info.AccountsList;
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
+import com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper;
 import retrofit2.Call;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public class AuthService {
     private static final String TAG = AuthService.class.getSimpleName();
@@ -79,6 +82,71 @@ public class AuthService {
     public AccessToken updateAccessTokenRaw(String rawJsonAuthData) {
         Call<AccessToken> wrapper = mAuthApi.updateAccessToken(rawJsonAuthData);
         return RetrofitHelper.get(wrapper);
+    }
+
+    /**
+     * The user code of a sign-in to the YouTube VR app (see AuthApiHelper#VR_CLIENT_ID), to enter on its verification URL, Google's
+     * device page (www.google.com/device)
+     * @throws IllegalStateException without one, why with the host, e.g. "HTTP 429 (www.youtube.com)"
+     */
+    public UserCode getVrUserCode() {
+        UserCode userCode = RetrofitHelper.getWithErrors(mAuthApi.getUserCode(AuthApiHelper.getVrUserCodeQuery()));
+
+        if (userCode == null || userCode.getDeviceCode() == null) {
+            throw new IllegalStateException(RetrofitHelper.takeNoAnswerReason());
+        }
+
+        return userCode;
+    }
+
+    /**
+     * The VR app's sign-in's tokens (see getVrUserCode), once the code was entered. Polled as often as its answer says, till it expires.
+     * @throws IllegalStateException when the code expired unentered
+     */
+    public AccessToken getVrAccessTokenWait(UserCode userCode) throws InterruptedException {
+        long intervalMs = Math.max(REFRESH_TOKEN_ATTEMPT_INTERVAL_MS, userCode.getInterval() * 1_000L);
+        // Its codes last 30 min (2026-12-18), the TV one's attempts 10
+        long expiresInMs = userCode.getExpiresIn() > 0 ? userCode.getExpiresIn() * 1_000L : REFRESH_TOKEN_ATTEMPTS * REFRESH_TOKEN_ATTEMPT_INTERVAL_MS;
+
+        for (long waitedMs = 0; waitedMs < expiresInMs; waitedMs += intervalMs) {
+            Thread.sleep(intervalMs);
+
+            AccessToken token = RetrofitHelper.get(mAuthApi.getAccessToken(AuthApiHelper.getRefreshTokenQuery(userCode.getDeviceCode(),
+                    AuthApiHelper.VR_CLIENT_ID, AuthApiHelper.VR_CLIENT_SECRET)));
+
+            if (token != null && token.getRefreshToken() != null) {
+                return token;
+            }
+        }
+
+        throw new IllegalStateException("VR sign-in code expired unentered");
+    }
+
+    /**
+     * Of the VR app's sign-in (see getVrUserCode)
+     * @throws IllegalStateException when refused, e.g. "AuthError: invalid_grant (www.youtube.com)" for a sign-in taken back
+     */
+    public AccessToken updateVrAccessToken(String refreshToken) {
+        return RetrofitHelper.getWithErrors(mAuthApi.updateAccessToken(AuthApiHelper.getAccessTokenQuery(refreshToken,
+                AuthApiHelper.VR_CLIENT_ID, AuthApiHelper.VR_CLIENT_SECRET)));
+    }
+
+    /**
+     * The accounts of the sign-in whose authorization header this is, e.g. a VR one's (see getVrUserCode): the selected account's
+     * header isn't used
+     * @throws IllegalStateException without them, why with the host
+     */
+    public List<AccountInt> getAccounts(String authorization) throws Exception {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Authorization", authorization);
+
+        List<AccountInt> accounts = RetrofitOkHttpHelper.callWithAuthHeaders(headers, () -> getAccounts());
+
+        if (accounts == null) {
+            throw new IllegalStateException(RetrofitHelper.takeNoAnswerReason());
+        }
+
+        return accounts;
     }
 
     public AccessToken getAccessTokenWait(String deviceCode) throws InterruptedException {

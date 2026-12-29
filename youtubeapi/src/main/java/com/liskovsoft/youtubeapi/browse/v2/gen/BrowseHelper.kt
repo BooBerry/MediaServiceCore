@@ -1,5 +1,7 @@
 package com.liskovsoft.youtubeapi.browse.v2.gen
 
+import android.net.Uri
+import android.util.Base64
 import com.liskovsoft.sharedutils.helpers.Helpers
 import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper
 import com.liskovsoft.youtubeapi.common.models.gen.CommandExecutorCommand
@@ -8,8 +10,11 @@ import com.liskovsoft.youtubeapi.common.models.gen.ShowSheetCommand
 import com.liskovsoft.youtubeapi.common.models.gen.ThumbnailItem
 import com.liskovsoft.youtubeapi.common.models.gen.getBrowseId
 import com.liskovsoft.youtubeapi.common.models.gen.getContinuationToken
+import com.liskovsoft.youtubeapi.common.models.gen.getFeedbackToken
 import com.liskovsoft.youtubeapi.common.models.gen.getParams
 import com.liskovsoft.youtubeapi.common.models.gen.getFeedbackTokens
+import com.liskovsoft.youtubeapi.common.models.gen.getHighResThumbnailUrl
+import com.liskovsoft.youtubeapi.common.models.gen.getItems
 import com.liskovsoft.youtubeapi.common.models.gen.getSubtitle
 import com.liskovsoft.youtubeapi.common.models.gen.getSuggestToken
 import com.liskovsoft.youtubeapi.common.models.gen.getText
@@ -67,6 +72,16 @@ internal fun TabRenderer.getTitle(): String? = title
 internal fun TabRenderer.getBrowseId(): String? = endpoint?.getBrowseId()
 internal fun TabRenderer.getReloadToken(): String? = content?.tvSurfaceContentRenderer?.continuation?.getContinuationToken()
 internal fun TabRenderer.getParams(): String? = endpoint?.getParams()
+/**
+ * A channel in the TV list of subscriptions opens the subscriptions (FEsubscriptions) filtered by its params:
+ * a protobuf in URL-encoded base64 that holds the channel id
+ */
+internal fun TabRenderer.getSubscribedChannelId(): String? = getParams()?.let { extractChannelId(it) }
+/**
+ * The "A-Z" divider of the TV list of subscriptions: the channels before it are the most relevant ones, the ones after it all of them
+ * by name. Neither a channel nor All subscriptions, it opens nothing.
+ */
+internal fun TabRenderer.isChannelListDivider(): Boolean = thumbnail == null && endpoint == null
 internal fun TabRenderer.getThumbnails(): ThumbnailItem? = thumbnail
 internal fun TabRenderer.hasNewContent(): Boolean = presentationStyle?.style == TAB_STYLE_NEW_CONTENT
 internal fun TabRenderer.getNestedShelves(): List<ShelfListWrapper?>? = getListRenderer()?.getNestedShelves()
@@ -147,16 +162,17 @@ private const val CHIP_TYPE_DROP_DOWN = "CHIP_VIEW_MODEL_DISPLAY_TYPE_DROP_DOWN"
 private const val CHIP_TYPE_UNSPECIFIED = "CHIP_VIEW_MODEL_DISPLAY_TYPE_UNSPECIFIED"
 
 internal fun ChipBarViewModel.getChips(): List<ChipItemWrapper?>? = chips?.let {
-    it.firstOrNull()?.chipViewModel?.tapCommand?.innertubeCommand?.showSheetCommand?.getItems()
+    it.firstOrNull()?.chipViewModel?.tapCommand?.innertubeCommand?.getItems()
 } ?: chips
 
 internal fun ChipViewModel.getTitle() = text
-internal fun ChipViewModel.getContinuationToken() = tapCommand?.innertubeCommand?.continuationCommand?.token
+internal fun ChipViewModel.getContinuationToken() = tapCommand?.innertubeCommand?.getContinuationToken()
 
 /////
 
 internal fun ListItemViewModel.getTitle() = title?.getText()
 internal fun ListItemViewModel.getContinuationToken() = rendererContext?.getContinuationToken()
+internal fun ListItemViewModel.getFeedbackToken() = rendererContext?.getFeedbackToken()
 
 /////
 
@@ -169,6 +185,7 @@ internal fun ChipItemWrapper.getTitle() = chipCloudChipRenderer?.getTitle() ?: c
 internal fun ChipItemWrapper.getContinuationToken() = chipCloudChipRenderer?.getContinuationToken()
     ?: chipViewModel?.getContinuationToken()
     ?: listItemViewModel?.getContinuationToken()
+internal fun ChipItemWrapper.getFeedbackToken() = listItemViewModel?.getFeedbackToken()
 
 /////
 
@@ -195,6 +212,19 @@ internal fun GuideResult.getRecommended(): List<GuideItem?>? = items?.mapNotNull
 internal fun GuideResult.getSuggestToken(): String? = responseContext?.getSuggestToken()
 private fun GuideResult.getSubsRoot() = items?.firstNotNullOfOrNull { it?.guideSubscriptionsSectionRenderer }
 
+/**
+ * The channels the account is a member of: of the TV app's left nav (the TV guide), the entries that open a channel.
+ * Neither the subscribed channels nor the ones watched are there: an account subscribed to a channel whose video it just watched has
+ * none, a member of it has it (2026.11.23_guide_member.json). The TV app has no memberships page (SPmanage_red comes back empty), and
+ * the web one doesn't take the TV sign-in. Not the web guide, whose subscriptions are a section of their own.
+ */
+internal fun GuideResult.getMembershipChannelIds(): List<String> = items.orEmpty()
+    .flatMap { it?.guideSectionRenderer?.items.orEmpty() }
+    .mapNotNull { it?.guideEntryRenderer?.getBrowseId()?.takeIf { id -> id.startsWith(CHANNEL_ID_PREFIX) } }
+    .distinct()
+
+private const val CHANNEL_ID_PREFIX = "UC"
+
 internal fun GuideItem.getBrowseId() = navigationEndpoint?.getBrowseId()
 internal fun GuideItem.getParams() = navigationEndpoint?.getParams()
 internal fun GuideItem.getThumbnails() = thumbnail
@@ -211,14 +241,23 @@ internal fun AnchoredSectionRenderer.getTitle(): String? = title
 internal fun AnchoredSectionRenderer.getBrowseId(): String? = navigationEndpoint?.getBrowseId()
 internal fun AnchoredSectionRenderer.getParams(): String? = navigationEndpoint?.getParams()
 
+/**
+ * The Recommended section of Kids, the videos picked for the account, by its browse params ({66: {1: 1}}). The others are
+ * Shows (2), Music (3), Learning (4), Explore (5) and Gaming (7), the same for everyone.
+ */
+internal fun AnchoredSectionRenderer.isRecommended(): Boolean = getParams()?.let { Uri.decode(it) } == KIDS_RECOMMENDED_PARAMS
+
+private const val KIDS_RECOMMENDED_PARAMS = "kgQCCAE="
+
 //////
 
 private fun ReelResult.getWatchEndpoint(): ReelWatchEndpoint? = replacementEndpoint?.reelWatchEndpoint
 private fun ReelResult.getPlayerHeader(): ReelPlayerHeaderRenderer? = overlay?.reelPlayerOverlayRenderer?.reelPlayerHeaderSupportedRenderers?.reelPlayerHeaderRenderer
 internal fun ReelResult.getVideoId(): String? = getWatchEndpoint()?.videoId
 internal fun ReelResult.getTitle(): String? = getPlayerHeader()?.reelTitleOnClickCommand?.getTitle() ?: getVideoInfo()?.getTitle()
+// The relative upload time (e.g. "6 hours ago") rather than the day alone (e.g. "Apr 27, 2023")
 internal fun ReelResult.getSubtitle(): CharSequence? = getPlayerHeader()?.reelTitleOnClickCommand?.getSubtitle() ?:
-    YouTubeHelper.createInfo(getVideoInfo()?.getChannelName(), getVideoInfo()?.getViews(), getVideoInfo()?.getPublishDate())
+    YouTubeHelper.createInfo(getVideoInfo()?.getChannelName(), getVideoInfo()?.getViews(), getUploadDate() ?: getVideoInfo()?.getPublishDate())
 private fun ReelResult.getVideoInfo(): EngagementPanel? = engagementPanels?.firstNotNullOfOrNull { if (it?.getTitle() != null) it else null }
 private fun ReelResult.getChannelName(): String? = getPlayerHeader()?.channelTitleText?.getText()
 private fun ReelResult.getUploadDate(): String? = getPlayerHeader()?.timestampText?.getText()
@@ -292,9 +331,18 @@ internal fun BrowseResultTV.getContinuationToken(): String? = getSubscriptionsTa
     ?: getContent()?.gridRenderer?.getContinuationToken()
 // Get tabs, e.g. All (Subscriptions), channel1, channel2 etc
 internal fun BrowseResultTV.getTabs() = getSections()?.getOrNull(0)?.tvSecondaryNavSectionRenderer?.tabs?.mapNotNull { it.tabRenderer ?: it.expandableTabRenderer }
+// The art of the channel whose page it is, the largest (2120x1192). Only a channel's page has one.
+internal fun BrowseResultTV.getChannelBannerUrl(): String? = getChannelHeader()?.backgroundImage?.getHighResThumbnailUrl()
+// Whether the account is subscribed to the channel whose page it is, as its Subscribe button has it. Only a channel's page has one.
+internal fun BrowseResultTV.isChannelSubscribed(): Boolean? =
+    getChannelHeader()?.buttons?.firstNotNullOfOrNull { it?.subscribeButtonRenderer }?.subscribed
+private fun BrowseResultTV.getChannelHeader() = contents?.tvBrowseRenderer?.content?.tvSurfaceContentRenderer?.header?.channelHeaderRenderer
 private fun BrowseResultTV.getContent() = contents?.tvBrowseRenderer?.content?.tvSurfaceContentRenderer?.content
 private fun BrowseResultTV.getSections() = contents?.tvBrowseRenderer?.content?.tvSecondaryNavRenderer?.sections
 private fun BrowseResultTV.getSubscriptionsTab() = getTabs()?.firstOrNull { it.getBrowseId() == SUBSCRIPTIONS_BROWSE_ID } ?: getTabs()?.getOrNull(0)
+
+internal fun ChannelBellResultTV.getNotificationPreference() = contents?.tvBrowseRenderer?.content?.tvSurfaceContentRenderer?.header
+    ?.channelHeaderRenderer?.buttons?.firstNotNullOfOrNull { it?.subscribeButtonRenderer?.notificationPreferenceButton }
 
 ///////////
 
@@ -329,10 +377,25 @@ internal fun List<Shelf?>.getItems(): List<ItemWrapper?> {
 internal fun ShowSheetCommand.getItems() = panelLoadingStrategy?.inlineContent?.sheetViewModel?.content?.listViewModel?.listItems
 internal fun ShowSheetCommand.getFeedbackTokens() = panelLoadingStrategy
     ?.inlineContent?.sheetViewModel?.content?.listViewModel?.listItems?.mapNotNull {
-        it?.listItemViewModel?.rendererContext?.commandContext?.onTap?.innertubeCommand?.feedbackEndpoint?.feedbackToken
+        it?.listItemViewModel?.rendererContext?.commandContext?.onTap?.innertubeCommand?.getFeedbackToken()
     }
 
 //////////
 
 internal fun CommandExecutorCommand.getContinuationToken() = commands?.firstNotNullOfOrNull { it?.continuationCommand?.token }
 internal fun CommandExecutorCommand.getFeedbackToken() = commands?.firstNotNullOfOrNull { it?.feedbackEndpoint?.feedbackToken }
+
+private val CHANNEL_ID_REGEX = Regex("UC[A-Za-z0-9_-]{22}")
+
+private fun extractChannelId(params: String): String? {
+    // Uri.decode keeps a '+' of base64, unlike URLDecoder
+    val base64 = Uri.decode(params).replace('-', '+').replace('_', '/')
+    val bytes = try {
+        Base64.decode(base64, Base64.DEFAULT)
+    } catch (e: IllegalArgumentException) {
+        return null
+    }
+
+    // One char a byte: the id is ASCII among the other fields
+    return CHANNEL_ID_REGEX.find(String(bytes, Charsets.ISO_8859_1))?.value
+}

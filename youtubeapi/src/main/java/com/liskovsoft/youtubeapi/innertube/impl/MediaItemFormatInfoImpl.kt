@@ -4,22 +4,25 @@ import com.liskovsoft.googlecommon.common.helpers.ServiceHelper
 import com.liskovsoft.mediaserviceinterfaces.data.MediaFormat
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemStoryboard
+import com.liskovsoft.mediaserviceinterfaces.data.MediaSubtitle
 import com.liskovsoft.sharedutils.helpers.Helpers
 import com.liskovsoft.sharedutils.mylogger.Log
 import com.liskovsoft.sharedutils.querystringparser.UrlQueryString
 import com.liskovsoft.sharedutils.querystringparser.UrlQueryStringFactory
 import com.liskovsoft.sharedutils.rx.RxHelper
 import com.liskovsoft.youtubeapi.app.AppService
-import com.liskovsoft.youtubeapi.app.PoTokenGate.isWebPotExpired
+import com.liskovsoft.youtubeapi.app.PoTokenGate
 import com.liskovsoft.youtubeapi.common.helpers.AppClient
 import com.liskovsoft.youtubeapi.formatbuilders.hlsbuilder.YouTubeUrlListBuilder
 import com.liskovsoft.youtubeapi.formatbuilders.mpdbuilder.YouTubeMPDBuilder
 import com.liskovsoft.youtubeapi.formatbuilders.storyboard.YouTubeStoryParser
 import com.liskovsoft.youtubeapi.innertube.models.PlayerResult
 import com.liskovsoft.youtubeapi.innertube.utils.getAdaptiveFormats
+import com.liskovsoft.youtubeapi.innertube.utils.getDubTranscripts
 import com.liskovsoft.youtubeapi.innertube.utils.getLegacyFormats
 import com.liskovsoft.youtubeapi.innertube.utils.getLoudnessDb
 import com.liskovsoft.youtubeapi.innertube.utils.getMergeCaptionTracks
+import com.liskovsoft.youtubeapi.innertube.utils.getOriginalCaptionTracks
 import com.liskovsoft.youtubeapi.innertube.utils.getPaidContentText
 import com.liskovsoft.youtubeapi.innertube.utils.getPlayabilityDescription
 import com.liskovsoft.youtubeapi.innertube.utils.getPlayabilityReason
@@ -32,8 +35,10 @@ import com.liskovsoft.youtubeapi.innertube.utils.getUploadDate
 import com.liskovsoft.youtubeapi.innertube.utils.getVideoPlaybackUstreamerConfig
 import com.liskovsoft.youtubeapi.innertube.utils.getWatchTimeUrl
 import com.liskovsoft.youtubeapi.innertube.utils.isPlayableInEmbed
+import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItemFormatInfo
 import com.liskovsoft.youtubeapi.service.data.YouTubeMediaItemStoryboard
 import com.liskovsoft.youtubeapi.videoinfo.models.DashInfo
+import com.liskovsoft.youtubeapi.videoinfo.models.VideoInfo
 import com.liskovsoft.youtubeapi.videoinfo.models.VideoUrlHolder
 import io.reactivex.Observable
 import java.io.InputStream
@@ -58,9 +63,13 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
     private val durationPattern1 = Pattern.compile("dur=([^&]*)")
     private val durationPattern2 = Pattern.compile("/dur/([^/]*)")
     val sabrUrlHolder by lazy { VideoUrlHolder(playerResult.getServerAbrStreamingUrl()) }
+    /**
+     * On this device's clock: its streams' lifetime counts from here (see getStreamsExpireTimeMs)
+     */
+    private val createdTimeMs = System.currentTimeMillis()
     private val videoDetails by lazy { playerResult.videoDetails }
     private val _videoPlaybackUstreamerConfig by lazy { playerResult.getVideoPlaybackUstreamerConfig() }
-    private val _clientInfo by lazy { AppClient.WEB } // TODO: replace with innertube client
+    private val _clientInfo by lazy { AppClient.WEB } // TODO: replace with real innertube client
     private val _adaptiveFormats by lazy {
         playerResult.getAdaptiveFormats()?.map { MediaFormatImpl(it) }
     }
@@ -68,7 +77,13 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
         playerResult.getLegacyFormats()?.map { MediaFormatImpl(it) }
     }
     private val _subtitles by lazy {
-        playerResult.getMergeCaptionTracks()?.map { MediaSubtitleImpl(it) }
+        val (original, originalAuto) = playerResult.getOriginalCaptionTracks()
+        val dubTranscripts = playerResult.getDubTranscripts()
+        // The very tracks: the translations are tracks of their own (see getMergeCaptionTracks)
+        playerResult.getMergeCaptionTracks()?.map { track ->
+            MediaSubtitleImpl(track, poToken, clientInfo, track === original, track === originalAuto,
+                dubTranscripts.any { it === track })
+        }
     }
     private val _hlsManifestUrl by lazy { playerResult.streamingData?.hlsManifestUrl }
     private val _dashManifestUrl by lazy { playerResult.streamingData?.dashManifestUrl }
@@ -102,7 +117,32 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
         Helpers.toString(ServiceHelper.createInfo(playerResult.getPlayabilityReason(), playerResult.getPlayabilityDescription()))
     }
     private val _isPlayableInEmbed by lazy { playerResult.isPlayableInEmbed() }
-    private val _isUnplayable by lazy { isUnknownRestricted() || isVisibilityRestricted() || isAgeRestricted() }
+    private val _isUnplayable by lazy { isUnknownRestricted() || isVisibilityRestricted() || isAgeRestricted() || isPostLiveSabrOnly() }
+
+    /**
+     * Refused for the viewer's age (see VideoInfo#isAgeGated), AGE_VERIFICATION_REQUIRED too
+     */
+    fun isAgeGated(): Boolean = (playerResult.playabilityStatus?.desktopLegacyAgeGateReason ?: 0) > 0
+            || _playabilityStatus == STATUS_AGE_VERIFICATION_REQUIRED
+
+    /**
+     * Why it's unplayable when its status doesn't say (see VideoInfo#getUnplayableCause)
+     */
+    fun getUnplayableCause(): String? = when {
+        isUnknownRestricted() || isVisibilityRestricted() || isAgeRestricted() -> null
+        isPostLiveSabrOnly() -> VideoInfo.UNPLAYABLE_POST_LIVE_SABR_ONLY
+        else -> null
+    }
+
+    /**
+     * A stream that ended minutes ago and isn't processed yet (see VideoInfo#isPostLiveSabrOnly)
+     */
+    private fun isPostLiveSabrOnly(): Boolean {
+        val format = _adaptiveFormats?.firstOrNull() ?: return false
+
+        return !_isLive && _isLiveContent && format.getUrl() == null && format.getIndex() == null
+    }
+
     /**
      * Reason of unavailability unknown or we received a temporal ban
      */
@@ -116,7 +156,11 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
     private var _segmentDurationUs: Int = 0
     private var _startTimeMs: Long = 0
     private var _startSegmentNum: Int = 0
+    private var _startSegmentTimeUs: Long = -1
     private var _isStreamSeekable: Boolean = false
+    // See MediaItemFormatInfo#getLiveHeadFailure, #isLiveHeadProbed
+    private var _liveHeadFailure: String? = null
+    private var _isLiveHeadProbed: Boolean = false
 
     private var _isSynced: Boolean = false
     private var _eventId: String? = null
@@ -137,7 +181,17 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
 
     override fun getUrlFormats() = _legacyFormats
 
-    override fun getSubtitles() = _subtitles
+    /**
+     * Asked of another client (see setSubtitles): null for none
+     */
+    @Volatile
+    private var _setSubtitles: List<MediaSubtitle>? = null
+
+    override fun getSubtitles() = _setSubtitles ?: _subtitles
+
+    override fun setSubtitles(subtitles: List<MediaSubtitle>?) {
+        _setSubtitles = subtitles
+    }
 
     override fun getHlsManifestUrl() = _hlsManifestUrl
 
@@ -164,9 +218,16 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
 
     override fun isLiveContent() = _isLiveContent
 
+    // Only when the answer says so (see MediaItemFormatInfo#isLiveDvrDisabled)
+    override fun isLiveDvrDisabled() = _isLive && videoDetails?.isLiveDvrEnabled == false
+
+    override fun getLiveLatencyClass() = if (_isLive) videoDetails?.latencyClass else null
+
     override fun containsMedia() = containsDashUrl() || containsHlsUrl() || containsAdaptiveVideoFormats() || containsUrlFormats()
 
-    override fun containsSabrFormats() = containsAdaptiveVideoFormats() && getAdaptiveFormats()?.firstOrNull()?.getFormatType() == MediaFormat.FORMAT_TYPE_SABR
+    override fun containsSabrFormats() = containsAdaptiveVideoFormats()
+            && (getAdaptiveFormats()?.firstOrNull()?.getFormatType() == MediaFormat.FORMAT_TYPE_SABR
+            || (serverAbrStreamingUrl != null && videoPlaybackUstreamerConfig != null))
 
     override fun containsDashFormats() = containsAdaptiveVideoFormats() && getAdaptiveFormats()?.firstOrNull()?.getFormatType() == MediaFormat.FORMAT_TYPE_DASH
 
@@ -237,6 +298,8 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
 
     override fun getPlayabilityReason(): String? = _playabilityReason
 
+    override fun getPlayabilityStatus(): String? = _playabilityStatus
+
     override fun isStreamSeekable() = _isHfr || _isStreamSeekable
 
     override fun getStartTimestamp() = _startTimestamp
@@ -245,7 +308,21 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
 
     override fun getStartTimeMs() = _startTimeMs
 
+    override fun getLiveHeadFailure() = _liveHeadFailure
+
+    override fun isLiveHeadProbed() = _isLiveHeadProbed
+
+    /**
+     * No head for want of an answer from its server in time (see Player#decipher, LiveHeadProbe#getTimeout)
+     */
+    fun setLiveHeadFailure(failure: String?, isProbed: Boolean) {
+        _liveHeadFailure = failure
+        _isLiveHeadProbed = isProbed
+    }
+
     override fun getStartSegmentNum() = _startSegmentNum
+
+    override fun getStartSegmentTimeUs() = _startSegmentTimeUs
 
     override fun getSegmentDurationUs() = _segmentDurationUs
 
@@ -254,6 +331,17 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
     override fun getVideoPlaybackUstreamerConfig() = _videoPlaybackUstreamerConfig
 
     override fun getServerAbrStreamingUrl() = sabrUrlHolder.getUrl()
+
+    override fun getCreatedTimeMs() = createdTimeMs
+
+    override fun getStreamsExpireTimeMs(): Long {
+        // Of a URL its streams are got by: SABR's, a format's or a manifest's
+        val url = getServerAbrStreamingUrl() ?: getAdaptiveFormats()?.firstNotNullOfOrNull { it.url }
+            ?: getUrlFormats()?.firstNotNullOfOrNull { it.url } ?: getDashManifestUrl() ?: getHlsManifestUrl()
+        val lifetimeMs = YouTubeMediaItemFormatInfo.getStreamsLifetimeMs(url)
+
+        return if (lifetimeMs > 0) createdTimeMs + lifetimeMs else 0
+    }
 
     override fun getPoToken() = _poToken
 
@@ -291,7 +379,9 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
         // So, also check internal cache state.
         // Future translations (no media) should be polled constantly.
 
-        return containsMedia() && AppService.instance().isPlayerCacheActual && !isWebPotExpired()
+        return containsMedia() && AppService.instance().isPlayerCacheActual && !PoTokenGate.isPotExpired(clientInfo)
+                && !YouTubeMediaItemFormatInfo.isStreamsExpiring(getStreamsExpireTimeMs())
+                && !YouTubeMediaItemFormatInfo.isLiveCacheStale(_isLive, createdTimeMs)
     }
 
     /**
@@ -323,6 +413,7 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
         _segmentDurationUs = dashInfo.getSegmentDurationUs()
         _startTimeMs = dashInfo.getStartTimeMs()
         _startSegmentNum = dashInfo.getStartSegmentNum()
+        _startSegmentTimeUs = dashInfo.getStartSegmentTimeUs()
         _isStreamSeekable = dashInfo.isSeekable()
     }
 
@@ -394,13 +485,14 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
     }
 
     /**
-     * Age restricted video
+     * Age restricted video. AGE_VERIFICATION_REQUIRED too, as VideoInfo#isAgeRestricted (RFH1606Q #75).
      */
     private fun isAgeRestricted(): Boolean {
         return ServiceHelper.atLeastOneEquals(
             _playabilityStatus,
             STATUS_LOGIN_REQUIRED,
             STATUS_AGE_CHECK_REQUIRED,
+            STATUS_AGE_VERIFICATION_REQUIRED,
             STATUS_CONTENT_CHECK_REQUIRED
         )
     }
@@ -416,4 +508,5 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
             _ofParam = queryString.get(PARAM_OF)
         }
     }
+
 }

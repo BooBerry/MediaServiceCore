@@ -1,0 +1,133 @@
+{
+  "contents": {
+    "kidsHomeScreenRenderer": {
+      "anchors": [
+        {
+          "anchoredSectionRenderer": {
+            "title": "Recommended",
+            "navigationEndpoint": {
+              "browseEndpoint": {
+                "browseId": "FEkids_home",
+                "params": "kgQCCAE%3D"
+              }
+            },
+            "content": {
+              "sectionListRenderer": {
+                "contents": [
+                  {
+                    "itemSectionRenderer": {
+                      "contents": [
+                        {
+                          "compactVideoRenderer": {
+                            "videoId": "b7mjp7MDx_w",
+                            "title": {
+                              "runs": [
+                                {
+                                  "text": "Mars Has a Fatal Flaw - And No-one Has the Solution (ft. Veritasium)"
+                                }
+                              ]
+                            },
+                            "shortBylineText": {
+                              "runs": [
+                                {
+                                  "text": "Astrum"
+                                }
+                              ]
+                            },
+                            "lengthText": {
+                              "runs": [
+                                {
+                                  "text": "50:29"
+                                }
+                              ]
+                            },
+                            "navigationEndpoint": {
+                              "watchEndpoint": {
+                                "videoId": "b7mjp7MDx_w"
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "compactVideoRenderer": {
+                            "videoId": "NEHssvf9goQ",
+                            "title": {
+                              "runs": [
+                                {
+                                  "text": "The Most Bizarre Exoplanets We've Ever Found"
+                                }
+                              ]
+                            },
+                            "shortBylineText": {
+                              "runs": [
+                                {
+                                  "text": "Astrum"
+                                }
+                              ]
+                            },
+                            "navigationEndpoint": {
+                              "watchEndpoint": {
+                                "videoId": "NEHssvf9goQ"
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "anchoredSectionRenderer": {
+            "title": "Music",
+            "navigationEndpoint": {
+              "browseEndpoint": {
+                "browseId": "FEkids_home",
+                "params": "kgQCCAM%3D"
+              }
+            },
+            "content": {
+              "sectionListRenderer": {
+                "contents": [
+                  {
+                    "itemSectionRenderer": {
+                      "contents": [
+                        {
+                          "compactVideoRenderer": {
+                            "videoId": "r7WI4A8N8dA",
+                            "title": {
+                              "runs": [
+                                {
+                                  "text": "The Kiffness x Cala - I Go Meow (Singing Cat)"
+                                }
+                              ]
+                            },
+                            "shortBylineText": {
+                              "runs": [
+                                {
+                                  "text": "The Kiffness"
+                                }
+                              ]
+                            },
+                            "navigationEndpoint": {
+                              "watchEndpoint": {
+                                "videoId": "r7WI4A8N8dA"
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

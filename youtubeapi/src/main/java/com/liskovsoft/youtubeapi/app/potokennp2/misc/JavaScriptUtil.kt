@@ -4,9 +4,11 @@ import com.grack.nanojson.JsonObject
 import com.grack.nanojson.JsonParser
 import com.grack.nanojson.JsonWriter
 import com.liskovsoft.sharedutils.okhttp.OkHttpManager
+import com.liskovsoft.youtubeapi.app.potokennp2.core.FAILURE_NO_INTEGRITY_TOKEN
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenException
 import okio.ByteString.Companion.decodeBase64
 import okio.ByteString.Companion.toByteString
+import java.util.regex.Pattern
 
 /**
  * Parses the raw challenge data obtained from the Create endpoint and returns an object that can be
@@ -54,8 +56,11 @@ internal fun parseChallengeData(rawChallengeData: String): String {
 /**
  * Parses the raw challenge data obtained from the Create endpoint and returns an object that can be
  * embedded in a JavaScript snippet.
+ *
+ * @param download gets the BotGuard interpreter's script from its URL, null for no body: e.g. a request told apart by its caller when it
+ * fails (see TvPoTokenWebView4#botGuardRequest)
  */
-internal fun parseDescrambledChallengeData(rawChallengeData: String): String {
+internal fun parseDescrambledChallengeData(rawChallengeData: String, download: (String) -> String? = ::downloadInterpreter): String {
     val root = JsonParser.`object`().from(rawChallengeData)
     val bgChallenge = root.getObject("bgChallenge")
 
@@ -68,8 +73,7 @@ internal fun parseDescrambledChallengeData(rawChallengeData: String): String {
         .getObject("interpreterUrl")
         .getString("privateDoNotAccessOrElseTrustedResourceUrlWrappedValue")
     val privateDoNotAccessOrElseSafeScriptWrappedValue =
-        OkHttpManager.instance().doGetRequest("https:$privateDoNotAccessOrElseTrustedResourceUrlWrappedValue").body()?.string()
-            ?: throw PoTokenException("Empty response body")
+        download("https:$privateDoNotAccessOrElseTrustedResourceUrlWrappedValue") ?: throw PoTokenException("Empty response body")
 
     return JsonWriter.string(
         JsonObject.builder()
@@ -86,12 +90,117 @@ internal fun parseDescrambledChallengeData(rawChallengeData: String): String {
 }
 
 /**
+ * The BotGuard interpreter's script, null for no body (see parseDescrambledChallengeData)
+ */
+internal fun downloadInterpreter(url: String): String? = OkHttpManager.instance().doGetRequest(url).body?.string()
+
+/**
+ * ```text
+ * --- PATCH(unstem 2026-08): homepage challenge + ytcfg (BgUtils#44) ------
+ * parseLooseJSON vendored from LuanRT/BgUtils v4.0.3 (MIT). The ytAtN
+ * payload is JS-object-literal-ish, not strict JSON.
+ * ```
+ */
+internal fun parseLooseJSON(looseJson: String): Map<String, String> {
+    val hexPattern = Pattern.compile("""\\x([0-9A-Fa-f]{2})""")
+    val hexMatcher = hexPattern.matcher(looseJson)
+
+    val sanitizedString = buildString {
+        var lastEnd = 0
+
+        while (hexMatcher.find()) {
+            append(looseJson, lastEnd, hexMatcher.start())
+            append(hexMatcher.group(1)!!.toInt(16).toChar())
+            lastEnd = hexMatcher.end()
+        }
+
+        append(looseJson, lastEnd, looseJson.length)
+    }
+
+    val trailingCommaPattern = Pattern.compile(""",\s*([\]}])""")
+    val trailingCommaMatcher = trailingCommaPattern.matcher(sanitizedString)
+    var jsonStr = trailingCommaMatcher.replaceAll("$1")
+
+    val singleQuotePattern = Pattern.compile("""'((?:[^'\\]|\\[\s\S])*)'""")
+    val singleQuoteMatcher = singleQuotePattern.matcher(jsonStr)
+
+    jsonStr = buildString {
+        var lastEnd = 0
+
+        while (singleQuoteMatcher.find()) {
+            append(jsonStr, lastEnd, singleQuoteMatcher.start())
+
+            val innerStr = singleQuoteMatcher.group(1)!!
+                .replace("""\'""", "'")
+
+            append(quoteJson(innerStr))
+
+            lastEnd = singleQuoteMatcher.end()
+        }
+
+        append(jsonStr, lastEnd, jsonStr.length)
+    }
+
+    val unquotedKeyPattern = Pattern.compile("""([{,]\s*)([a-zA-Z0-9_$]+)\s*:""")
+    val unquotedKeyMatcher = unquotedKeyPattern.matcher(jsonStr)
+    jsonStr = unquotedKeyMatcher.replaceAll("""$1"$2":""")
+
+    val parsedData = JsonParser.`object`().from(jsonStr)
+    val result = LinkedHashMap<String, String>()
+
+    for ((key, value) in parsedData) {
+        result[key] = when (value) {
+            null -> "null"
+            else -> value.toString()
+        }
+    }
+
+    return result
+}
+
+private fun quoteJson(value: String): String =
+    buildString {
+        append('"')
+        for (char in value) {
+            when (char) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\b' -> append("\\b")
+                '\u000C' -> append("\\f")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> {
+                    if (char.code < 0x20) {
+                        // Securely escape raw control chars to match RFC spec
+                        //append("\\u%04x".format(char.code))
+                        append("\\u00")
+                        // Fast hex conversion for values 0-31 without allocations
+                        append("0123456789abcdef"[char.code ushr 4])
+                        append("0123456789abcdef"[char.code and 0x0F])
+                    } else {
+                        append(char)
+                    }
+                }
+            }
+        }
+        append('"')
+    }
+
+/**
  * Parses the raw integrity token data obtained from the GenerateIT endpoint to a JavaScript
  * `Uint8Array` that can be embedded directly in JavaScript code, and an [Int] representing the
  * duration of this token in seconds.
  */
 internal fun parseIntegrityTokenData(rawIntegrityTokenData: String): Pair<String, Long> {
     val integrityTokenData = JsonParser.array().from(rawIntegrityTokenData)
+
+    // [token, ttl, threshold] (e.g. [token, 43200, 100]). BotGuard's run not trusted, the token isn't there: [null, ttl, threshold,
+    // pot], which threw a NullPointerException here, told as a broken WebView (see PoTokenWebView#keepInitError). The WebView isn't.
+    if (integrityTokenData.size < 2 || !integrityTokenData.isString(0) || !integrityTokenData.isNumber(1)) {
+        throw PoTokenException("GenerateIT: $FAILURE_NO_INTEGRITY_TOKEN (${integrityTokenData.size} elements)")
+    }
+
     return base64ToU8(integrityTokenData.getString(0)) to integrityTokenData.getLong(1)
 }
 

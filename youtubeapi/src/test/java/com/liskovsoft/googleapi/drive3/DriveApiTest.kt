@@ -5,8 +5,8 @@ import com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper
 import com.liskovsoft.googlecommon.common.helpers.tests.TestHelpers
 import com.liskovsoft.googleapi.drive3.data.FileMetadata
 import com.liskovsoft.sharedutils.helpers.Helpers
-import okhttp3.MediaType
-import okhttp3.RequestBody
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -18,8 +18,8 @@ import org.robolectric.shadows.ShadowLog
 @RunWith(RobolectricTestRunner::class)
 class DriveApiTest {
     private lateinit var mService: DriveApi
-    private val mTestRequestBody = RequestBody.create(MediaType.parse("text/plain"), TEST_FILE_CONTENTS)
-    private val mTestRequestBody2 = RequestBody.create(MediaType.parse("text/plain"), TEST_FILE_CONTENTS2)
+    private val mTestRequestBody = TEST_FILE_CONTENTS.toRequestBody("text/plain".toMediaTypeOrNull())
+    private val mTestRequestBody2 = TEST_FILE_CONTENTS2.toRequestBody("text/plain".toMediaTypeOrNull())
 
     companion object {
         private const val TEST_FOLDER_NAME = "testFolder"
@@ -103,13 +103,19 @@ class DriveApiTest {
         cleanup(fileMetadata)
     }
 
+    /**
+     * Of a folder of its own: the Drive scope sees only the files the app made (e.g. a backup folder of another account isn't there)
+     */
     @Test
     fun testGetList() {
-        // mimeType='text/plain' and parents in '13vgchf9SwZ3Szudfl8df5lpbZ59wzluK'
-        val smartTubeBackupDirId = "13vgchf9SwZ3Szudfl8df5lpbZ59wzluK"
-        val listResult = RetrofitHelper.get(mService.getList("mimeType='application/vnd.google-apps.folder' and parents in '$smartTubeBackupDirId'"))
+        val rootFolderMetadata = createRootFolder(TEST_FOLDER_NAME)
+        val folderMetadata = createFolder(NESTED_FOLDER_NAME, rootFolderMetadata?.id!!)
 
-        assertTrue("Has files", (listResult?.files?.size ?: 0) > 0)
+        val listResult = RetrofitHelper.get(mService.getList("mimeType='application/vnd.google-apps.folder' and '${rootFolderMetadata.id}' in parents"))
+
+        assertTrue("Has files", listResult?.files?.any { it?.id == folderMetadata?.id } == true)
+
+        cleanup(rootFolderMetadata) // just need to deleted root
     }
 
     private fun createSampleFolder() =

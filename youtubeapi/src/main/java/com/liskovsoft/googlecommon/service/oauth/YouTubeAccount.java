@@ -1,12 +1,17 @@
 package com.liskovsoft.googlecommon.service.oauth;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import com.liskovsoft.mediaserviceinterfaces.oauth.Account;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.googlecommon.common.models.auth.info.AccountInt;
 import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper;
 
 public class YouTubeAccount implements Account {
+    /**
+     * The profile of the signed out user, and of an account without a name
+     */
+    public static final String ANONYMOUS_PROFILE_NAME = "anonymous";
     private int mId;
     private String mName;
     private String mEmail;
@@ -16,6 +21,20 @@ public class YouTubeAccount implements Account {
     private boolean mHasChannel;
     private String mPageIdToken;
     private String mChannelName;
+    private String mProfileName;
+    private String mSharedProfileName;
+    /**
+     * Of its sign-in to the YouTube VR app (see SignInService#vrSignInObserve), null for none. This account's only: a brand account of
+     * the same TV sign-in has its own.
+     */
+    @Nullable
+    private String mVrRefreshToken;
+    /**
+     * Of its sign-in to Google Drive (see GoogleSignInService#signInObserve(Account)), null for none. This account's only: another
+     * account on the device, of another member of the household, never uploads to its Drive.
+     */
+    @Nullable
+    private String mDriveRefreshToken;
 
     public static YouTubeAccount from(AccountInt accountInt) {
         YouTubeAccount account = new YouTubeAccount();
@@ -49,6 +68,10 @@ public class YouTubeAccount implements Account {
         account.mHasChannel = Helpers.parseBoolean(split, 6, true);
         account.mPageIdToken = Helpers.parseStr(split, 7);
         account.mChannelName = Helpers.parseStr(split, 8);
+        account.mProfileName = Helpers.parseStr(split, 9);
+        account.mSharedProfileName = Helpers.parseStr(split, 10);
+        account.mVrRefreshToken = Helpers.parseStr(split, 11);
+        account.mDriveRefreshToken = Helpers.parseStr(split, 12);
 
         account.mImageUrl = YouTubeHelper.avatarBlockFix(account.mImageUrl);
 
@@ -71,7 +94,8 @@ public class YouTubeAccount implements Account {
     @NonNull
     @Override
     public String toString() {
-        return Helpers.mergeData(mId, mName, mImageUrl, mIsSelected, mRefreshToken, mEmail, mHasChannel, mPageIdToken, mChannelName);
+        return Helpers.mergeData(mId, mName, mImageUrl, mIsSelected, mRefreshToken, mEmail, mHasChannel, mPageIdToken, mChannelName,
+                mProfileName, mSharedProfileName, mVrRefreshToken, mDriveRefreshToken);
     }
 
     @Override
@@ -102,6 +126,35 @@ public class YouTubeAccount implements Account {
     @Override
     public boolean isEmpty() {
         return getName() == null && getEmail() == null;
+    }
+
+    /**
+     * Named after the account until it has one of its own (see YouTubeAccountManager)
+     */
+    @Override
+    public String getProfileName() {
+        return mProfileName != null ? mProfileName : getNameProfileName();
+    }
+
+    @Override
+    public String getSharedProfileName() {
+        return mSharedProfileName;
+    }
+
+    /**
+     * The profile named after the account: every account had it before each had one of its own
+     */
+    public String getNameProfileName() {
+        return mName != null ? mName.replace(" ", "_") : ANONYMOUS_PROFILE_NAME;
+    }
+
+    public boolean hasProfileName() {
+        return mProfileName != null;
+    }
+
+    public void setProfileName(String profileName, @Nullable String sharedProfileName) {
+        mProfileName = profileName;
+        mSharedProfileName = sharedProfileName;
     }
 
     @Override
@@ -140,6 +193,40 @@ public class YouTubeAccount implements Account {
         mIsSelected = selected;
     }
 
+    @Nullable
+    public String getVrRefreshToken() {
+        return mVrRefreshToken;
+    }
+
+    /**
+     * @param token null: its VR sign-in is forgotten
+     */
+    public void setVrRefreshToken(@Nullable String token) {
+        mVrRefreshToken = token;
+    }
+
+    @Override
+    public boolean isVrSignedIn() {
+        return mVrRefreshToken != null;
+    }
+
+    @Nullable
+    public String getDriveRefreshToken() {
+        return mDriveRefreshToken;
+    }
+
+    /**
+     * @param token null: its Drive sign-in is forgotten
+     */
+    public void setDriveRefreshToken(@Nullable String token) {
+        mDriveRefreshToken = token;
+    }
+
+    @Override
+    public boolean isDriveSignedIn() {
+        return mDriveRefreshToken != null;
+    }
+
     /**
      * Every YouTube account has a channel<br/>
      * This method could be served as a simple testing<br/>
@@ -171,6 +258,17 @@ public class YouTubeAccount implements Account {
         }
         if (mEmail == null) {
             mEmail = originAccount.getEmail();
+        }
+        if (mProfileName == null) {
+            mProfileName = originAccount.mProfileName;
+            mSharedProfileName = originAccount.mSharedProfileName;
+        }
+        // The accounts read again from YouTube on every start have none (see YouTubeAccountManager#syncStorage): it would be lost
+        if (mVrRefreshToken == null) {
+            mVrRefreshToken = originAccount.mVrRefreshToken;
+        }
+        if (mDriveRefreshToken == null) {
+            mDriveRefreshToken = originAccount.mDriveRefreshToken;
         }
     }
 }

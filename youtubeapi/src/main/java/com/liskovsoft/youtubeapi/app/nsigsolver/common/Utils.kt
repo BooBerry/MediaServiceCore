@@ -34,19 +34,24 @@ internal fun loadFromCache(fileName: String?): String? {
     if (fileName == null || fileName.length > 50)
         return null
 
-    val cache = FileHelpers.getCacheDir(AppService.instance().context)
-
-    return FileHelpers.getFileContents(File(cache, fileName))
+    return FileHelpers.getFileContents(File(getPersistentDir(), fileName))
 }
 
 internal fun persistToCache(fileName: String, content: String) {
     if (fileName.length > 50)
         return
 
-    val cache = FileHelpers.getCacheDir(AppService.instance().context)
-
-    FileHelpers.stringToFile(content, File(cache, fileName))
+    FileHelpers.stringToFile(content, File(getPersistentDir(), fileName))
 }
+
+internal fun removeFromCache(fileName: String) {
+    if (fileName.length > 50)
+        return
+
+    File(getPersistentDir(), fileName).delete()
+}
+
+private fun getPersistentDir() = FileHelpers.getFilesDir(AppService.instance().context)
 
 internal fun formatError(firstMsg: String?, secondMsg: String) = firstMsg?.let { "$it: $secondMsg" } ?: secondMsg
 

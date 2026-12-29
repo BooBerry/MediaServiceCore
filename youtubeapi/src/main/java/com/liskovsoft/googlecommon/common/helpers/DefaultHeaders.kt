@@ -37,7 +37,6 @@ object DefaultHeaders {
     private const val USER_AGENT_COBALT_2 = "Mozilla/5.0 (DirectFB; Linux x86_64) Cobalt/20.lts.2.0-gold (unlike Gecko) Starboard/11"
     // See: https://github.com/youtube/cobalt/blob/main/cobalt/browser/user_agent/user_agent_platform_info.cc#L506
     private const val USER_AGENT_COBALT_3 = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)"
-    const val USER_AGENT_COBALT_DOWNGRADED = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
 
     // OK
     private const val USER_AGENT_WEBOS =
@@ -62,17 +61,21 @@ object DefaultHeaders {
     private const val USER_AGENT_MOBILE_CHROME_2 = "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/90.0.4430.91 Mobile Safari/537.36"
     private const val USER_AGENT_ANDROID_19 = "com.google.android.youtube/19.28.35 (Linux; U; Android 15; GB) gzip"
     private const val USER_AGENT_ANDROID_20 = "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip"
+    // The version CLIENTS.ANDROID says it is (see Constants): the user agent and the client version of a request agree
+    private const val USER_AGENT_ANDROID_21 = "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip"
     private const val USER_AGENT_IOS_1 = "com.google.ios.youtube/17.33.2 (iPhone14,3; U; CPU iOS 15_6 like Mac OS X)"
     private const val USER_AGENT_IOS_2 = "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)"
     const val USER_AGENT_SAFARI = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
 
-    //const val USER_AGENT_TV = USER_AGENT_COBALT_3
+    const val USER_AGENT_TV_DOWNGRADED = USER_AGENT_COBALT_1 // (uses old 5 digits timeStamp format and NON-tcl player)
+    //const val USER_AGENT_TV_DOWNGRADED = USER_AGENT_XBOX // (uses old 5 digits timeStamp format and NON-tcl player)
     //const val USER_AGENT_TV = USER_AGENT_SAMSUNG_3 // no buffering (only 320x180 thumbs)
     //const val USER_AGENT_TV = USER_AGENT_ATV_COMBINED // buffering badly even with protobuf params (see videoinfo)
     const val USER_AGENT_TV = USER_AGENT_FIRE_TV // buffering?
+    //const val USER_AGENT_TV = USER_AGENT_TV_DOWNGRADED
     const val USER_AGENT_WEB = USER_AGENT_CHROME
     const val USER_AGENT_MOBILE_WEB = USER_AGENT_MOBILE_CHROME_2
-    const val USER_AGENT_ANDROID = USER_AGENT_ANDROID_20
+    const val USER_AGENT_ANDROID = USER_AGENT_ANDROID_21
     const val USER_AGENT_IOS = USER_AGENT_IOS_2
 
     @JvmField

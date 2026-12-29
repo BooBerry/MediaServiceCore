@@ -9,11 +9,29 @@ import com.liskovsoft.youtubeapi.innertube.utils.traverseObj
 internal object YtCfgService {
     private val api = RetrofitHelper.create(YtCfgApi::class.java)
     private var cachedEncryptedHostFlags: String? = null
+    /**
+     * The visitor of the embed page the cached encryptedHostFlags are from: they're valid only with it. A /player request whose
+     * X-Goog-Visitor-Id is another one is answered "This video is unavailable": WEB_EMBED's was the app's own visitor, and it answered
+     * so 8 times of 8 (see VideoInfoService#isRefusal).
+     */
+    private var cachedEmbedVisitorData: String? = null
 
     fun getCachedEncryptedHostFlags(videoId: String?): String? {
-        return cachedEncryptedHostFlags ?: getEncryptedHostFlags(videoId)?.also { cachedEncryptedHostFlags = it }
+        return cachedEncryptedHostFlags ?: getEncryptedHostFlags(videoId)
     }
 
+    /**
+     * For the X-Goog-Visitor-Id of an embedded client's request (see cachedEmbedVisitorData). Null before the flags are got, or when
+     * their page named none.
+     */
+    @JvmStatic
+    fun getCachedEmbedVisitorData(): String? {
+        return cachedEmbedVisitorData
+    }
+
+    /**
+     * Kept, with the visitor of their page (see cachedEmbedVisitorData)
+     */
     fun getEncryptedHostFlags(videoId: String?): String? {
         if (videoId == null)
             return null
@@ -25,7 +43,11 @@ internal object YtCfgService {
             "WEB_PLAYER_CONTEXT_CONFIGS",
             "WEB_PLAYER_CONTEXT_CONFIG_ID_EMBEDDED_PLAYER",
             "encryptedHostFlags"
-        )?.asString
+        )?.asString?.also {
+            cachedEmbedVisitorData =
+                traverseObj(ytCfg, "INNERTUBE_CONTEXT", "client", "visitorData")?.takeIf { it.isJsonPrimitive }?.asString
+            cachedEncryptedHostFlags = it
+        }
     }
 
     /**

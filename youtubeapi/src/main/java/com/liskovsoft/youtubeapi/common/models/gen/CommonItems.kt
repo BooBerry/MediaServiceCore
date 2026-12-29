@@ -11,6 +11,7 @@ import com.liskovsoft.youtubeapi.next.v2.gen.Menu
 import com.liskovsoft.youtubeapi.next.v2.gen.VideoOwnerItem
 
 internal data class NavigationEndpointItem(
+    val clickTrackingParams: String?,
     val browseEndpoint: BrowseEndpoint?,
     val watchEndpoint: WatchEndpointItem?,
     val reelWatchEndpoint: ReelWatchEndpoint?,
@@ -22,62 +23,73 @@ internal data class NavigationEndpointItem(
     data class SearchEndpoint(
         val query: String?
     )
-    data class PopupActionItem(
-        val popup: Popup?
-    ) {
-        data class Popup(
-            val overlaySectionRenderer: OverlaySectionRenderer?
-        ) {
-            data class OverlaySectionRenderer(
-                val overlay: Overlay?
-            ) {
-                data class Overlay(
-                    val overlayTwoPanelRenderer: OverlayTwoPanelRenderer?
-                ) {
-                    data class OverlayTwoPanelRenderer(
-                        val actionPanel: ActionPanel?
-                    ) {
-                        data class ActionPanel(
-                            val overlayPanelRenderer: OverlayPanelRenderer?
-                        ) {
-                            data class OverlayPanelRenderer(
-                                val content: Content?,
-                                val header: Header?
-                            ) {
-                                data class Content(
-                                    val overlayPanelItemListRenderer: OverlayPanelItemListRenderer?,
-                                    val itemSectionRenderer: ItemSectionRenderer?
-                                ) {
-                                    data class OverlayPanelItemListRenderer(
-                                        val items: List<Item?>?
-                                    ) {
-                                        data class Item(
-                                            val toggleButtonRenderer: ToggleButtonRenderer?,
-                                            val subscribeButtonRenderer: SubscribeButtonRenderer?,
-                                            val compactLinkRenderer: CompactLinkRenderer?
-                                        )
-                                    }
+}
 
-                                    data class ItemSectionRenderer(
-                                        val continuations: List<ContinuationItem?>?
-                                    )
-                                }
-                                data class Header(
-                                    val overlayPanelHeaderRenderer: OverlayPanelHeaderRenderer?
-                                )
-                            }
-                        }
-                    }
+internal data class PopupActionItem(
+    val popup: Popup?
+) {
+    data class Popup(
+        val overlaySectionRenderer: OverlaySectionRenderer?
+    ) {
+        data class OverlaySectionRenderer(
+            val overlay: Overlay?
+        ) {
+            data class Overlay(
+                val overlayTwoPanelRenderer: OverlayTwoPanelRenderer?
+            ) {
+                data class OverlayTwoPanelRenderer(
+                    val actionPanel: ActionPanel?
+                ) {
+                    data class ActionPanel(
+                        val overlayPanelRenderer: OverlayPanelRenderer?
+                    )
                 }
             }
         }
     }
 }
 
+internal data class OverlayPanelRenderer(
+    val content: Content?,
+    val header: Header?
+) {
+    data class Content(
+        val overlayPanelItemListRenderer: OverlayPanelItemListRenderer?,
+        val itemSectionRenderer: ItemSectionRenderer?
+    ) {
+        data class OverlayPanelItemListRenderer(
+            val items: List<Item?>?
+        ) {
+            data class Item(
+                val toggleButtonRenderer: ToggleButtonRenderer?,
+                val subscribeButtonRenderer: SubscribeButtonRenderer?,
+                val compactLinkRenderer: CompactLinkRenderer?
+            )
+        }
+
+        data class ItemSectionRenderer(
+            val continuations: List<ContinuationItem?>?
+        )
+    }
+    data class Header(
+        val overlayPanelHeaderRenderer: OverlayPanelHeaderRenderer?
+    )
+}
+
 internal data class BrowseEndpoint(
     val browseId: String?,
-    val params: String?
-)
+    val params: String?,
+    val canonicalBaseUrl: String?, // e.g. "/@handle"
+    val pageAnimation: PageAnimation?
+) {
+    data class PageAnimation(
+        val preloadPageConfig: PreloadPageConfig?
+    ) {
+        data class PreloadPageConfig(
+            val ghostState: String? // the page shown while it loads, e.g. GHOST_STATE_EPISODIC_SHOW_PAGE
+        )
+    }
+}
 
 internal data class WatchEndpointItem(
     val videoId: String?,
@@ -111,15 +123,25 @@ internal data class ToggledServiceEndpoint(
 )
 
 internal data class ShowEngagementPanelEndpoint(
-    val engagementPanel: EngagementPanel?
-)
+    val engagementPanel: EngagementPanel?,
+    val identifier: Identifier?,
+    val globalConfiguration: GlobalConfiguration?
+) {
+    data class Identifier(
+        val tag: String?
+    )
+    data class GlobalConfiguration(
+        val params: String?
+    )
+}
 
 internal data class ButtonContentWrapper(
     val videoOwnerRenderer: VideoOwnerItem?,
     val toggleButtonRenderer: ToggleButtonRenderer?,
     val buttonRenderer: ButtonRenderer?,
     val musicPlayButtonRenderer: MusicPlayButtonRenderer?,
-    val likeButtonRenderer: LikeButtonRenderer?
+    val likeButtonRenderer: LikeButtonRenderer?,
+    val subscribeButtonRenderer: SubscribeButtonRenderer?
 )
 
 internal data class ButtonRenderer(
@@ -270,7 +292,8 @@ internal data class TileItem(
     }
 
     data class OnLongPressCommand(
-        val showMenuCommand: ShowMenuCommand?
+        val showMenuCommand: ShowMenuCommand?,
+        val showEngagementPanelEndpoint: ShowEngagementPanelEndpoint?
     )
 }
 
@@ -297,7 +320,8 @@ internal data class TileMetadataRenderer(
             ) {
                 data class LineItemRenderer(
                     val text: TextItem?,
-                    val badge: Badge?
+                    val badge: Badge?,
+                    val icon: IconItem? = null // e.g. MY_VIDEOS: the icon of a tab of a channel's page
                 ) {
                     data class Badge(
                         val metadataBadgeRenderer: MetadataBadgeRenderer?
@@ -420,7 +444,8 @@ internal data class InnertubeCommand(
     val browseEndpoint: BrowseEndpoint?,
     val continuationCommand: ContinuationCommand?,
     val commandExecutorCommand: CommandExecutorCommand?,
-    val showMenuCommand: ShowMenuCommand?
+    val showMenuCommand: ShowMenuCommand?,
+    val openPopupAction: PopupActionItem?
 )
 
 internal data class ShowSheetCommand(
@@ -437,15 +462,15 @@ internal data class ShowSheetCommand(
             ) {
                 data class Content(
                     val listViewModel: ListViewModel?
-                ) {
-                    data class ListViewModel(
-                        val listItems: List<ChipItemWrapper?>?
-                    )
-                }
+                )
             }
         }
     }
 }
+
+internal data class ListViewModel(
+    val listItems: List<ChipItemWrapper?>?
+)
 
 internal data class CommandExecutorCommand(
     // WARN: don't merge ExecutorCommand with InnertubeCommand: Android 4 StackOverflowError
@@ -462,7 +487,8 @@ internal data class LockupItem(
     val contentImage: ContentImage?, // thumbnail
     val metadata: MetadataItem?, // title, subtitle, channelId
     val rendererContext: RendererContext?, // videoId
-    val contentId: String?
+    val contentId: String?,
+    val contentType: String? // e.g. LOCKUP_CONTENT_TYPE_CHANNEL
 ) {
     data class ContentImage(
         val thumbnailViewModel: ThumbnailViewModel?,
@@ -496,8 +522,21 @@ internal data class LockupItem(
                 ) {
                     data class ThumbnailBadgeViewModel(
                         val text: String?,
-                        val badgeStyle: String?
-                    )
+                        val badgeStyle: String?,
+                        val icon: Icon?
+                    ) {
+                        data class Icon(
+                            val sources: List<Source?>?
+                        ) {
+                            data class Source(
+                                val clientResource: ClientResource?
+                            ) {
+                                data class ClientResource(
+                                    val imageName: String? // e.g. MIX, PLAYLISTS, AUDIO, LIVE
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -524,11 +563,20 @@ internal data class LockupItem(
                     val metadataRows: List<MetadataRow?>?
                 ) {
                     data class MetadataRow(
-                        val metadataParts: List<MetadataPart?>?
+                        val metadataParts: List<MetadataPart?>?,
+                        val badges: List<Badge?>? // e.g. "Members only"
                     ) {
                         data class MetadataPart(
                             val text: TextItem?
                         )
+                        data class Badge(
+                            val badgeViewModel: BadgeViewModel?
+                        ) {
+                            data class BadgeViewModel(
+                                val badgeText: String?,
+                                val badgeStyle: String? // e.g. BADGE_MEMBERS_ONLY
+                            )
+                        }
                     }
                 }
             }
@@ -611,15 +659,23 @@ internal data class ThumbnailOverlayItem(
     val thumbnailOverlayTimeStatusRenderer: ThumbnailOverlayTimeStatusRenderer?,
     val thumbnailOverlayResumePlaybackRenderer: ThumbnailOverlayResumePlaybackRenderer?,
     val tileMetadataRenderer: TileMetadataRenderer?,
+    val thumbnailOverlayStackingEffectRenderer: ThumbnailOverlayStackingEffectRenderer? = null, // a mix, a playlist, a show, a station
 ) {
     data class ThumbnailOverlayTimeStatusRenderer(
         val text: TextItem?,
-        val style: String?
+        val style: String?,
+        val icon: IconItem? // e.g. PLAYLISTS
     )
 
     data class ThumbnailOverlayResumePlaybackRenderer(
         val percentDurationWatched: Int?
     )
+
+    /**
+     * The thumbnails drawn behind the tile's own, as a stack: the tile is more than one video (see TileItem.isStation).
+     * Only whether it's there is read. Its colors aren't fields here: a color YouTube changed from a number would fail the whole response.
+     */
+    class ThumbnailOverlayStackingEffectRenderer
 }
 
 internal data class NotificationPreferenceButton(
@@ -656,7 +712,12 @@ internal data class NotificationStateItem(
 
 internal data class ResponseContext(
     val serviceTrackingParams: List<TrackingParam?>?,
-    val globalConfigGroup: GlobalConfigGroup?
+    val globalConfigGroup: GlobalConfigGroup?,
+    /**
+     * How long the answer stays fresh, in seconds: YouTube's apps load it again after that (1200 for Home of the TV client). 0 or
+     * null when it doesn't say.
+     */
+    val maxAgeSeconds: Int? = null
 )
 
 internal data class TrackingParam(
@@ -687,5 +748,9 @@ internal data class OverlayPanelHeaderRenderer(
 
 internal data class EngagementPanelTitleHeaderRenderer(
     val menu: Menu?,
-    val title: TextItem?
+    val title: TextItem?,
+    /**
+     * Beside the title, e.g. the number of comments of the comments panel ("212", "1.1K")
+     */
+    val contextualInfo: TextItem?
 )

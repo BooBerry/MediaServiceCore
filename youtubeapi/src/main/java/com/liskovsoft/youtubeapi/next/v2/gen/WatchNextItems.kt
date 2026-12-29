@@ -22,7 +22,8 @@ internal data class ShelfRenderer(
     val content: Content?,
     val headerRenderer: HeaderRenderer?,
     val endpoint: NavigationEndpointItem?,
-    val tvhtml5ShelfRendererType: String?
+    val tvhtml5ShelfRendererType: String?,
+    val icon: IconItem?
 ) {
     data class Content(
         val gridRenderer: GridRenderer?,
@@ -160,10 +161,16 @@ internal data class VideoMetadataRenderer(
     )
 
     data class Badge(
-            val upcomingEventBadge: UpcomingEventBadge?
+            val upcomingEventBadge: UpcomingEventBadge?,
+            val metadataBadgeRenderer: MetadataBadgeRenderer? // e.g. "Members only"
     ) {
         data class UpcomingEventBadge(
                 val label: TextItem?
+        )
+
+        data class MetadataBadgeRenderer(
+                val label: String?,
+                val style: String?
         )
     }
 }
@@ -230,14 +237,27 @@ internal data class EngagementPanel(
         data class Content(
             val structuredDescriptionContentRenderer: StructuredDescriptionContentRenderer?,
             val macroMarkersListRenderer: MacroMarkersListRenderer?,
-            val sectionListRenderer: SectionListRenderer?
+            val sectionListRenderer: SectionListRenderer?,
+            val listViewModel: ListViewModel?,
+            val itemSectionRenderer: ItemSectionRenderer?
         ) {
+            /**
+             * The buttons of a collaborator's panel: its subscribe button, then "Go to channel"
+             */
+            data class ItemSectionRenderer(
+                val contents: List<Item?>?
+            ) {
+                data class Item(
+                    val subscribeButtonRenderer: SubscribeButtonRenderer?
+                )
+            }
             data class StructuredDescriptionContentRenderer(
                  val items: List<Item?>?
             ) {
                 data class Item(
                     val videoDescriptionHeaderRenderer: VideoDescriptionHeaderRenderer?,
-                    val expandableVideoDescriptionBodyRenderer: ExpandableVideoDescriptionBodyRenderer?
+                    val expandableVideoDescriptionBodyRenderer: ExpandableVideoDescriptionBodyRenderer?,
+                    val howThisWasMadeSectionViewModel: HowThisWasMadeSectionViewModel?
                 )
             }
             data class MacroMarkersListRenderer(
@@ -265,6 +285,16 @@ internal data class VideoDescriptionHeaderRenderer(
 internal data class ExpandableVideoDescriptionBodyRenderer(
     val descriptionBodyText: TextItem?,
     val label: TextItem?
+)
+
+/**
+ * "How this was made" of the description, in the language of the app: e.g. "Made with AI" over "Sounds or visuals were altered or
+ * fully generated.", or "Auto-dubbed" over "Audio tracks for some languages were automatically generated."
+ */
+internal data class HowThisWasMadeSectionViewModel(
+    val sectionTitle: TextItem?,
+    val bodyHeader: TextItem?,
+    val bodyText: TextItem?
 )
 
 internal data class Factoid(
@@ -311,7 +341,10 @@ internal data class ChapterItemWrapper(
     val title: TextItem?,
     val startMillis: String?,
     val durationMillis: String?,
-    val thumbnailDetails: ThumbnailItem?
+    val thumbnailDetails: ThumbnailItem?,
+
+    // A part of the most replayed graph (MARKER_TYPE_HEATMAP): how much it's watched again, from 0 to 1
+    val intensityScoreNormalized: Double?
 )
 
 internal data class MacroMarkersListItemRenderer(

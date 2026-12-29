@@ -16,6 +16,7 @@ tmp/
 *_bak*
 *_tmp
 *.bak*
+*.new*
 /.idea
 *.apk
 *.7z
@@ -30,3 +31,15 @@ tmp/
 .externalNativeBuild
 fabric.properties
 *BAK.java
+
+bin/
+
+backup/
+
+# Java class files
+*.class
+
+# Eclipse project files
+.classpath
+.project
+.settings/

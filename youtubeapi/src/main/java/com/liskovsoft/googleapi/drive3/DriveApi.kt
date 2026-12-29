@@ -1,5 +1,6 @@
 package com.liskovsoft.googleapi.drive3
 
+import com.liskovsoft.googleapi.drive3.data.About
 import com.liskovsoft.googleapi.drive3.data.FileMetadata
 import com.liskovsoft.googleapi.drive3.data.GeneratedIds
 import com.liskovsoft.googleapi.drive3.data.ListResult
@@ -70,4 +71,11 @@ internal interface DriveApi {
      */
     @GET("https://www.googleapis.com/drive/v3/files")
     fun getList(@Query("q") query: String): Call<ListResult?>
+
+    /**
+     * The email of the Google account signed in: https://developers.google.com/drive/api/reference/rest/v3/about/get. Answered with
+     * Drive's own scope (drive.file), 2026-12-18.
+     */
+    @GET("https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)")
+    fun getAbout(): Call<About?>
 }

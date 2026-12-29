@@ -2,6 +2,8 @@ package com.liskovsoft.youtubeapi.service.data;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+
+import com.liskovsoft.mediaserviceinterfaces.data.FeedbackEndpoint;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata;
 import com.liskovsoft.sharedutils.helpers.Helpers;
@@ -24,12 +26,14 @@ public class YouTubeMediaItem implements MediaItem {
     private CharSequence mSecondTitle;
     private String mVideoId;
     private String mChannelId;
+    private String mChannelHandle;
     private String mPlaylistId;
     private String mCardImageUrl;
     private String mBackgroundImageUrl;
     private String mContentType;
     private boolean mIsLive;
     private boolean mIsShorts;
+    private boolean mHasPortraitThumbnail;
     private boolean mIsUpcoming;
     private String mLengthText;
     private String mBadgeText;
@@ -53,6 +57,9 @@ public class YouTubeMediaItem implements MediaItem {
     private String mParams;
     private String mClickTrackingParams;
     private boolean mIsMovie;
+    private boolean mIsShow;
+    private int mContentFlags;
+    private String mMembersLabel;
     private long mPublishedDate;
     private long mUpdatedDate;
     private String mDescription;
@@ -129,10 +136,13 @@ public class YouTubeMediaItem implements MediaItem {
         video.mVideoPreviewUrl = item.getRichThumbnailUrl();
         video.mIsLive = item.isLive();
         video.mIsShorts = item.isShorts();
+        video.mHasPortraitThumbnail = YouTubeHelper.isPortrait(item.getThumbnails());
         video.mIsUpcoming = item.isUpcoming();
         video.mFeedbackToken = item.getFeedbackToken();
         video.mClickTrackingParams = item.getClickTrackingParams();
         video.mIsMovie = item.isMovie();
+        video.mIsShow = item.isShow();
+        video.mMembersLabel = item.getMembersLabel();
 
         addCommonProps(video);
 
@@ -157,6 +167,7 @@ public class YouTubeMediaItem implements MediaItem {
         video.mPlaylistId = item.getPlaylistId();
         video.mPlaylistIndex = item.getPlaylistIndex();
         video.mChannelId = item.getChannelId();
+        video.mChannelHandle = ServiceHelper.extractChannelHandle(item.getCanonicalChannelUrl());
         // TODO: time conversion doesn't take into account locale specific delimiters
         video.mLengthText = item.getLengthText() != null ? item.getLengthText() : item.getBadgeText();
         video.mBadgeText = item.getBadgeText() != null ? item.getBadgeText() : item.getLengthText();
@@ -165,9 +176,11 @@ public class YouTubeMediaItem implements MediaItem {
         video.mAuthor = Helpers.toString(item.getUserName());
         video.mVideoPreviewUrl = item.getRichThumbnailUrl();
         video.mIsLive = item.isLive();
+        video.mHasPortraitThumbnail = YouTubeHelper.isPortrait(item.getThumbnails());
         video.mIsUpcoming = item.isUpcoming();
         video.mFeedbackToken = item.getFeedbackToken();
         video.mClickTrackingParams = item.getClickTrackingParams();
+        video.mMembersLabel = item.getMembersLabel();
 
         addCommonProps(video);
 
@@ -333,6 +346,14 @@ public class YouTubeMediaItem implements MediaItem {
         return mSecondTitle;
     }
 
+    /**
+     * The second title is made of it, the views and the age (see from), so it starts with it when it's known
+     */
+    @Override
+    public String getSecondTitleChannel() {
+        return mAuthor;
+    }
+
     public void setSecondTitle(CharSequence secondTitle) {
         mSecondTitle = secondTitle;
     }
@@ -394,8 +415,40 @@ public class YouTubeMediaItem implements MediaItem {
     }
 
     @Override
+    public int getContentFlags() {
+        return mContentFlags;
+    }
+
+    /**
+     * What the Hide content filters of its row found it to be (see YouTubeHelper.filterIfNeeded)
+     */
+    public void setContentFlags(int flags) {
+        mContentFlags = flags;
+    }
+
+    @Override
+    public boolean hasPortraitThumbnail() {
+        return mHasPortraitThumbnail;
+    }
+
+    @Override
+    public boolean isDateMissing() {
+        return false;
+    }
+
+    @Override
     public boolean isMovie() {
         return mIsMovie;
+    }
+
+    @Override
+    public boolean isShow() {
+        return mIsShow;
+    }
+
+    @Override
+    public String getMembersLabel() {
+        return mMembersLabel;
     }
 
     @Override
@@ -450,6 +503,11 @@ public class YouTubeMediaItem implements MediaItem {
 
     public void setChannelId(String channelId) {
         mChannelId = channelId;
+    }
+
+    @Override
+    public String getChannelHandle() {
+        return mChannelHandle;
     }
 
     @Override
@@ -530,6 +588,11 @@ public class YouTubeMediaItem implements MediaItem {
 
     @Override
     public String getFeedbackToken2() {
+        return null;
+    }
+
+    @Override
+    public FeedbackEndpoint getFeedbackEndpoint() {
         return null;
     }
 

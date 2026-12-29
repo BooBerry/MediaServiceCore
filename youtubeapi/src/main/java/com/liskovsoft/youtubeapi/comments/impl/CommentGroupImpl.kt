@@ -25,4 +25,21 @@ internal data class CommentGroupImpl(val commentsResult: CommentsResult): Commen
     override fun getComments(): List<CommentItem?>? = commentItems
 
     override fun getNextCommentsKey(): String? = nextCommentsKeyItem
+
+    /**
+     * What the answer lacked, from the outside in. An answer that failed isn't one: no group is made of it (see CommentsServiceInt).
+     */
+    override fun getEmptyReason(): String? {
+        val wrappers = commentItemWrappers
+
+        return when {
+            wrappers?.any { it?.commentThreadRenderer?.comment?.commentRenderer != null || it?.commentRenderer != null } == true -> null
+            commentsResult.continuationContents == null ->
+                if (commentsResult.onResponseReceivedEndpoints != null) "no continuationContents, onResponseReceivedEndpoints instead"
+                else "no continuationContents"
+            itemSectionContinuation == null -> "no itemSectionContinuation"
+            wrappers == null -> "no contents"
+            else -> "${wrappers.size} items, none a comment"
+        }
+    }
 }

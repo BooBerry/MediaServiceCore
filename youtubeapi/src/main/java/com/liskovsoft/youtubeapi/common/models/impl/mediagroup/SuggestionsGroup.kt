@@ -72,13 +72,33 @@ internal data class SuggestionsGroup(val shelf: ShelfRenderer): MediaGroup {
         return mediaItems.isNullOrEmpty()
     }
 
+    override fun getTopic(): Int {
+        return MediaGroup.TOPIC_NONE
+    }
+
+    override fun isChannelRow(): Boolean {
+        return false
+    }
+
+    override fun isSearchTopicRow(): Boolean {
+        return false
+    }
+
+    override fun getRowKind(): Int {
+        return MediaGroup.ROW_KIND_NONE
+    }
+
+    override fun getFilteredVideoCount(): Int {
+        return 0
+    }
+
     companion object {
         fun from(continuation: WatchNextResultContinuation?, baseGroup: MediaGroup?): MediaGroup? {
             if (continuation == null || baseGroup == null) {
                 return null
             }
 
-            val newGroup = SuggestionsGroup(ShelfRenderer(null, null, null, null, null))
+            val newGroup = SuggestionsGroup(ShelfRenderer(null, null, null, null, null, null))
 
             val mediaItems = ArrayList<MediaItem>()
 

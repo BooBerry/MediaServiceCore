@@ -18,6 +18,7 @@ import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -82,9 +83,22 @@ public class YouTubeMPDBuilder implements MPDBuilder {
         mXmlSerializer.setFeature("http://xmlpull.org/v1/doc/features.html#indent-output", true);
     }
 
+    /**
+     * The media's length, to the ms (e.g. PT1971.792S, see MediaItemFormatInfo#getMediaDurationMs()). Its whole seconds
+     * (lengthSeconds, e.g. 1972) are past its end, where the player doesn't get ready
+     */
+    private String getDurationParam() {
+        long durationMs = mInfo.getMediaDurationMs();
+
+        if (durationMs <= 0) {
+            return String.format("PT%sS", mInfo.getLengthSeconds());
+        }
+
+        return String.format(Locale.US, "PT%d.%03dS", durationMs / 1_000, durationMs % 1_000);
+    }
+
     private void writePrologue() {
-        String duration = mInfo.getLengthSeconds();
-        String durationParam = String.format("PT%sS", duration);
+        String durationParam = getDurationParam();
 
         startTag("", "MPD");
         attribute("", "xmlns:xsi", "http://www.w3.org/2001/XMLSchema-instance");
@@ -338,6 +352,32 @@ public class YouTubeMPDBuilder implements MPDBuilder {
         attribute("", "schemeIdUri", "urn:mpeg:DASH:role:2011");
         attribute("", "value", "subtitle");
         endTag("", "Role");
+
+        // In the language the video was made in: the player's track takes the main role (C.ROLE_FLAG_MAIN, see MediaSubtitle#isOriginal).
+        // An Accessibility, not a Role: a main Role also makes the track a default one, and ExoPlayer shows that by itself when the
+        // app selects none (subtitles off).
+        if (sub.isOriginal()) {
+            startTag("", "Accessibility");
+            attribute("", "schemeIdUri", "urn:mpeg:DASH:role:2011");
+            attribute("", "value", "main");
+            endTag("", "Accessibility");
+        }
+
+        // The same, for the auto-generated subtitles: the alternate role (C.ROLE_FLAG_ALTERNATE, see MediaSubtitle#isOriginalAuto)
+        if (sub.isOriginalAuto()) {
+            startTag("", "Accessibility");
+            attribute("", "schemeIdUri", "urn:mpeg:DASH:role:2011");
+            attribute("", "value", "alternate");
+            endTag("", "Accessibility");
+        }
+
+        // An auto-dub's transcript: the dub role (C.ROLE_FLAG_DUB, see MediaSubtitle#isAutoDub)
+        if (sub.isAutoDub()) {
+            startTag("", "Accessibility");
+            attribute("", "schemeIdUri", "urn:mpeg:DASH:role:2011");
+            attribute("", "value", "dub");
+            endTag("", "Accessibility");
+        }
     }
 
     private void writeMediaListEpilogue() {
@@ -395,7 +435,7 @@ public class YouTubeMPDBuilder implements MPDBuilder {
     private void writeMediaFormatTag(MediaFormat format) {
         startTag("", "Representation");
 
-        attribute("", "id", format.isDrc() ? format.getITag() + "-drc" : format.getITag());
+        attribute("", "id", createRepresentationId(format));
         attribute("", "codecs", MediaFormatUtils.extractCodecs(format));
         attribute("", "startWithSAP", "1");
         attribute("", "bandwidth", format.getBitrate());
@@ -436,6 +476,28 @@ public class YouTubeMPDBuilder implements MPDBuilder {
         }
 
         endTag("", "Representation");
+    }
+
+    /**
+     * Copies of the same itag differ only by their suffixes: "-sr" (upscaled video), "-vb" (voice boost) and "-drc".<br/>
+     * "-drc" stays last, the player detects it as an id ending.
+     */
+    private static String createRepresentationId(MediaFormat format) {
+        String id = format.getITag();
+
+        if (format.isSr()) {
+            id += "-sr";
+        }
+
+        if (format.isVb()) {
+            id += "-vb";
+        }
+
+        if (format.isDrc()) {
+            id += "-drc";
+        }
+
+        return id;
     }
 
     private void writeSegmentBase(MediaFormat item) {
@@ -523,7 +585,10 @@ public class YouTubeMPDBuilder implements MPDBuilder {
         // Increase offset a bit to compensate previous tweaks
         // Streams to check:
         // https://www.youtube.com/watch?v=drdemkJpgao
-        long offsetUnits = (long) segmentDurationUnits * mInfo.getStartSegmentNum();
+        // The start segment's media time: the samples' times less it are the timeline's (see MediaItemFormatInfo#getStartSegmentTimeUs)
+        long startSegmentTimeUs = mInfo.getStartSegmentTimeUs();
+        // The units are microseconds (unitsPerSecond): not scaled, the product overflows on a long stream (20 million s)
+        long offsetUnits = startSegmentTimeUs >= 0 ? startSegmentTimeUs : (long) segmentDurationUnits * mInfo.getStartSegmentNum();
 
         String segmentDurationUnitsStr = String.valueOf(segmentDurationUnits);
         // Use offset to sync player timeline with MPD timeline!!!

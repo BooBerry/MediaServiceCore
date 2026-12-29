@@ -11,13 +11,18 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.youtubeapi.common.helpers.AppConstants;
 
+import java.io.UnsupportedEncodingException;
+import java.net.URLDecoder;
 import java.text.DecimalFormat;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
+import java.util.TimeZone;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -48,24 +53,50 @@ public class ServiceHelper {
 
     /**
      * Convert YouTube video length text to milliseconds<br/>
-     * Example of input text: <b>4:44:51</b>
+     * Example of input text: <b>4:44:51</b>, or <b>4.44.51</b> in the languages that write the time with periods (e.g. Danish,
+     * Finnish, Indonesian)
      * @param lengthText video length
-     * @return length in milliseconds
+     * @return length in milliseconds, 0 for a text that isn't one (e.g. LIVE, 20 videos), -1 for none or one with a comma
      */
     public static long timeTextToMillis(String lengthText) {
         if (lengthText == null || lengthText.contains(",")) {
             return -1;
         }
 
-        String[] timeParts = lengthText.split(TIME_TEXT_DELIM);
+        String[] timeParts = lengthText.split(isPeriodTimeText(lengthText) ? "\\." : TIME_TEXT_DELIM);
         int length = timeParts.length;
 
-        // TODO: time conversion doesn't take into account locale specific delimiters (e.g ".", ",")
         int hours = Helpers.parseInt(timeParts, length - 3, 0);
         int minutes = Helpers.parseInt(timeParts, length - 2, 0);
         int seconds = Helpers.parseInt(timeParts, length - 1, 0);
 
         return TimeUnit.HOURS.toMillis(hours) + TimeUnit.MINUTES.toMillis(minutes) + TimeUnit.SECONDS.toMillis(seconds);
+    }
+
+    /**
+     * A length written with periods (e.g. "44.29", "1.05.33"): two or three groups of digits, each but the first of two digits.
+     * Not a number with a fraction (e.g. "1.5", a badge's "1.2K"): its groups are otherwise.
+     */
+    private static boolean isPeriodTimeText(String lengthText) {
+        if (lengthText.contains(TIME_TEXT_DELIM)) {
+            return false;
+        }
+
+        String[] parts = lengthText.split("\\.", -1);
+
+        if (parts.length < 2 || parts.length > 3) {
+            return false;
+        }
+
+        for (int i = 0; i < parts.length; i++) {
+            String part = parts[i];
+
+            if (!Helpers.isInteger(part) || !Character.isDigit(part.charAt(0)) || (i > 0 && part.length() != 2)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public static String millisToTimeText(long millis) {
@@ -185,6 +216,25 @@ public class ServiceHelper {
         }
 
         return true;
+    }
+
+    /**
+     * Unix seconds (e.g. "1797850800") as the microformat writes its timestamps ("2026-12-21T07:00:00+00:00", see
+     * DateHelper#toUnixTimeMs). Null when it isn't a whole number.
+     */
+    public static String toUtcTimestamp(String unixSeconds) {
+        if (unixSeconds == null) {
+            return null;
+        }
+
+        try {
+            long seconds = Long.parseLong(unixSeconds.trim());
+            SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'+00:00'", Locale.US);
+            format.setTimeZone(TimeZone.getTimeZone("UTC"));
+            return format.format(new Date(seconds * 1_000));
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     public static long toMillis(String currentTimeSec) {
@@ -319,6 +369,62 @@ public class ServiceHelper {
         }
 
         return randomId.toString();
+    }
+
+    /**
+     * Extract the channel handle from a text like <b>"Channel Name • @handle"</b> or an url like <b>"/@handle"</b>.<br/>
+     * The url might be percent-encoded.
+     * @return the handle with the leading "@" or null
+     */
+    @Nullable
+    public static String extractChannelHandle(String text) {
+        if (text == null) {
+            return null;
+        }
+
+        // Only urls are encoded. A plain text may contain a literal "%" (e.g. "100% Channel")
+        if (text.startsWith("/") && text.contains("%")) {
+            try {
+                text = URLDecoder.decode(text, "UTF-8");
+            } catch (UnsupportedEncodingException | IllegalArgumentException e) {
+                return null;
+            }
+        }
+
+        int start = text.lastIndexOf('@');
+
+        if (start < 0) {
+            return null;
+        }
+
+        // Should be a separate word or an url part, not an email-like text
+        if (start > 0) {
+            char prev = text.charAt(start - 1);
+            if (prev != '/' && !Character.isWhitespace(prev)) {
+                return null;
+            }
+        }
+
+        int end = start + 1;
+
+        while (end < text.length()) {
+            int codePoint = text.codePointAt(end);
+            if (!isHandleCharacter(codePoint)) {
+                break;
+            }
+            end += Character.charCount(codePoint);
+        }
+
+        return end > start + 1 ? text.substring(start, end) : null;
+    }
+
+    /**
+     * Handles can contain letters (with their combining marks), digits, underscores, hyphens, dots and middle dots.
+     */
+    private static boolean isHandleCharacter(int codePoint) {
+        int type = Character.getType(codePoint);
+        return Character.isLetterOrDigit(codePoint) || type == Character.NON_SPACING_MARK || type == Character.COMBINING_SPACING_MARK
+                || codePoint == '_' || codePoint == '-' || codePoint == '.' || codePoint == '·';
     }
 
     public static void sleep(long time) {

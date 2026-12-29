@@ -22,11 +22,14 @@ public class YouTubeMediaGroup implements MediaGroup {
     private final int mType;
     private String mTitle;
     private List<MediaItem> mMediaItems;
+    // Every item, also the ones the Hide content filters left out, while some are (see getAllMediaItems)
+    private List<MediaItem> mAllMediaItems;
     public String mNextPageKey;
     private String mChannelUrl;
     private String mChannelId;
     private String mParams;
     private String mReloadPageKey;
+    private boolean mIsKeptOnDevice;
 
     public YouTubeMediaGroup(int type) {
         mType = type;
@@ -208,6 +211,20 @@ public class YouTubeMediaGroup implements MediaGroup {
 
     public void setMediaItems(List<MediaItem> items) {
         mMediaItems = items;
+        mAllMediaItems = null; // not the ones of the items given
+    }
+
+    @Override
+    public List<MediaItem> getAllMediaItems() {
+        return mAllMediaItems;
+    }
+
+    /**
+     * Every item of the row, also the ones the Hide content filters left out of the items (see YouTubeHelper.filterIfNeeded).
+     * After setMediaItems.
+     */
+    public void setAllMediaItems(List<MediaItem> items) {
+        mAllMediaItems = items;
     }
 
     @Override
@@ -244,6 +261,17 @@ public class YouTubeMediaGroup implements MediaGroup {
         return mReloadPageKey;
     }
 
+    /**
+     * The videos of a playlist kept on this device, read from here (see BrowseService2Wrapper)
+     */
+    public boolean isKeptOnDevice() {
+        return mIsKeptOnDevice;
+    }
+
+    public void setKeptOnDevice(boolean keptOnDevice) {
+        mIsKeptOnDevice = keptOnDevice;
+    }
+
     @Override
     public String getNextPageKey() {
         return mNextPageKey;
@@ -256,6 +284,31 @@ public class YouTubeMediaGroup implements MediaGroup {
     @Override
     public boolean isEmpty() {
         return mMediaItems == null || mMediaItems.isEmpty();
+    }
+
+    @Override
+    public int getTopic() {
+        return TOPIC_NONE;
+    }
+
+    @Override
+    public boolean isChannelRow() {
+        return false;
+    }
+
+    @Override
+    public boolean isSearchTopicRow() {
+        return false;
+    }
+
+    @Override
+    public int getRowKind() {
+        return ROW_KIND_NONE;
+    }
+
+    @Override
+    public int getFilteredVideoCount() {
+        return 0;
     }
 
     private static MediaGroup create(YouTubeMediaGroup baseGroup, List<GridTab> tabs) {

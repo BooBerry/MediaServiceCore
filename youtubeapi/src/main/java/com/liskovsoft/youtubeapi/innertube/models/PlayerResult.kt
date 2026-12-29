@@ -18,8 +18,31 @@ internal data class PlayerResult(
         val status: String?,
         val reason: String?,
         val playableInEmbed: Boolean?,
-        val errorScreen: ErrorScreen?
+        val errorScreen: ErrorScreen?,
+        /**
+         * Of one refused for the viewer's age (see VideoInfo#isAgeGated)
+         */
+        val desktopLegacyAgeGateReason: Int?,
+        /**
+         * Of a premiere or a live stream yet to start: its slate, with when it's to start (see VideoInfo#getStartTimestamp)
+         */
+        val liveStreamability: LiveStreamability?
     ) {
+        data class LiveStreamability(
+            val liveStreamabilityRenderer: LiveStreamabilityRenderer?
+        ) {
+            data class LiveStreamabilityRenderer(
+                val offlineSlate: OfflineSlate?
+            ) {
+                data class OfflineSlate(
+                    val liveStreamOfflineSlateRenderer: LiveStreamOfflineSlateRenderer?
+                ) {
+                    data class LiveStreamOfflineSlateRenderer(
+                        val scheduledStartTime: String?
+                    )
+                }
+            }
+        }
         data class ErrorScreen(
             val playerLegacyDesktopYpcTrailerRenderer: PlayerLegacyDesktopYpcTrailerRenderer?,
             val playerErrorMessageRenderer: PlayerErrorMessageRenderer?
@@ -114,6 +137,7 @@ internal data class StreamingFormat(
     val fps: Int?,
     val qualityLabel: String?,
     val projectionType: String?,
+    val xtags: String?,
     val averageBitrate: Int?,
     val approxDurationMs: String?,
     val targetDurationSec: Int?,
@@ -121,11 +145,13 @@ internal data class StreamingFormat(
     val qualityOrdinal: String?,
     // audio
     val highReplication: Boolean?,
+    val audioTrack: AudioTrack?,
     val audioSampleRate: String?,
     val audioChannels: Int?,
     val loudnessDb: Float?,
     val trackAbsoluteLoudnessLkfs: Float?,
     val isDrc: Boolean?,
+    val isVb: Boolean?,
     /**
      * New format type FORMAT_STREAM_TYPE_OTF or null
      */
@@ -140,13 +166,30 @@ internal data class StreamingFormat(
 
     // AdaptiveFormat
     val initRange: Range?,
-    val indexRange: Range?
+    val indexRange: Range?,
+
+    // A live stream's caption format (text/mp4): the caption track it carries
+    val captionTrack: FormatCaptionTrack?
 ) {
     data class Range(
         val start: String?,
         val end: String?
     )
 }
+
+internal data class FormatCaptionTrack(
+    val displayName: String?,
+    val vssId: String?,
+    val languageCode: String?,
+    val kind: String?
+)
+
+internal data class AudioTrack(
+    val displayName: String?,
+    val id: String?,
+    val audioIsDefault: Boolean?,
+    val isAutoDubbed: Boolean?
+)
 
 internal data class CaptionTrack(
     val baseUrl: String?,
@@ -174,5 +217,7 @@ internal data class VideoDetails(
     val isLiveContent: Boolean?,
     val isOwnerViewing: Boolean?,
     val thumbnail: ThumbnailItem?,
-    val isLowLatencyLiveStream: Boolean?
+    val isLowLatencyLiveStream: Boolean?,
+    val isLiveDvrEnabled: Boolean?, // of a live stream. Null when the answer doesn't say.
+    val latencyClass: String? = null // of a live stream, e.g. MDE_STREAM_OPTIMIZATIONS_RENDERER_LATENCY_LOW. Null when it doesn't say.
 )

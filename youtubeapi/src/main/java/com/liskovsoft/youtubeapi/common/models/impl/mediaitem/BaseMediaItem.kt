@@ -5,6 +5,7 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata
 import com.liskovsoft.sharedutils.helpers.Helpers
 import com.liskovsoft.googlecommon.common.helpers.ServiceHelper
 import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper
+import com.liskovsoft.mediaserviceinterfaces.data.FeedbackEndpoint
 import kotlin.math.abs
 
 open class BaseMediaItem : MediaItem {
@@ -30,6 +31,8 @@ open class BaseMediaItem : MediaItem {
         get() = field ?: playlistParamsItem
     private var _isShortsItem: Boolean? = null
         get() = field ?: isShortsItem
+    private var _contentFlags = 0
+    private var isSecondTitleSet = false
 
     private val _id by lazy { hashCode() }
     // TODO: time conversion doesn't take into account locale specific delimiters
@@ -41,6 +44,7 @@ open class BaseMediaItem : MediaItem {
     protected open val videoIdItem: String? = null
     protected open val titleItem: String? = null
     protected open val secondTitleItem: CharSequence? = null
+    protected open val secondTitleChannelItem: String? = null
     protected open val subTitle: CharSequence? = null
     protected open val userName: String? = null
     protected open val publishedTime: String? = null
@@ -53,18 +57,26 @@ open class BaseMediaItem : MediaItem {
     protected open val playlistIdItem: String? = null
     protected open val playlistIndexItem: Int? = null
     protected open val channelIdItem: String? = null
+    protected open val channelHandleItem: String? = null
     protected open val playlistParamsItem: String? = null
     protected open val isLiveItem: Boolean? = null
     protected open val isUpcomingItem: Boolean? = null
     protected open val isShortsItem: Boolean? = null
+    protected open val hasPortraitThumbnailItem: Boolean? = null
+    protected open val isDateMissingItem: Boolean? = null
     protected open val isMovieItem: Boolean? = null
+    protected open val isShowItem: Boolean? = null
+    protected open val membersLabelItem: String? = null
+    protected open val channelTabItem: Int? = null
     protected open val feedbackTokenItem: String? = null
     protected open val feedbackTokenItem2: String? = null
+    protected open val feedbackEndpointItem: FeedbackEndpoint? = null
     protected open val percentWatchedItem: Int? = null
     protected open val startTimeSecondsItem: Int? = null
     protected open val hasNewContentItem: Boolean? = null
     protected open val hasUploadsItem: Boolean? = null
     protected open val searchQueryItem: String? = null
+    protected open val clickTrackingParamsItem: String? = null
 
     protected companion object {
         //var sId: Int = 0
@@ -108,8 +120,13 @@ open class BaseMediaItem : MediaItem {
         return _secondTitleItem
     }
 
+    override fun getSecondTitleChannel(): String? {
+        return secondTitleChannelItem
+    }
+
     fun setSecondTitle(details: CharSequence?) {
         _secondTitleItem = details
+        isSecondTitleSet = true
     }
 
     override fun getVideoId(): String? {
@@ -164,6 +181,10 @@ open class BaseMediaItem : MediaItem {
         _channelIdItem = channelId
     }
 
+    override fun getChannelHandle(): String? {
+        return channelHandleItem
+    }
+
     override fun getPlaylistIndex(): Int {
         return _playlistIndexItem ?: -1
     }
@@ -188,8 +209,40 @@ open class BaseMediaItem : MediaItem {
         _isShortsItem = isShorts
     }
 
+    override fun getContentFlags(): Int {
+        return _contentFlags
+    }
+
+    /**
+     * What the Hide content filters of its row found it to be (see BaseMediaGroup.findContentFlags, MediaItem.getContentFlags)
+     */
+    fun setContentFlags(flags: Int) {
+        _contentFlags = flags
+    }
+
+    override fun hasPortraitThumbnail(): Boolean {
+        return hasPortraitThumbnailItem ?: false
+    }
+
+    override fun isDateMissing(): Boolean {
+        // A second title given afterwards (e.g. the metadata of the video, see sync) has the date
+        return isShorts() && !isLive() && !isUpcoming() && isDateMissingItem == true && !isSecondTitleSet
+    }
+
     override fun isMovie(): Boolean {
         return isMovieItem ?: false
+    }
+
+    override fun isShow(): Boolean {
+        return isShowItem ?: false
+    }
+
+    override fun getMembersLabel(): String? {
+        return membersLabelItem
+    }
+
+    override fun getChannelTab(): Int {
+        return channelTabItem ?: MediaItem.CHANNEL_TAB_NONE
     }
 
     override fun hasNewContent(): Boolean {
@@ -220,6 +273,10 @@ open class BaseMediaItem : MediaItem {
         return feedbackTokenItem2
     }
 
+    override fun getFeedbackEndpoint(): FeedbackEndpoint? {
+        return feedbackEndpointItem
+    }
+
     override fun getContentType(): String? {
         return null
     }
@@ -229,7 +286,7 @@ open class BaseMediaItem : MediaItem {
     }
 
     override fun getClickTrackingParams(): String? {
-        return null
+        return clickTrackingParamsItem
     }
 
     override fun getSearchQuery(): String? {

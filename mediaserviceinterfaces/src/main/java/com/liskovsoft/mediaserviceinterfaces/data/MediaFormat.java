@@ -12,12 +12,22 @@ public interface MediaFormat extends Comparable<MediaFormat> {
     String getMimeType();
     String getITag();
     boolean isDrc();
+    /**
+     * Voice boost variant (speech enhanced, music/ambience lowered). YouTube serves it as a separate copy of the same itag.
+     */
+    boolean isVb();
+    /**
+     * Upscaled by YouTube's servers from a lower resolution ("super resolution"), e.g. the 1080p of a video uploaded in 720p. It may
+     * have the itag of a real format.
+     */
+    boolean isSr();
 
     // DASH
     String getClen();
     String getBitrate();
     String getProjectionType();
     String getXtags();
+    String getAudioTrackId();
     int getWidth();
     int getHeight();
     String getIndex();
@@ -34,6 +44,15 @@ public interface MediaFormat extends Comparable<MediaFormat> {
     int getTargetDurationSec();
     int getMaxDvrDurationSec();
     int getApproxDurationMs();
+    /**
+     * A live stream's captions come as formats of their own, segmented like the audio and video. The name of the caption track
+     * such a format carries (as a video's subtitles name it, auto-generated ones ending with the translate marker), or null
+     */
+    String getCaptionName();
+    /**
+     * The id of the caption track a live caption format carries (see getCaptionName), or null
+     */
+    String getCaptionVssId();
 
     // Other/Regular
     String getQuality();

@@ -2,6 +2,7 @@ package com.liskovsoft.youtubeapi.service.internal;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 
 import com.liskovsoft.googlecommon.common.models.auth.AccessToken;
 import com.liskovsoft.mediaserviceinterfaces.SignInService.OnAccountChange;
@@ -22,45 +23,23 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService;
 import io.reactivex.Observable;
 
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 public class YouTubeAccountManager {
     private static final String TAG = YouTubeAccountManager.class.getSimpleName();
     private static YouTubeAccountManager sInstance;
-    private boolean mStorageSynced;
+    /**
+     * Between the name and the number of the profile of an account whose name another account has (see assignProfileNames)
+     */
+    private static final String PROFILE_NUMBER_DELIM = "#";
+    private final Object mRestoreLock = new Object();
+    private volatile boolean mRestored;
+    private volatile boolean mStorageSynced;
     private final YouTubeSignInService mSignInService;
     private final WeakHashSet<OnAccountChange> mListeners = new WeakHashSet<>();
     /**
-     * Fix ConcurrentModificationException when using {@link #getSelectedAccount()}
+     * In the same order on every device and every start (see AccountList)
      */
-    private final List<Account> mAccounts = new CopyOnWriteArrayList<Account>() {
-        @Override
-        public boolean add(Account account) {
-            if (account == null) {
-                return false;
-            }
-
-            mergeAndRemove(account);
-
-            return super.add(account);
-        }
-
-        private void mergeAndRemove(Account account) {
-            int index = indexOf(account);
-
-            if (index != -1) {
-                Account matched = get(index);
-
-                // Don't remove these lines or you won't be able to enter to the account.
-                while (contains(account)) {
-                    remove(account);
-                }
-
-                // Do merge after the remove not before!!!
-                ((YouTubeAccount) account).merge(matched);
-            }
-        }
-    };
+    private final List<Account> mAccounts = new AccountList();
 
     private YouTubeAccountManager(YouTubeSignInService signInService) {
         mSignInService = signInService;
@@ -97,8 +76,165 @@ public class YouTubeAccountManager {
         });
     }
 
+    /**
+     * Signs the account in to the YouTube VR app (see SignInService#vrSignInObserve). The sign-in's Google account has to be the
+     * account's: else its token would go with this account's videos as another one's. Kept with this account only, not its brand
+     * accounts, which sign in on their own.
+     */
+    public Observable<String> vrSignInObserve(Account account) {
+        return RxHelper.createLong(emitter -> {
+            if (!(account instanceof YouTubeAccount)) {
+                RxHelper.onError(emitter, "No account to sign in to the VR app");
+                return;
+            }
+
+            UserCode userCode = getAuthService().getVrUserCode();
+
+            emitter.onNext(userCode.getUserCode());
+
+            try {
+                AccessToken token = getAuthService().getVrAccessTokenWait(userCode);
+                // Its lifetime counts from the answer: a few seconds late at most, within the margin it's made again in (see AuthHeader)
+                long createdMs = System.currentTimeMillis();
+                String authorization = String.format("%s %s", token.getTokenType(), token.getAccessToken());
+                checkVrAccount(account, getAuthService().getAccounts(authorization));
+                setVrRefreshToken((YouTubeAccount) account, token.getRefreshToken());
+                // Its first VR request doesn't make another
+                mSignInService.onVrSignedIn(token.getRefreshToken(), token, createdMs);
+
+                emitter.onComplete();
+            } catch (InterruptedException e) {
+                // NOP
+            }
+        });
+    }
+
+    /**
+     * The VR sign-in's accounts (see vrSignInObserve) have the account's email. One without an email isn't checked: a stored account
+     * has one since its first start.
+     * @throws IllegalStateException when they don't, naming the emails it was signed in with
+     */
+    @VisibleForTesting
+    static void checkVrAccount(Account account, List<AccountInt> vrAccounts) {
+        if (account.getEmail() == null) {
+            return;
+        }
+
+        StringBuilder emails = new StringBuilder();
+
+        for (AccountInt vrAccount : vrAccounts) {
+            if (account.getEmail().equalsIgnoreCase(vrAccount.getEmail())) {
+                return;
+            }
+
+            if (vrAccount.getEmail() != null && emails.indexOf(vrAccount.getEmail()) == -1) {
+                emails.append(emails.length() > 0 ? ", " : "").append(vrAccount.getEmail());
+            }
+        }
+
+        throw new IllegalStateException(String.format("The VR app was signed in to %s, not %s",
+                emails.length() > 0 ? emails : "another account", account.getEmail()));
+    }
+
+    /**
+     * Of the account only: the stored one (the one given may be a copy the accounts were read again over, see syncStorage)
+     * @param token null: forgotten
+     */
+    private void setVrRefreshToken(YouTubeAccount account, @Nullable String token) {
+        String oldToken = account.getVrRefreshToken();
+
+        for (Account stored : mAccounts) {
+            YouTubeAccount youTubeAccount = (YouTubeAccount) stored;
+
+            if (youTubeAccount.equals(account)) {
+                youTubeAccount.setVrRefreshToken(token);
+            }
+        }
+
+        account.setVrRefreshToken(token);
+        persistAccounts();
+        mSignInService.onVrSignInChanged(oldToken);
+    }
+
+    public void removeVrSignIn(Account account) {
+        if (account instanceof YouTubeAccount) {
+            setVrRefreshToken((YouTubeAccount) account, null);
+        }
+    }
+
+    /**
+     * The VR sign-in was taken back (e.g. "AuthError: invalid_grant"): forgotten by each account that has it, which then go without it
+     */
+    public void forgetVrRefreshToken(String token) {
+        boolean isForgotten = false;
+
+        for (Account stored : mAccounts) {
+            YouTubeAccount youTubeAccount = (YouTubeAccount) stored;
+
+            if (token.equals(youTubeAccount.getVrRefreshToken())) {
+                youTubeAccount.setVrRefreshToken(null);
+                isForgotten = true;
+            }
+        }
+
+        if (isForgotten) {
+            persistAccounts();
+        }
+    }
+
+    /**
+     * Its Google Drive sign-in (see GoogleSignInService#signInObserve(Account)), of the account only: the stored one (the one given may
+     * be a copy the accounts were read again over, see syncStorage)
+     * @param token null: forgotten
+     */
+    public void setDriveRefreshToken(Account account, @Nullable String token) {
+        if (!(account instanceof YouTubeAccount)) {
+            return;
+        }
+
+        // Restored before the lock, which their restore takes after its own
+        List<Account> accounts = getAccounts();
+
+        // Not between the merge and the replace of an account read again (see AccountList#add, syncStorage, at the start as the move
+        // of the shared Drive sign-ins): the replacing one would go without it
+        synchronized (mAccounts) {
+            for (Account stored : accounts) {
+                YouTubeAccount youTubeAccount = (YouTubeAccount) stored;
+
+                if (youTubeAccount.equals(account)) {
+                    youTubeAccount.setDriveRefreshToken(token);
+                }
+            }
+        }
+
+        ((YouTubeAccount) account).setDriveRefreshToken(token);
+        persistAccounts();
+    }
+
+    /**
+     * The Drive sign-in was taken back (e.g. "AuthError: invalid_grant"): forgotten by each account that has it, which then sign in again
+     */
+    public void forgetDriveRefreshToken(String token) {
+        boolean isForgotten = false;
+
+        for (Account stored : getAccounts()) {
+            YouTubeAccount youTubeAccount = (YouTubeAccount) stored;
+
+            if (token.equals(youTubeAccount.getDriveRefreshToken())) {
+                youTubeAccount.setDriveRefreshToken(null);
+                isForgotten = true;
+            }
+        }
+
+        if (isForgotten) {
+            persistAccounts();
+        }
+    }
+
     @Nullable
     public List<Account> getAccounts() {
+        restoreAccountsOnce();
+
         return mAccounts;
     }
 
@@ -175,6 +311,8 @@ public class YouTubeAccountManager {
     }
 
     public Account getSelectedAccount() {
+        restoreAccountsOnce();
+
         for (Account account : mAccounts) {
             if (account != null && account.isSelected()) {
                 return account;
@@ -185,7 +323,28 @@ public class YouTubeAccountManager {
     }
 
     private void persistAccounts() {
+        assignProfileNames(mAccounts, false);
         setAccountManagerData(Helpers.mergeArray(mAccounts.toArray()));
+    }
+
+    /**
+     * Once, by the first that needs them: the init runs on a thread of its own (see YouTubeSignInService), and the accounts
+     * can be needed before it does (e.g. the home screen channels, updated with nothing else of the app running)
+     */
+    private void restoreAccountsOnce() {
+        if (mRestored) {
+            return;
+        }
+
+        synchronized (mRestoreLock) {
+            // Not stored yet
+            if (mRestored || GlobalPreferences.sInstance == null) {
+                return;
+            }
+
+            restoreAccounts();
+            mRestored = true;
+        }
     }
 
     private void restoreAccounts() {
@@ -200,7 +359,52 @@ public class YouTubeAccountManager {
             }
         }
 
+        if (assignProfileNames(mAccounts, true)) {
+            setAccountManagerData(Helpers.mergeArray(mAccounts.toArray()));
+        }
+
         //notifyListeners();
+    }
+
+    /**
+     * Each account gets a profile of its own (see Account.getProfileName): the one named after it, or, when another account has
+     * that one, the name and the first number free.
+     * @param isRestored restored without one: the accounts with the same name shared the profile named after them. The ones that
+     *                   get another start as a copy of it (see Account.getSharedProfileName).
+     * @return any account got one
+     */
+    static boolean assignProfileNames(List<Account> accounts, boolean isRestored) {
+        boolean isAssigned = false;
+
+        for (Account account : accounts) {
+            YouTubeAccount youTubeAccount = (YouTubeAccount) account;
+
+            if (youTubeAccount.hasProfileName()) {
+                continue;
+            }
+
+            String nameProfileName = youTubeAccount.getNameProfileName();
+            String profileName = nameProfileName;
+
+            for (int number = 2; isProfileNameTaken(accounts, profileName); number++) {
+                profileName = nameProfileName + PROFILE_NUMBER_DELIM + number;
+            }
+
+            youTubeAccount.setProfileName(profileName, isRestored && !profileName.equals(nameProfileName) ? nameProfileName : null);
+            isAssigned = true;
+        }
+
+        return isAssigned;
+    }
+
+    private static boolean isProfileNameTaken(List<Account> accounts, String profileName) {
+        for (Account account : accounts) {
+            if (((YouTubeAccount) account).hasProfileName() && profileName.equals(account.getProfileName())) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void setAccountManagerData(String data) {
@@ -226,7 +430,7 @@ public class YouTubeAccountManager {
     }
 
     public void init() {
-        restoreAccounts();
+        restoreAccountsOnce();
     }
 
     public void addOnAccountChange(OnAccountChange listener) {
@@ -255,37 +459,82 @@ public class YouTubeAccountManager {
 
     private void onAccountChanged() {
         mSignInService.invalidateCache();
+        // The new account's VR header, ahead of its first video (see YouTubeSignInService#prefetchVrAuthHeader)
+        mSignInService.prefetchVrAuthHeader();
         AppService.instance().invalidateCache(); // regenerate visitor data
-        VideoInfoService.instance().resetInfoType(); // reset to the default format
+        // Fetched as the account before (e.g. a focused card's, ahead): the same video opened next took them. After the header's: a fetch
+        // that starts from here on is the new account's, one running keeps nothing.
+        FormatInfoWrapper.invalidateCache();
+        FormatInfoWrapper.resetFormatForAccount();
 
         notifyListeners();
     }
 
+    public boolean isStorageSynced() {
+        return mStorageSynced;
+    }
+
     /**
-     * Sync avatars, names and emails
+     * The ones to sync the avatars, names and emails with, once (see syncStorage). Fetched apart: this makes a request.
+     * @return null when synced already, none is stored or they can't be fetched
      */
-    public void syncStorage() {
+    @Nullable
+    public List<AccountInt> getAccountsToSync() {
         if (mStorageSynced)
-            return;
+            return null;
 
         List<Account> storedAccounts = getAccounts();
 
-        if (storedAccounts != null && !storedAccounts.isEmpty()) {
-            List<AccountInt> newAccounts = getAuthService().getAccounts();
+        if (storedAccounts == null || storedAccounts.isEmpty()) {
+            return null;
+        }
 
+        return getAuthService().getAccounts();
+    }
+
+    /**
+     * Sync avatars, names and emails
+     * @param newAccounts the ones fetched with the selected account's authorization (see getAccountsToSync)
+     */
+    public void syncStorage(@Nullable List<AccountInt> newAccounts) {
+        if (mStorageSynced)
+            return;
+
+        if (newAccounts != null) {
             Account selectedAccount = getSelectedAccount();
+            // They're the accounts of the selected one's sign-in (see persistRefreshToken). Matched by it, not by the name,
+            // which changes, e.g. when a channel is created: else the renamed account is added apart and the selected one stays stale.
+            String refreshToken = selectedAccount != null ? ((YouTubeAccount) selectedAccount).getRefreshToken() : null;
 
-            if (newAccounts != null) {
-                for (AccountInt newAccount : newAccounts) {
-                    YouTubeAccount account = YouTubeAccount.from(newAccount);
-                    account.setSelected(account.equals(selectedAccount));
-                    addAccount(account);
+            for (AccountInt newAccount : newAccounts) {
+                YouTubeAccount account = readAgain(mAccounts, YouTubeAccount.from(newAccount), refreshToken);
+
+                if (account == null) {
+                    continue;
                 }
-                persistAccounts();
+
+                account.setSelected(account.equals(selectedAccount));
+                addAccount(account);
             }
+            persistAccounts();
         }
 
         mStorageSynced = true;
+    }
+
+    /**
+     * The account of the sign-in as YouTube has it now, with the sign-in's token (see syncStorage). Null when it isn't stored: the
+     * user removed it, and adding it again brought it back on every start. A profile made on YouTube since comes with the next
+     * sign-in (see persistRefreshToken).
+     */
+    @Nullable
+    static YouTubeAccount readAgain(List<Account> storedAccounts, YouTubeAccount account, @Nullable String refreshToken) {
+        // Before the match: by the token, the account renamed since is still the stored one
+        if (refreshToken != null) {
+            account.setRefreshToken(refreshToken);
+        }
+
+        return storedAccounts.contains(account) ? account : null;
     }
 
     private void notifyListeners() {

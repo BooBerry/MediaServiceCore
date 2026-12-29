@@ -82,13 +82,26 @@ internal data class RichSectionRenderer(
 
 internal data class TvSurfaceContentRenderer(
     val content: Content?,
-    val continuation: ContinuationItem?
+    val continuation: ContinuationItem?,
+    val header: Header? = null // TV, a channel's page
 ) {
     data class Content(
         val sectionListRenderer: ShelfListWrapper?,
         val gridRenderer: GridRenderer?, // TV
         val twoColumnRenderer: TwoColumnRenderer? // TV
     )
+    data class Header(
+        val channelHeaderRenderer: ChannelHeaderRenderer?
+    ) {
+        data class ChannelHeaderRenderer(
+            val backgroundImage: ThumbnailItem?, // The art of the channel, whole (16:9): up to 2120x1192
+            val buttons: List<Button?>? // Play mix, Subscribe, Join
+        ) {
+            data class Button(
+                val subscribeButtonRenderer: SubscribeButtonRenderer?
+            )
+        }
+    }
 }
 
 internal data class TwoColumnRenderer(

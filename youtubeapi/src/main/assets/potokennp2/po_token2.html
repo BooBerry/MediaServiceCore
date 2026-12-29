@@ -129,7 +129,8 @@ function loadBotGuard(challengeData) {
     };
   };
 
-  this.syncSnapshotFunction = this.vm.a(this.program, vmFunctionsCallback, true, this.userInteractionElement, function () {/** no-op */ }, [ [], [] ])[0]
+  // The arguments YouTube's own page gives BotGuard: no user interaction element, and the callbacks it calls with theirs
+  this.syncSnapshotFunction = this.vm.a(this.program, vmFunctionsCallback, true, undefined, function (a, b, c, d) {}, [ [], [] ], '', false, [function (a, b) {}, function (a) {}, function (a) {}, function (a, b) {}], undefined)[0]
 
   // an asynchronous function runs in the background and it will eventually call
   // `vmFunctionsCallback`, however we need to manually tell JavaScript to pass

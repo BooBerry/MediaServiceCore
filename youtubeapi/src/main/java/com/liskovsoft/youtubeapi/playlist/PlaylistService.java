@@ -25,17 +25,24 @@ public class PlaylistService {
     }
 
     public void addToPlaylist(String playlistId, String videoId) {
-        Call<ActionResult> wrapper =
-                mPlaylistManager.editPlaylist(PlaylistApiHelper.getAddToPlaylistQuery(playlistId, videoId));
-
-        RetrofitHelper.get(wrapper); // ignore result
+        editPlaylist(PlaylistApiHelper.getAddToPlaylistQuery(playlistId, videoId));
     }
 
     public void removeFromPlaylist(String playlistId, String videoId) {
-        Call<ActionResult> wrapper =
-                mPlaylistManager.editPlaylist(PlaylistApiHelper.getRemoveFromPlaylistsQuery(playlistId, videoId));
+        editPlaylist(PlaylistApiHelper.getRemoveFromPlaylistsQuery(playlistId, videoId));
+    }
 
-        RetrofitHelper.get(wrapper); // ignore result
+    public void removeWatched(String playlistId) {
+        editPlaylist(PlaylistApiHelper.getRemoveWatchedQuery(playlistId));
+    }
+
+    /**
+     * Throws when YouTube refused the edit or never got it (e.g. the playlist is full, 5000 videos at most)
+     */
+    private void editPlaylist(String editPlaylistQuery) {
+        Call<ActionResult> wrapper = mPlaylistManager.editPlaylist(editPlaylistQuery);
+
+        RetrofitHelper.getWithErrorsStrict(wrapper);
     }
 
     public void renamePlaylist(String playlistId, String newName) {
@@ -76,7 +83,12 @@ public class PlaylistService {
     private void removeForeignPlaylist(String playlistId) {
         Call<ActionResult> removeWrapper =
                 mPlaylistManager.removeForeignPlaylist(PlaylistApiHelper.getSaveRemoveForeignPlaylistQuery(playlistId));
-        RetrofitHelper.getWithErrors(removeWrapper);
+        ActionResult result = RetrofitHelper.getWithErrors(removeWrapper);
+
+        // The user's own playlist answers 404, which getWithErrors doesn't throw on
+        if (result == null) {
+            throw new IllegalStateException("Not a saved playlist: " + playlistId);
+        }
     }
 
     private void removeUserPlaylist(String playlistId) {
@@ -85,10 +97,28 @@ public class PlaylistService {
         RetrofitHelper.getWithErrors(deleteWrapper);
     }
 
-    public void createPlaylist(String playlistName, String videoId) {
-        Call<ActionResult> wrapper =
-                mPlaylistManager.createPlaylist(PlaylistApiHelper.getCreatePlaylistQuery(playlistName, videoId));
+    /**
+     * @return id of the new playlist
+     */
+    public String createPlaylist(String playlistName, String videoId) {
+        return getNewPlaylistId(mPlaylistManager.createPlaylist(PlaylistApiHelper.getCreatePlaylistQuery(playlistName, videoId)));
+    }
 
-        RetrofitHelper.getWithErrors(wrapper); // ignore result
+    /**
+     * @return id of the new playlist
+     */
+    public String createPlaylist(String playlistName, List<String> videoIds) {
+        return getNewPlaylistId(mPlaylistManager.createPlaylist(PlaylistApiHelper.getCreatePlaylistQuery(playlistName, videoIds)));
+    }
+
+    private static String getNewPlaylistId(Call<ActionResult> wrapper) {
+        ActionResult result = RetrofitHelper.getWithErrors(wrapper);
+        String playlistId = result != null ? result.getPlaylistId() : null;
+
+        if (playlistId == null) {
+            throw new IllegalStateException("Can't create the playlist. Unknown error.");
+        }
+
+        return playlistId;
     }
 }

@@ -8,7 +8,9 @@ internal data class SnippetWrapper(
     val kind: String?,
     val id: String?,
     val snippet: Snippet?,
-    val contentDetails: ContentDetails?
+    val contentDetails: ContentDetails?,
+    val topicDetails: TopicDetails?,
+    val statistics: Statistics? = null
 ) {
     data class Snippet(
         val title: String?,
@@ -40,8 +42,14 @@ internal data class SnippetWrapper(
             val description: String?
         )
     }
+    data class TopicDetails(
+        val topicCategories: List<String?>? // e.g. https://en.wikipedia.org/wiki/Music
+    )
     data class ContentDetails(
         val duration: String?, // PT2H4M4S
         val itemCount: Int? // for playlists
+    )
+    data class Statistics(
+        val viewCount: String? // a number in a string, e.g. "1234567"
     )
 }

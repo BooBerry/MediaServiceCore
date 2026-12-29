@@ -23,10 +23,6 @@ public interface ActionsApi {
     Call<ActionResult> setDislike(@Body String actionQuery);
 
     @Headers("Content-Type: application/json")
-    @POST("https://www.youtube.com/youtubei/v1/like/removedislike")
-    Call<ActionResult> removeDislike(@Body String actionQuery);
-
-    @Headers("Content-Type: application/json")
     @POST("https://www.youtube.com/youtubei/v1/subscription/subscribe")
     Call<ActionResult> subscribe(@Body String actionQuery);
 

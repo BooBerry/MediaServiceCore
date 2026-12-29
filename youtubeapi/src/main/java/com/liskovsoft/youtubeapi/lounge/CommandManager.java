@@ -18,6 +18,8 @@ public interface CommandManager {
     Call<CommandList> getSessionData(@Query("name") String screenName,
                                      @Query("id") String deviceId,
                                      @Query("loungeIdToken") String loungeToken,
+                                     @Query(BindParams.SCREEN_ID_SECRET) String screenIdSecret,
+                                     @Query(BindParams.ENFORCE_SCREEN_ID_SECRET) String enforceScreenIdSecret,
                                      @Field("count") int count);
 
     @FormUrlEncoded
@@ -27,5 +29,7 @@ public interface CommandManager {
                            @Query("loungeIdToken") String loungeToken,
                            @Query("SID") String sessionId,
                            @Query("gsessionid") String gSessionId,
+                           @Query(BindParams.SCREEN_ID_SECRET) String screenIdSecret,
+                           @Query(BindParams.ENFORCE_SCREEN_ID_SECRET) String enforceScreenIdSecret,
                            @FieldMap Map<String, String> fields);
 }

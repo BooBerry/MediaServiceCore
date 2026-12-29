@@ -2,6 +2,7 @@ package com.liskovsoft.youtubeapi.service;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 
 import com.liskovsoft.mediaserviceinterfaces.ContentService;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
@@ -12,12 +13,16 @@ import com.liskovsoft.youtubeapi.actions.ActionsService;
 import com.liskovsoft.youtubeapi.actions.ActionsServiceWrapper;
 import com.liskovsoft.youtubeapi.browse.v2.BrowseService2;
 import com.liskovsoft.youtubeapi.browse.v2.BrowseService2Wrapper;
+import com.liskovsoft.youtubeapi.browse.v2.HistoryShortsCache;
+import com.liskovsoft.youtubeapi.browse.v2.ShortsProbe;
+import com.liskovsoft.youtubeapi.browse.v2.SubscriptionsShortsCache;
+import com.liskovsoft.youtubeapi.browse.v2.WatchedChannelsCache;
+import com.liskovsoft.youtubeapi.channelfeed.ChannelFeedService;
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.SearchContinuationMediaGroup;
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.SearchSectionMediaGroup;
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.SuggestionsGroup;
 import com.liskovsoft.youtubeapi.next.v2.WatchNextService;
 import com.liskovsoft.youtubeapi.next.v2.WatchNextServiceWrapper;
-import com.liskovsoft.youtubeapi.rss.RssService;
 import com.liskovsoft.youtubeapi.search.v1.SearchServiceWrapper;
 import com.liskovsoft.youtubeapi.search.v2.SearchService2;
 import com.liskovsoft.youtubeapi.search.v2.SearchService2Wrapper;
@@ -25,6 +30,8 @@ import com.liskovsoft.youtubeapi.service.internal.MediaServiceData;
 import com.liskovsoft.youtubeapi.utils.UtilsService;
 import com.liskovsoft.youtubeapi.browse.v1.BrowseService;
 import com.liskovsoft.sharedutils.rx.RxHelper;
+import com.liskovsoft.googlecommon.common.helpers.AccountChanges;
+import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.BaseMediaGroup;
 import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper;
 import com.liskovsoft.youtubeapi.search.v1.SearchService;
@@ -34,11 +41,22 @@ import io.reactivex.Observable;
 import io.reactivex.ObservableEmitter;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 class YouTubeContentService implements ContentService {
     private static final String TAG = YouTubeContentService.class.getSimpleName();
+    /**
+     * Of a section's rows (Home, a channel, News): the pages of them read one after another as the section loads, about 4 rows each
+     * (see emitGroupsPartial). The server says whether another follows: News, Music, Sports and Live ended at their second page
+     * (signed out, 2026-12-14). One that never stopped saying so would be read for as long as the section stays open, behind the
+     * player too, every page's rows kept.
+     */
+    @VisibleForTesting
+    static final int MAX_SECTION_LIST_PAGES = 30;
     private static YouTubeContentService sInstance;
 
     private YouTubeContentService() {
@@ -94,6 +112,16 @@ class YouTubeContentService implements ContentService {
     }
 
     @Override
+    public Observable<List<String>> getChannelNamesObserve(String query) {
+        return RxHelper.fromCallable(() -> getSearchService2().getChannelNames(query));
+    }
+
+    @Override
+    public Observable<List<MediaItem>> getChannelsByNameObserve(String name) {
+        return RxHelper.fromCallable(() -> getSearchService2().getChannels(name));
+    }
+
+    @Override
     public MediaGroup getSubscriptions() {
         Log.d(TAG, "Getting subscriptions...");
 
@@ -121,19 +149,60 @@ class YouTubeContentService implements ContentService {
     }
 
     @Override
-    public MediaGroup getRssFeed(String... channelIds) {
+    public MediaGroup getChannelFeed(String... channelIds) {
         if (channelIds == null) {
             return null;
         }
 
         checkSigned();
 
-        return RssService.getFeed(channelIds);
+        return ChannelFeedService.getFeed(Arrays.asList(channelIds));
     }
 
     @Override
-    public Observable<MediaGroup> getRssFeedObserve(String... channelIds) {
-        return RxHelper.fromCallable(() -> getRssFeed(channelIds));
+    public Observable<MediaGroup> getChannelFeedObserve(String... channelIds) {
+        return RxHelper.fromCallable(() -> getChannelFeed(channelIds));
+    }
+
+    @Override
+    public Observable<MediaGroup> getSubscriptionsShortsObserve() {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+
+            return SubscriptionsShortsCache.getOrRead(() -> getBrowseService2().getSubscriptionsShorts());
+        });
+    }
+
+    @Override
+    public void clearSubscriptionsShorts() {
+        SubscriptionsShortsCache.clear();
+    }
+
+    @Override
+    public long getLastChangeTimeMs() {
+        return AccountChanges.getLastChangeTimeMs();
+    }
+
+    @Override
+    public Observable<MediaGroup> getChannelFeedShortsObserve(String... channelIds) {
+        return RxHelper.fromCallable(() -> {
+            if (channelIds == null) {
+                return null;
+            }
+
+            checkSigned();
+
+            return ChannelFeedService.getShortsFeed(Arrays.asList(channelIds));
+        });
+    }
+
+    @Override
+    public Observable<MediaGroup> getChannelShortsObserve(MediaItem channel) {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+
+            return getBrowseService2().getChannelShortsAsGrid(channel);
+        });
     }
 
     @Override
@@ -161,10 +230,10 @@ class YouTubeContentService implements ContentService {
     }
 
     @Override
-    public MediaGroup getSubscribedChannelsByLastViewed() {
+    public MediaGroup getSubscribedChannelsByRelevance() {
         checkSigned();
 
-        return getBrowseService2().getSubscribedChannels();
+        return getBrowseService2().getSubscribedChannelsByRelevance();
     }
 
     @Override
@@ -183,8 +252,8 @@ class YouTubeContentService implements ContentService {
     }
 
     @Override
-    public Observable<MediaGroup> getSubscribedChannelsByLastViewedObserve() {
-        return RxHelper.fromCallable(this::getSubscribedChannelsByLastViewed);
+    public Observable<MediaGroup> getSubscribedChannelsByRelevanceObserve() {
+        return RxHelper.fromCallable(this::getSubscribedChannelsByRelevance);
     }
 
     @Override
@@ -217,6 +286,74 @@ class YouTubeContentService implements ContentService {
     @Override
     public Observable<MediaGroup> getHistoryObserve() {
         return RxHelper.fromCallable(this::getHistory);
+    }
+
+    @Override
+    public List<MediaGroup> getHistoryRows() {
+        Log.d(TAG, "Getting history rows...");
+
+        checkSigned();
+
+        return getBrowseService2().getHistoryRows();
+    }
+
+    @Override
+    public Observable<List<MediaGroup>> getHistoryRowsObserve() {
+        // One emission: the shorts row is there with the videos, not popped in under them
+        return RxHelper.create(emitter -> emitGroups(emitter, getHistoryRows()));
+    }
+
+    @Override
+    public MediaGroup getHistoryVideos() {
+        Log.d(TAG, "Getting history videos...");
+
+        checkSigned();
+
+        return getBrowseService2().getHistoryVideos();
+    }
+
+    @Override
+    public Observable<MediaGroup> getHistoryVideosObserve() {
+        return RxHelper.fromCallable(this::getHistoryVideos);
+    }
+
+    @Override
+    public Observable<MediaGroup> getHistoryShortsObserve() {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+
+            return getBrowseService2().getHistoryShorts();
+        });
+    }
+
+    @Override
+    public MediaGroup getWatchLater() {
+        checkSigned();
+
+        return getBrowseService2().getWatchLater();
+    }
+
+    @Override
+    public Observable<MediaGroup> getWatchLaterObserve() {
+        return RxHelper.fromCallable(this::getWatchLater);
+    }
+
+    @Override
+    public Observable<MediaGroup> getWatchLaterVideosObserve() {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+
+            return getBrowseService2().getWatchLaterVideos();
+        });
+    }
+
+    @Override
+    public Observable<MediaGroup> getWatchLaterShortsObserve() {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+
+            return getBrowseService2().getWatchLaterShorts();
+        });
     }
 
     @Override
@@ -280,15 +417,6 @@ class YouTubeContentService implements ContentService {
     }
 
     @Override
-    public Observable<List<MediaGroup>> getTrendingObserve() {
-        return RxHelper.create(emitter -> {
-            checkSigned();
-
-            emitGroups(emitter, getBrowseService2().getTrending());
-        });
-    }
-
-    @Override
     public Observable<MediaGroup> getShortsObserve() {
         return RxHelper.create(emitter -> {
             checkSigned();
@@ -334,8 +462,37 @@ class YouTubeContentService implements ContentService {
     }
 
     @Override
-    public Observable<MediaGroup> getMyVideosObserve() {
-        return RxHelper.fromCallable(getBrowseService2()::getMyVideos);
+    public List<MediaGroup> getMyVideos() {
+        checkSigned();
+
+        MediaGroup videos = getBrowseService2().getMyVideos();
+
+        return Arrays.asList(videos, getBrowseService2().getMyShorts(videos));
+    }
+
+    @Override
+    public Observable<List<MediaGroup>> getMyVideosObserve() {
+        // One emission: the shorts row is there with the videos, not popped in under them
+        return RxHelper.create(emitter -> emitGroups(emitter, getMyVideos()));
+    }
+
+    @Override
+    public Observable<MediaGroup> getMyVideosGridObserve() {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+
+            return getBrowseService2().getMyVideos();
+        });
+    }
+
+    @Override
+    public Observable<MediaGroup> getMyShortsObserve() {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+
+            // The shorts are on the channel of the account's videos (see BrowseService2.getMyShorts)
+            return getBrowseService2().getMyShorts(getBrowseService2().getMyVideos());
+        });
     }
 
     @Override
@@ -431,13 +588,85 @@ class YouTubeContentService implements ContentService {
         return RxHelper.fromCallable(() -> getChannelSearch(channelId, query));
     }
 
+    @Override
+    public Observable<MediaGroup> getPlaylistVideosObserve(String playlistId) {
+        return RxHelper.fromCallable(() -> getPlaylistVideos(playlistId));
+    }
+
+    @Override
+    public Observable<MediaGroup> markShortsObserve(MediaGroup group) {
+        return RxHelper.fromCallable(() -> {
+            ShortsProbe.INSTANCE.markShorts(group.getMediaItems(), MediaServiceData.instance().isLegacyUIEnabled());
+            return group;
+        });
+    }
+
+    private MediaGroup getPlaylistVideos(String playlistId) {
+        checkSigned();
+
+        MediaGroup videos = getBrowseService2().getPlaylistVideos(playlistId);
+
+        // Says why, with the host (see RetrofitHelper.takeNoAnswerReason): a page that failed isn't an empty playlist
+        if (videos == null) {
+            throw new IllegalStateException(RxHelper.NULL_RESULT + ": " + RetrofitHelper.takeNoAnswerReason());
+        }
+
+        return videos;
+    }
+
+    /**
+     * The next page of a section's rows (see BrowseService2#continueSectionList)
+     */
+    @VisibleForTesting
+    interface SectionListPages {
+        /**
+         * @return the page's rows and the key of the one after it, null when it couldn't be read
+         */
+        @Nullable
+        kotlin.Pair<List<MediaGroup>, String> next(String nextKey, int groupType);
+    }
+
     private void emitGroups(ObservableEmitter<List<MediaGroup>> emitter, kotlin.Pair<List<MediaGroup>, String> groupsAndKey) {
+        if ((groupsAndKey == null || groupsAndKey.getFirst() == null || groupsAndKey.getFirst().isEmpty()) && failNoAnswer(emitter)) {
+            return;
+        }
+
         emitGroupsPartial(emitter, groupsAndKey);
 
         emitter.onComplete();
     }
 
+    /**
+     * Nothing came because the section's request failed (an HTTP error, a refused connection): fails with why and from which host, as
+     * a source that gives nothing says it (see RxHelper#NULL_RESULT), e.g. "fromNullable result is null: refused (www.youtube.com)".
+     * Completing with nothing read as an empty section, and the page said only "Can't load content" (electriceel#157 follow-up).
+     *
+     * @return it failed; false for an answer with nothing in it, which completes as before
+     */
+    private static boolean failNoAnswer(ObservableEmitter<?> emitter) {
+        String reason = RetrofitHelper.takeFailureReason();
+
+        if (reason == null) {
+            return false;
+        }
+
+        emitter.tryOnError(new IllegalStateException(RxHelper.NULL_RESULT + ": " + reason));
+
+        return true;
+    }
+
     private void emitGroupsPartial(ObservableEmitter<List<MediaGroup>> emitter, kotlin.Pair<List<MediaGroup>, String> groupsAndKey) {
+        emitGroupsPartial(emitter, groupsAndKey, (nextKey, groupType) -> getBrowseService2().continueSectionList(nextKey, groupType));
+    }
+
+    /**
+     * The section's rows, then the ones of its next pages, each page as it comes. The server says whether there's a next one, so it's
+     * taken at its word only so far: up to MAX_SECTION_LIST_PAGES of them, none it gave before, none that begins as the first one
+     * did (see leadingTitles), and none once nobody listens.
+     */
+    @VisibleForTesting
+    void emitGroupsPartial(ObservableEmitter<List<MediaGroup>> emitter, kotlin.Pair<List<MediaGroup>, String> groupsAndKey,
+                           SectionListPages pages) {
         if (groupsAndKey == null) {
             Log.e(TAG, "emitGroupsPartial: groupsAndKey is null");
             return;
@@ -445,16 +674,81 @@ class YouTubeContentService implements ContentService {
 
         List<MediaGroup> groups = groupsAndKey.getFirst();
         String nextKey = groupsAndKey.getSecond();
+        Set<String> readKeys = new HashSet<>();
+        List<String> firstTitles = leadingTitles(groups);
+        int pageCount = 1;
 
         while (groups != null && !groups.isEmpty()) {
+            // The section's start again, under a key not read before: its rows would be shown twice
+            if (pageCount > 1 && firstTitles != null && firstTitles.equals(leadingTitles(groups))) {
+                Log.d(TAG, "emitGroupsPartial: page %s begins as the first one did, the section has started over", pageCount);
+                break;
+            }
+
             emitGroupsPartial(emitter, groups);
-            groupsAndKey = getBrowseService2().continueSectionList(nextKey, groups.get(0).getType());
+
+            if (nextKey == null || emitter.isDisposed()) {
+                break;
+            }
+
+            if (pageCount >= MAX_SECTION_LIST_PAGES) {
+                Log.e(TAG, "emitGroupsPartial: the section still has a next page after %s, the rest isn't read", pageCount);
+                break;
+            }
+
+            // The page it leads to was read: asked again, it would lead here again
+            if (!readKeys.add(nextKey)) {
+                Log.e(TAG, "emitGroupsPartial: page %s's next page is one read before, the section ends here", pageCount);
+                break;
+            }
+
+            // A list of rows may have none in a place (see below): the type is a row's that is there, and a page of none ends it
+            MediaGroup firstGroup = Helpers.findFirst(groups, group -> group != null);
+
+            if (firstGroup == null) {
+                break;
+            }
+
+            groupsAndKey = pages.next(nextKey, firstGroup.getType());
+            pageCount++;
             groups = groupsAndKey != null ? groupsAndKey.getFirst() : null;
             nextKey = groupsAndKey != null ? groupsAndKey.getSecond() : null;
         }
     }
 
+    /**
+     * How a page begins: the titles of its rows up to its second titled one, in order (null for a row without one), or null when it
+     * has fewer than two. Home's last page leads to its first one again, refreshed, under a new key (upstream MediaServiceCore
+     * 62962704, which tells it by the first row's title). One title is too little to tell it by: a later row may have the first
+     * one's name (e.g. Shorts) without being the start.
+     */
+    @Nullable
+    private static List<String> leadingTitles(List<MediaGroup> groups) {
+        if (groups == null) {
+            return null;
+        }
+
+        List<String> titles = new ArrayList<>();
+        int titled = 0;
+
+        for (MediaGroup group : groups) {
+            String title = group != null ? group.getTitle() : null;
+            boolean hasTitle = title != null && !title.isEmpty();
+            titles.add(hasTitle ? title : null);
+
+            if (hasTitle && ++titled == 2) {
+                return titles;
+            }
+        }
+
+        return null;
+    }
+
     private void emitGroups(ObservableEmitter<List<MediaGroup>> emitter, List<MediaGroup> groups) {
+        if ((groups == null || groups.isEmpty()) && failNoAnswer(emitter)) {
+            return;
+        }
+
         emitGroupsPartial(emitter, groups);
 
         emitter.onComplete();
@@ -613,10 +907,19 @@ class YouTubeContentService implements ContentService {
 
     @Override
     public Observable<List<MediaGroup>> getPlaylistRowsObserve() {
+        return getPlaylistRowsObserve(true);
+    }
+
+    @Override
+    public Observable<List<MediaGroup>> getPlaylistRowsByLastEditedObserve() {
+        return getPlaylistRowsObserve(false);
+    }
+
+    private Observable<List<MediaGroup>> getPlaylistRowsObserve(boolean byTitle) {
         return RxHelper.create(emitter -> {
             checkSigned();
 
-            MediaGroup playlists = getPlaylists();
+            MediaGroup playlists = byTitle ? getPlaylists() : getPlaylistsByLastEdited();
 
             if (playlists != null && playlists.getMediaItems() != null) {
                 for (MediaItem playlist : playlists.getMediaItems()) {
@@ -641,10 +944,61 @@ class YouTubeContentService implements ContentService {
         return RxHelper.fromCallable(this::getPlaylists);
     }
 
+    @Override
+    public Observable<MediaGroup> getPlaylistsByLastEditedObserve() {
+        return RxHelper.fromCallable(this::getPlaylistsByLastEdited);
+    }
+
     private MediaGroup getPlaylists() {
         checkSigned();
 
         return getBrowseService2().getMyPlaylists();
+    }
+
+    private MediaGroup getPlaylistsByLastEdited() {
+        checkSigned();
+
+        return getBrowseService2().getMyPlaylistsByLastEdited();
+    }
+
+    @Override
+    public Observable<List<String>> getWatchLaterVideoIdsObserve() {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+
+            return getBrowseService2().getWatchLaterVideoIds();
+        });
+    }
+
+    @Override
+    public MediaGroup getSubscribedChannelsWithIds() {
+        checkSigned();
+
+        return getBrowseService2().getSubscribedChannelsWithIds();
+    }
+
+    @Override
+    public Observable<MediaGroup> getSubscribedChannelsWithIdsObserve() {
+        return RxHelper.fromCallable(this::getSubscribedChannelsWithIds);
+    }
+
+    @Override
+    public Observable<List<String>> getSubscribedChannelIdsObserve() {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+
+            return getBrowseService2().getSubscribedChannelIds();
+        });
+    }
+
+    @Override
+    public Observable<List<String>> getMembershipChannelIdsObserve() {
+        return RxHelper.fromCallable(() -> {
+            checkSigned();
+
+            // Signed out, the guide is the one of no account: null, an error
+            return getSignInService().isSigned() ? getBrowseService2().getMembershipChannelIds() : null;
+        });
     }
 
     @Override
@@ -659,6 +1013,8 @@ class YouTubeContentService implements ContentService {
     @Override
     public void clearHistory() {
         getActionsService().clearWatchHistory();
+        HistoryShortsCache.clear();
+        WatchedChannelsCache.clear();
     }
 
     @Override

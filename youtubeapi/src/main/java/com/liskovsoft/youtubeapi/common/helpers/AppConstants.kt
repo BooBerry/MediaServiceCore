@@ -3,7 +3,21 @@ package com.liskovsoft.youtubeapi.common.helpers
 internal object AppConstants {
     @JvmField
     val playerUrls = listOf(
-        // NOTE: tv player should be in the top (ias ones may not validate correctly)
+        // NOTE: TV player should be in the top (ias ones may not validate correctly)
+        // The first one is the built-in fallback of both players (see AppServiceCoreCached#getPlayerDataExtractorSync): in this form,
+        // which the TV one turns into its TCL variant (see TclPlayerDataExtractor) and the web one loads as it is
+        "https://www.youtube.com/s/player/b485e332/tv-player-es6.vflset/tv-player-es6.js",
+        "https://www.youtube.com/s/player/05a4ffc0/tv-player-es6.vflset/tv-player-es6.js",
+        "https://www.youtube.com/s/player/7f755914/tv-player-es6.vflset/tv-player-es6.js",
+        "https://www.youtube.com/s/player/7460dd14/tv-player-es6.vflset/tv-player-es6.js",
+        "https://www.youtube.com/s/player/4fd832e7/tv-player-es6.vflset/tv-player-es6.js",
+        "https://www.youtube.com/s/player/1c642fb9/tv-player-es6.vflset/tv-player-es6.js",
+        "https://www.youtube.com/s/player/8c3fda2d/tv-player-es6.vflset/tv-player-es6.js",
+        "https://www.youtube.com/s/player/f572e43c/tv-player-es6.vflset/tv-player-es6.js",
+        "https://www.youtube.com/s/player/e937390a/tv-player-es6.vflset/tv-player-es6.js",
+        "https://www.youtube.com/s/player/06ab6907/tv-player-es6.vflset/tv-player-es6.js", // the recent one with common nParam among all the clients
+        "https://www.youtube.com/s/player/854a788e/player_es6.vflset/en_US/base.js",
+        "https://www.youtube.com/s/player/b81a9a58/tv-player-es6.vflset/tv-player-es6.js",
         "https://www.youtube.com/s/player/c2f7551f/tv-player-es6.vflset/tv-player-es6.js",
         "https://www.youtube.com/s/player/8180e7ff/tv-player-es6.vflset/tv-player-es6.js",
         "https://www.youtube.com/s/player/76ad2fe8/tv-player-ias.vflset/tv-player-ias.js",
@@ -39,34 +53,7 @@ internal object AppConstants {
         "https://www.youtube.com/s/player/e12fbea4/tv-player-es6.vflset/tv-player-es6.js",
         "https://www.youtube.com/s/player/a10d7fcc/tv-player-es6.vflset/tv-player-es6.js",
         "https://www.youtube.com/s/player/5dcb2c1f/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/14397202/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/680f8c75/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/20c72c18/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/6275f73c/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/a74bf670/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/612f74a3/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/94f771d8/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/9fe2e06e/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/fc2a56a5/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/59b252b9/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/8102da6c/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/22f02d3d/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/6450230e/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/9599b765/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/73381ccc/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/8a8ac953/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/20830619/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/69f581a5/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/4fcd6e4a/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/643afba4/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/363db69b/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/c8dbda2a/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/e7567ecf/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/2f1832d2/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/baafab19/tv-player-es6.vflset/tv-player-es6.js",
-        "https://www.youtube.com/s/player/fb725ac8/tv-player-ias.vflset/tv-player-ias.js",
-        "https://www.youtube.com/s/player/1f8742dc/tv-player-ias.vflset/tv-player-ias.js",
-        "https://www.youtube.com/s/player/b12cc44b/tv-player-ias.vflset/tv-player-ias.js",
+        "https://www.youtube.com/s/player/14397202/tv-player-es6.vflset/tv-player-es6.js"
     )
 
     private const val API_KEY_OLD = "AIzaSyDCU8hByM-4DrUqRUYnGn-3llEO78bcxq8"

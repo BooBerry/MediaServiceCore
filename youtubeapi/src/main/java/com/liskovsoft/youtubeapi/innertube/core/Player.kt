@@ -7,6 +7,7 @@ import com.liskovsoft.sharedutils.helpers.Helpers
 import com.liskovsoft.sharedutils.mylogger.Log
 import com.liskovsoft.youtubeapi.app.AppService
 import com.liskovsoft.youtubeapi.app.PoTokenGate
+import com.liskovsoft.youtubeapi.common.helpers.AppClient
 import com.liskovsoft.youtubeapi.formatbuilders.utils.MediaFormatUtils
 import com.liskovsoft.youtubeapi.innertube.impl.MediaFormatImpl
 import com.liskovsoft.youtubeapi.innertube.impl.MediaItemFormatInfoImpl
@@ -18,9 +19,10 @@ import com.liskovsoft.youtubeapi.innertube.utils.getStringBetweenStrings
 import com.liskovsoft.youtubeapi.service.internal.MediaServiceData
 import com.liskovsoft.youtubeapi.videoinfo.V2.DashInfoApi
 import com.liskovsoft.youtubeapi.videoinfo.models.DashInfo
-import com.liskovsoft.youtubeapi.videoinfo.models.DashInfoContent
-import com.liskovsoft.youtubeapi.videoinfo.models.DashInfoHeaders
-import com.liskovsoft.youtubeapi.videoinfo.models.DashInfoUrl
+import com.liskovsoft.youtubeapi.videoinfo.models.DashInfoSabr
+import com.liskovsoft.youtubeapi.videoinfo.FormatUrlRefusedException
+import com.liskovsoft.youtubeapi.videoinfo.SabrLiveHead
+import com.liskovsoft.youtubeapi.videoinfo.LiveHeadProbe
 import com.liskovsoft.youtubeapi.videoinfo.models.VideoUrlHolder
 
 internal class Player private constructor(
@@ -28,10 +30,11 @@ internal class Player private constructor(
 ) {
     private val TAG = Player::class.simpleName
 
-    val signatureTimestamp: String by lazy { appService.signatureTimestamp }
     private val appService by lazy { AppService.instance() }
     private val dashInfoApi by lazy { RetrofitHelper.create(DashInfoApi::class.java) }
     private val fileApi by lazy { RetrofitHelper.create(FileApi::class.java) }
+
+    fun getSignatureTimestamp(appClient: AppClient): String? = appService.getSignatureTimestamp(appClient)
 
     fun decipher(formatInfo: MediaItemFormatInfoImpl) {
         if (formatInfo.isUnplayable()) {
@@ -42,7 +45,14 @@ internal class Player private constructor(
 
         if (formatInfo.isLive) {
             Log.d(TAG, "Enable seeking support on live streams...")
-            formatInfo.sync(getDashInfo(formatInfo))
+            val probe = LiveHeadProbe()
+            formatInfo.sync(getDashInfo(formatInfo, probe))
+
+            // No head because its server didn't answer in time: the answer says so, it isn't one with nothing to play (see
+            // VideoInfoServiceBase#transformFormats)
+            if (formatInfo.getStartTimeMs() <= 0 && probe.timeout != null) {
+                formatInfo.setLiveHeadFailure(probe.timeout, probe.isProbed)
+            }
         }
 
         formatInfo.visitorCookie = MediaServiceData.instance().visitorCookie
@@ -65,7 +75,7 @@ internal class Player private constructor(
         urlHolders.add(formatInfo.sabrUrlHolder)
 
         val result: Pair<MutableList<String?>?, MutableList<String?>?>? =
-            appService.bulkSigExtract(extractNParams(urlHolders), extractSParams(urlHolders))
+            appService.bulkSigExtract(formatInfo.clientInfo,extractNParams(urlHolders), extractSParams(urlHolders))
 
         if (result != null) {
             val nParams = result.first
@@ -145,41 +155,68 @@ internal class Player private constructor(
 
     //////////// DASH INFO ///////////////
 
-    private fun getDashInfo(formatInfo: MediaItemFormatInfoImpl): DashInfo? {
+    private fun getDashInfo(formatInfo: MediaItemFormatInfoImpl, probe: LiveHeadProbe): DashInfo? {
         if (formatInfo.getAdaptiveFormats().isNullOrEmpty()) {
             return null
         }
 
-        var info = getCumulativeDashInfo(formatInfo)
+        var info = getCumulativeDashInfo(formatInfo, null, probe)
 
-        // Do retry. Sometimes the previous try failed?
-        if (info == null || info.getSegmentDurationUs() <= 0 || info.getStartTimeMs() <= 0 || info.getStartSegmentNum() < 0) {
-            info = getCumulativeDashInfo(formatInfo)
+        // Do retry. Sometimes the previous try failed? Not after a SABR head that timed out (see VideoInfoServiceBase#getDashInfo).
+        if (!probe.isSabrHeadUnanswered
+            && (info == null || info.getSegmentDurationUs() <= 0 || info.getStartTimeMs() <= 0 || info.getStartSegmentNum() < 0)) {
+            info = getCumulativeDashInfo(formatInfo, DASH_INFO_RETRY, probe)
         }
 
         return info
     }
 
-    private fun getCumulativeDashInfo(formatInfo: MediaItemFormatInfoImpl): DashInfo? {
-        val format = getSmallestAudio(formatInfo)
+    /**
+     * As VideoInfoServiceBase#getCumulativeDashInfo: each request waited for 7.5 s at most, asked again alongside after 2.5 s (see
+     * LiveHeadProbe). This copy had the client's timeouts on the headers and the segment requests (20 s each), and two SABR head tries
+     * one after the other, cut only by their calls' timeouts, which a name lookup that hangs doesn't hear (CVA62TES: 21.1 s for 2.5 s).
+     *
+     * @param detail of the stages: DASH_INFO_RETRY for the second try
+     */
+    private fun getCumulativeDashInfo(formatInfo: MediaItemFormatInfoImpl, detail: String?, probe: LiveHeadProbe): DashInfo? {
+        val format = getSmallestAudio(formatInfo) ?: return null
 
-        if (format == null) {
-            return null
-        }
+        // Only the SABR URL: its stream tells the head (see SabrLiveHead)
+        val url = format.getUrl() ?: return getDashInfoSabr(formatInfo, format, detail, probe)
 
         return try {
-            getDashInfoHeaders(format.getUrl())
+            probe.getHeaders(url, { fileApi.getHeaders(url) }, detail)
+        } catch (_: FormatUrlRefusedException) {
+            // The format URLs are refused: the SABR URL's head (see VideoInfoServiceBase#getDashInfoRefused). Live formats have no range
+            // here, so the answer is played from the SABR URL anyway.
+            getDashInfoSabr(formatInfo, format, detail, probe)
         } catch (_: Exception) {
-            fallbackDashInfo(format)
+            fallbackDashInfo(url, detail, probe)
         }
     }
 
-    private fun fallbackDashInfo(format: MediaFormatImpl): DashInfo? {
+    private fun getDashInfoSabr(formatInfo: MediaItemFormatInfoImpl, audio: MediaFormatImpl, detail: String?, probe: LiveHeadProbe): DashInfo? {
+        val sabrUrl = formatInfo.getServerAbrStreamingUrl() ?: return null
+        val ustreamerConfig = formatInfo.getVideoPlaybackUstreamerConfig() ?: return null
+        val clientInfo = formatInfo.getClientInfo() ?: return null
+
+        val video = Helpers.findLast(formatInfo.getAdaptiveFormats(),
+            Helpers.Filter { item -> MediaFormatUtils.isVideo(item!!.getMimeType()) }) // smallest format
+
+        // A first try that doesn't answer in 2.5 s gets a second alongside it (see LiveHeadProbe#getSabrHead)
+        return probe.getSabrHead(sabrUrl, ustreamerConfig, formatInfo.getPoToken(), clientInfo, toSabrFormat(audio),
+            video?.let { toSabrFormat(it) }, detail)?.let { DashInfoSabr(it) }
+    }
+
+    private fun toSabrFormat(format: MediaFormatImpl) = SabrLiveHead.Format(Helpers.parseInt(format.getITag()),
+        Helpers.parseLong(format.getLmt()), format.getXtags(), Helpers.parseInt(format.getBitrate()))
+
+    private fun fallbackDashInfo(url: String, detail: String?, probe: LiveHeadProbe): DashInfo? {
         return try {
-            getDashInfoUrl(format.getUrl())
+            probe.getInTime(LiveHeadProbe.STAGE_SEGMENT, url, { dashInfoApi.getDashInfoUrl(url) }, detail)
         } catch (_: Exception) {
             // Empty results received. Url isn't available or something like that
-            getDashInfoContent(format.getUrl())
+            probe.getInTime(LiveHeadProbe.STAGE_SEGMENT_CONTENT, url, { dashInfoApi.getDashInfoContent(url) }, detail)
         }
     }
 
@@ -189,34 +226,13 @@ internal class Player private constructor(
             Helpers.Filter { item -> MediaFormatUtils.isAudio(item!!.getMimeType()) }) // smallest format
         return format
     }
-
-    private fun getDashInfoUrl(url: String?): DashInfoUrl? {
-        if (url == null) {
-            return null
-        }
-
-        return RetrofitHelper.get(dashInfoApi.getDashInfoUrl(url))
-    }
-
-    private fun getDashInfoHeaders(url: String?): DashInfoHeaders? {
-        if (url == null) {
-            return null
-        }
-
-        // Range doesn't work???
-        //return RetrofitHelper.getHeaders(mFileApi.getHeaders(url + SMALL_RANGE));
-        return DashInfoHeaders(RetrofitHelper.getHeaders(fileApi.getHeaders(url)))
-    }
-    
-    private fun getDashInfoContent(url: String?): DashInfoContent? {
-        if (url == null) {
-            return null
-        }
-
-        return RetrofitHelper.get(dashInfoApi.getDashInfoContent(url))
-    }
     
     companion object {
+        /**
+         * The detail of the stages of the dash info's second try (see getDashInfo), as VideoInfoServiceBase's
+         */
+        private const val DASH_INFO_RETRY = "retry"
+
         fun create(poToken: String?, playerId: String?): Player {
             val realPLayerId = playerId ?: getPlayerId()
             val playerUrl = realPLayerId?.let { getPlayerUrl(it) }

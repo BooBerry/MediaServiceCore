@@ -1,6 +1,7 @@
 package com.liskovsoft.youtubeapi.videoinfo.models;
 
 import com.liskovsoft.googlecommon.common.converters.regexp.RegExp;
+import com.liskovsoft.sharedutils.helpers.Helpers;
 
 public class DashInfoContent extends DashInfoBase {
     /**
@@ -38,10 +39,15 @@ public class DashInfoContent extends DashInfoBase {
     private long mLastSegmentTimeMs = -1;
     private long mStreamDurationMs = -1;
 
+    /**
+     * Of a field the segment doesn't have (a pattern matches only some, or an empty number), -1, as the headers' parse fails (see
+     * VideoInfoServiceBase#getCumulativeDashInfo): its durations are then 0 or less, and the dash info is asked again, not synced (see
+     * VideoInfo#sync). Parsed when it's read, the NumberFormatException failed the fetch, as the zero duration did (RFH1606Q #28).
+     */
     @Override
     protected int getLastSegmentNum() {
         if (mLastSegmentNum == -1) {
-            mLastSegmentNum = Integer.parseInt(mLastSegmentNumStr);
+            mLastSegmentNum = Helpers.parseInt(mLastSegmentNumStr);
         }
 
         return mLastSegmentNum;
@@ -50,7 +56,7 @@ public class DashInfoContent extends DashInfoBase {
     @Override
     protected long getLastSegmentTimeMs() {
         if (mLastSegmentTimeMs == -1) {
-            mLastSegmentTimeMs = Long.parseLong(mLastSegmentTimeUs) / 1_000;
+            mLastSegmentTimeMs = Helpers.parseLong(mLastSegmentTimeUs) / 1_000;
         }
 
         return mLastSegmentTimeMs;
@@ -59,7 +65,7 @@ public class DashInfoContent extends DashInfoBase {
     @Override
     protected long getStreamDurationMs() {
         if (mStreamDurationMs == -1) {
-            mStreamDurationMs = Long.parseLong(mStreamDurationUs) / 1_000;
+            mStreamDurationMs = Helpers.parseLong(mStreamDurationUs) / 1_000;
         }
 
         return mStreamDurationMs;

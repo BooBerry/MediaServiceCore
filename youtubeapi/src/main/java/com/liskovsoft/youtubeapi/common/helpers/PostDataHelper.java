@@ -47,6 +47,13 @@ public class PostDataHelper {
         return createQuery(postTemplate, null, data, null, null);
     }
 
+    /**
+     * Answered in the given language whatever the app's, e.g. to read a text that tells what a badge is (see AiLabelService)
+     */
+    public static String createQueryInLanguage(AppClient client, String data, String language) {
+        return createQuery(client.getBrowseTemplate(), null, data, language, null);
+    }
+
     public static String createQuery(AppClient client, String data1, String data2) {
         return createQuery(client.getBaseTemplate(), data1, data2);
     }

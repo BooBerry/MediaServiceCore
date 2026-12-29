@@ -13,7 +13,8 @@ import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper
 import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.ShuffleMediaItem
 import com.liskovsoft.youtubeapi.next.v2.gen.*
 import com.liskovsoft.youtubeapi.browse.v2.gen.getShelfItems
-import com.liskovsoft.youtubeapi.notifications.NotificationStateImplWrapper
+import com.liskovsoft.youtubeapi.common.models.impl.NotificationStateImpl
+import com.liskovsoft.youtubeapi.actions.ActionsServiceWrapper
 
 internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNextResult,
                                  private val suggestionsResult: WatchNextResult? = null) : MediaItemMetadata {
@@ -38,20 +39,49 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
     private val collaboratorPanel by lazy {
         watchNextResult.getCollaboratorPanel()
     }
+    /**
+     * One per channel of a collaboration, in the order of the byline. The video of one channel has no such panel.
+     */
+    val collaboratorList: List<CollaboratorImpl> by lazy {
+        watchNextResult.getCollaboratorPanels()
+            ?.mapNotNull { panel -> panel?.getCollaboratorChannelId()?.let { CollaboratorImpl(panel, it) } }
+            ?.takeIf { it.size > 1 }
+            ?: emptyList()
+    }
     private val liveChatKeyItem by lazy {
         watchNextResult.getLiveChatToken()
     }
     private val commentsKeyItem: String? by lazy {
         commentsPanel?.getTopCommentsToken()
     }
+    private val commentCountItem: String? by lazy {
+        commentsPanel?.getCommentCount()
+    }
     private val videoOwner by lazy {
         videoMetadata?.getVideoOwner()
     }
+    val channelHandle: String? by lazy {
+        videoOwner?.navigationEndpoint?.getChannelHandle()
+    }
+    /**
+     * The owner's handle or, for a collaboration, whose owner links to no channel, each collaborator's
+     */
+    val channelHandles: Map<String, String?> by lazy {
+        channelHandle?.let { mapOf(it to videoOwner?.navigationEndpoint?.getBrowseId()) }
+            ?: watchNextResult.getCollaboratorPanels()?.mapNotNull { panel -> panel?.getChannelHandle()?.let { it to panel.getCollaboratorChannelId() } }?.toMap()
+            ?: emptyMap()
+    }
     private val channelOwner by lazy {
-        watchNextResult.getButtonStateItem()?.getChannelOwner()
+        buttonStateItem?.getChannelOwner()
     }
     private val notificationPreference by lazy {
         videoOwner?.getNotificationPreference()
+    }
+    /**
+     * The bell of the channel on the account, among All, Personalized and None. Null when unknown, e.g. not subscribed.
+     */
+    val notificationStateIndex by lazy {
+        notificationPreference?.getCurrentStateIndex()
     }
     private val videoDetails by lazy {
         watchNextResult.getVideoDetails()
@@ -64,7 +94,7 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
     }
     var isSubscribedOverrideItem: Boolean? = null
     private val isSubscribedItem by lazy {
-        videoOwner?.isSubscribed() ?: channelOwner?.isSubscribed() ?: false
+        buttonStateItem?.isSubscribeToggled() ?: videoOwner?.isSubscribed() ?: channelOwner?.isSubscribed() ?: false
     }
     private val paramsItem by lazy {
         videoOwner?.getParams() ?: channelOwner?.getParams()
@@ -82,14 +112,14 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
         videoMetadata?.isUpcoming() ?: false
     }
     private val likeStatusItem by lazy {
-        when (videoMetadata?.getLikeStatus() ?: watchNextResult.getButtonStateItem()?.getLikeStatus()) {
+        when (videoMetadata?.getLikeStatus() ?: buttonStateItem?.getLikeStatus()) {
             LIKE_STATUS_LIKE -> MediaItemMetadata.LIKE_STATUS_LIKE
             LIKE_STATUS_DISLIKE -> MediaItemMetadata.LIKE_STATUS_DISLIKE
             LIKE_STATUS_INDIFFERENT -> MediaItemMetadata.LIKE_STATUS_INDIFFERENT
             else -> {
                 when {
-                    watchNextResult.getButtonStateItem()?.isLikeToggled() == true -> MediaItemMetadata.LIKE_STATUS_LIKE
-                    watchNextResult.getButtonStateItem()?.isDislikeToggled() == true -> MediaItemMetadata.LIKE_STATUS_DISLIKE
+                    buttonStateItem?.isLikeToggled() == true -> MediaItemMetadata.LIKE_STATUS_LIKE
+                    buttonStateItem?.isDislikeToggled() == true -> MediaItemMetadata.LIKE_STATUS_DISLIKE
                     else -> MediaItemMetadata.LIKE_STATUS_INDIFFERENT
                 }
             }
@@ -103,8 +133,14 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
     }
     private val videoSecondTitle by lazy {
         YouTubeHelper.createInfo(
-            videoAuthor, albumName, viewCountText, publishedTime
+            collaborationByline ?: videoAuthor, albumName, viewCountText, publishedTime
         )
+    }
+    /**
+     * A collaboration's channels, as the byline shows them (e.g. "X and Y"). The author is the uploader alone.
+     */
+    private val collaborationByline by lazy {
+        if (collaboratorList.isNotEmpty()) videoOwner?.title?.getText()?.takeIf { it.isNotBlank() } else null
     }
     private val videoAuthor by lazy { videoDetails?.getUserName() }
     private val subscriberCountItem by lazy { videoOwner?.getSubscriberCount() ?: collaboratorPanel?.getSubscribersCount() }
@@ -177,10 +213,18 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
         }
     }
 
+    private val isAutoChaptersItem by lazy {
+        watchNextResult.isAutoChapters()
+    }
+
+    private val heatmapItem: Heatmap? by lazy {
+        watchNextResult.getHeatmapMarkers()?.let { HeatmapImpl.from(it) }
+    }
+
     private val notificationStateList by lazy {
         val currentId = notificationPreference?.getCurrentStateId()
         val result = notificationPreference?.getItems()?.mapNotNull {
-            it?.let { NotificationStateImplWrapper(it, currentId, channelId, params, isSubscribed) }
+            it?.let { NotificationStateImpl(it, currentId, channelId, params, isSubscribed) }
         }
 
         result?.forEach { it.allStates = result }
@@ -192,14 +236,39 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
         videoMetadata?.getLikeCountInt()?.let { ServiceHelper.prettyCount(it) } ?: descriptionPanel?.getLikeCount()
     }
 
-    private val dislikeCountItem by lazy {
-        // Fake count based on 'returnyoutubedislike' plugin algorithm
-        videoMetadata?.getLikeCountInt()?.let { if (it > 0) ServiceHelper.prettyCount(it * 0.032) else null }
-    }
-
     private val durationMsItem by lazy { ServiceHelper.timeTextToMillis(videoDetails?.getLengthText()) }
 
     private val badgeTextItem by lazy { videoDetails?.getLengthText() }
+
+    /**
+     * Usually one: "Made with AI" or "Auto-dubbed"
+     */
+    private val howThisWasMadeSections by lazy { descriptionPanel?.getHowThisWasMadeSections() ?: emptyList() }
+
+    private val isAiLabelledItem by lazy { watchNextResult.isAiLabelled() }
+
+    /**
+     * The section's own words when it's the only one (the notice opens the description at it), else the notice's ("AI"):
+     * nothing tells which of several sections is the label's
+     */
+    private val aiLabelNoticeItem by lazy {
+        if (isAiLabelledItem) {
+            howThisWasMadeSections.singleOrNull()?.bodyHeader?.getText()?.takeIf { it.isNotBlank() } ?: watchNextResult.getAiNoticeText()
+        } else {
+            null
+        }
+    }
+
+    private val howThisWasMadeItem by lazy {
+        howThisWasMadeSections
+            .flatMapIndexed { index, section ->
+                // The title once, over every section
+                listOf(if (index == 0) section.sectionTitle?.getText() else null, section.bodyHeader?.getText(), section.bodyText?.getText())
+            }
+            .filter { !it.isNullOrBlank() }
+            .joinToString("\n")
+            .takeIf { it.isNotEmpty() }
+    }
 
     override fun getTitle(): String? {
         return videoTitle
@@ -261,6 +330,14 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
         return commentsKeyItem
     }
 
+    override fun getCommentCount(): String? {
+        return commentCountItem
+    }
+
+    override fun getMembersLabel(): String? {
+        return videoMetadata?.getMembersLabel()
+    }
+
     override fun isUpcoming(): Boolean {
         return isUpcomingItem
     }
@@ -274,19 +351,20 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
     }
 
     override fun getLikeStatus(): Int {
-        return likeStatusItem
+        // YouTube tells about the rating given in the app only a while after it's saved
+        return ActionsServiceWrapper.getRecentLikeStatus(videoIdItem) ?: likeStatusItem
     }
 
     override fun getLikeCount(): String? {
         return likeCountItem
     }
 
-    override fun getDislikeCount(): String? {
-        return dislikeCountItem
-    }
-
     override fun getSubscriberCount(): String? {
         return subscriberCountItem
+    }
+
+    override fun getCollaborators(): List<Collaborator> {
+        return collaboratorList
     }
 
     override fun getSuggestions(): List<MediaGroup?>? {
@@ -301,6 +379,14 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
         return chapterList
     }
 
+    override fun isAutoChapters(): Boolean {
+        return isAutoChaptersItem
+    }
+
+    override fun getHeatmap(): Heatmap? {
+        return heatmapItem
+    }
+
     override fun getNotificationStates(): List<NotificationState?>? {
         return notificationStateList
     }
@@ -311,5 +397,17 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
 
     override fun getBadgeText(): String? {
         return badgeTextItem
+    }
+
+    override fun isAiLabelled(): Boolean {
+        return isAiLabelledItem
+    }
+
+    override fun getAiLabelNotice(): String? {
+        return aiLabelNoticeItem
+    }
+
+    override fun getHowThisWasMade(): String? {
+        return howThisWasMadeItem
     }
 }
