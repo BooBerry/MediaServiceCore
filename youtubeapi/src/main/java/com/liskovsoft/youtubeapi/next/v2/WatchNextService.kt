@@ -185,6 +185,29 @@ internal open class WatchNextService {
     }
 
     /**
+     * The name of the channel that uploaded the video, as YouTube's /oembed tells it, without the account. Of a collaboration it's the
+     * uploader's alone: "LEGO" where TV's card has "LEGO and Marvel HQ" or "LEGO and 2 more". It answered in 0.13-0.18 s on a network
+     * whose signed-out searches were all refused as automated queries (2026-12-30).
+     * @return null when there's none. RetrofitHelper#takeFailureReason tells why: the refusal of the video (see getUnlocalizedTitle), or
+     * NextExchanges.REFUSED_AS_AUTOMATED for the network's.
+     * @throws IllegalStateException a connection failed, e.g. timed out (a refused one is null, with the reason)
+     */
+    fun getUploaderName(videoId: String?): String? {
+        if (videoId == null) {
+            return null
+        }
+
+        val response = RetrofitHelper.getResponse(mWatchNextApi.getUnlocalizedTitle(WatchNextApiHelper.getUnlocalizedTitleQuery(videoId)))
+
+        if (response != null && NextRefusalProbes.isRefusedAsAutomated(response)) {
+            RetrofitHelper.setFailureReason(RetrofitHelper.withHost(NextExchanges.REFUSED_AS_AUTOMATED, response.raw().request.url.host))
+            return null
+        }
+
+        return response?.body()?.author_name?.takeIf { it.isNotBlank() }
+    }
+
+    /**
      * The server's answer about this video. Too many requests isn't: they'd be more with another one.
      */
     private fun isRefused(code: Int): Boolean = code in 400..499 && code != 429
