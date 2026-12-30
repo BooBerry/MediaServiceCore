@@ -895,6 +895,11 @@ public class YouTubeMediaItemService implements MediaItemService {
         return RxHelper.fromCallable(() -> getWatchNextService().getUnlocalizedTitle(videoId));
     }
 
+    @Override
+    public Observable<String> getUploaderNameObserve(String videoId) {
+        return RxHelper.fromCallable(() -> getWatchNextService().getUploaderName(videoId));
+    }
+
     private void checkSigned() {
         getSignInService().checkAuth();
     }

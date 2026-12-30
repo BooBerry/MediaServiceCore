@@ -217,4 +217,11 @@ public interface MediaItemService {
      * Fails when it has none (e.g. a private video), with the reason.
      */
     Observable<String> getUnlocalizedTitleObserve(String videoId);
+    /**
+     * The name of the channel that uploaded the video, asked without the account: one request. Of a collaboration it's the uploader's
+     * alone (e.g. "LEGO" for the card of "LEGO and Marvel HQ").<br/>
+     * Fails when YouTube doesn't tell it (e.g. a private video, and a few public ones), with the reason: "HTTP 401 (www.youtube.com)",
+     * or "HTTP 403 automated queries (www.youtube.com)" when it refuses the network rather than the video.
+     */
+    Observable<String> getUploaderNameObserve(String videoId);
 }
