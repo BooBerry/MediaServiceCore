@@ -133,6 +133,61 @@ public class AccountListTest {
         assertEquals("Alice", readAgain.getProfileName());
     }
 
+    /**
+     * In a right-to-left language its name, email and handle have direction marks (see ServiceHelper.combineItems). Signed in again, with
+     * another token, it was listed twice after the app's language changed.
+     */
+    @Test
+    public void signedInAgainInAnotherLanguageReplacesTheStoredOne() {
+        assertSignedInAgainReplaces("Alice", "alice@example.com", "@alice", marked("Alice"), marked("alice@example.com"), marked("@alice"));
+        assertSignedInAgainReplaces(marked("Alice"), marked("alice@example.com"), marked("@alice"), "Alice", "alice@example.com", "@alice");
+    }
+
+    /**
+     * Only the accounts of the selected one's sign-in are read again in the new language: with its direction marks they went after the others
+     */
+    @Test
+    public void accountReadAgainInAnotherLanguageKeepsItsPlace() {
+        AccountList accounts = listOf(
+                account("Alice", "alice@example.com", "token-a", "page-1"),
+                account("Bob", "bob@example.com", "token-b", "page-2"));
+
+        accounts.add(account(marked("Alice"), marked("alice@example.com"), "token-a", "page-1"));
+
+        assertEquals(names(marked("Alice"), "Bob"), namesOf(accounts));
+    }
+
+    /**
+     * The marks only: another email or handle is still another account
+     */
+    @Test
+    public void otherAccountsOfTheNameStayInAnotherLanguage() {
+        AccountList accounts = listOf(
+                account("Alice", "alice@example.com", "token-1", null, "@alice"),
+                account(marked("Alice"), marked("second@example.com"), "token-2", null, marked("@alice")),
+                account(marked("Alice"), marked("alice@example.com"), "token-3", null, marked("@brand")));
+
+        assertEquals(3, accounts.size());
+    }
+
+    private static void assertSignedInAgainReplaces(String name, String email, String handle, String newName, String newEmail, String newHandle) {
+        YouTubeAccount stored = account(name, email, "token-old", null, handle);
+        stored.setProfileName("Alice", null);
+        AccountList accounts = listOf(stored, account("Bob", "bob@example.com", "token-b", "page-2"));
+
+        YouTubeAccount signedInAgain = account(newName, newEmail, "token-new", null, newHandle);
+        accounts.add(signedInAgain);
+
+        assertEquals(2, accounts.size());
+        assertSame(signedInAgain, accounts.get(accounts.indexOf(stored)));
+        assertEquals("token-new", signedInAgain.getRefreshToken());
+        assertEquals("Alice", signedInAgain.getProfileName());
+    }
+
+    private static String marked(String text) {
+        return "\u200F\u202A" + text + "\u202C\u200F";
+    }
+
     private static AccountList listOf(Account... accounts) {
         AccountList list = new AccountList();
 

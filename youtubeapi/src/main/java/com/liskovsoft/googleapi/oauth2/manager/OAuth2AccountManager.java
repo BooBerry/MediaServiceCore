@@ -4,6 +4,7 @@ import androidx.annotation.Nullable;
 
 import com.liskovsoft.googleapi.drive3.DriveServiceInt;
 import com.liskovsoft.googleapi.oauth2.OAuth2Service;
+import com.liskovsoft.googlecommon.common.helpers.ServiceHelper;
 import com.liskovsoft.googlecommon.common.models.auth.AccessToken;
 import com.liskovsoft.googlecommon.service.oauth.YouTubeAccount;
 import com.liskovsoft.mediaserviceinterfaces.oauth.Account;
@@ -167,7 +168,7 @@ public class OAuth2AccountManager extends OAuth2AccountManagerBase {
         }
 
         for (Account account : accounts) {
-            if (email.equalsIgnoreCase(account.getEmail()) && !account.isDriveSignedIn()) {
+            if (email.equalsIgnoreCase(ServiceHelper.removeDirectionMarks(account.getEmail())) && !account.isDriveSignedIn()) {
                 YouTubeSignInService.instance().setDriveRefreshToken(account, refreshToken);
             }
         }

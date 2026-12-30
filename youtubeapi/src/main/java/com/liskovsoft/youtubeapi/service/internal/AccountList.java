@@ -2,6 +2,7 @@ package com.liskovsoft.youtubeapi.service.internal;
 
 import androidx.annotation.Nullable;
 
+import com.liskovsoft.googlecommon.common.helpers.ServiceHelper;
 import com.liskovsoft.googlecommon.service.oauth.YouTubeAccount;
 import com.liskovsoft.mediaserviceinterfaces.oauth.Account;
 
@@ -138,15 +139,19 @@ class AccountList extends CopyOnWriteArrayList<Account> {
     }
 
     /**
-     * Ignoring the case, then by it so the order never depends on another one. The missing ones last.
+     * Ignoring the case, then by it so the order never depends on another one. The missing ones last. Without the direction marks of a
+     * right-to-left language, as they're compared for the same account (see YouTubeAccount#equals): else the accounts read again in it
+     * went after the others.
      */
     private static int compareText(@Nullable String first, @Nullable String second) {
         if (first == null || second == null) {
             return first == null ? (second == null ? 0 : 1) : -1;
         }
 
-        int result = String.CASE_INSENSITIVE_ORDER.compare(first, second);
+        String firstText = ServiceHelper.removeDirectionMarks(first);
+        String secondText = ServiceHelper.removeDirectionMarks(second);
+        int result = String.CASE_INSENSITIVE_ORDER.compare(firstText, secondText);
 
-        return result != 0 ? result : first.compareTo(second);
+        return result != 0 ? result : firstText.compareTo(secondText);
     }
 }

@@ -5,6 +5,7 @@ import androidx.annotation.Nullable;
 import com.liskovsoft.mediaserviceinterfaces.oauth.Account;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.googlecommon.common.models.auth.info.AccountInt;
+import com.liskovsoft.googlecommon.common.helpers.ServiceHelper;
 import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper;
 
 public class YouTubeAccount implements Account {
@@ -157,6 +158,11 @@ public class YouTubeAccount implements Account {
         mSharedProfileName = sharedProfileName;
     }
 
+    /**
+     * The same sign-in and page, or the same name, email and handle, e.g. signed in again. The texts have direction marks when they were
+     * read in a right-to-left language of the app: compared without them, else an account signed in again in another language was stored
+     * a second time.
+     */
     @Override
     public boolean equals(Object obj) {
         if (obj instanceof YouTubeAccount) {
@@ -168,13 +174,17 @@ public class YouTubeAccount implements Account {
             String channel = account.getChannelName();
             boolean tokenEquals = Helpers.equals(token, getRefreshToken());
             boolean pageIdEquals = Helpers.equals(pageId, getPageIdToken());
-            boolean nameEquals = Helpers.equals(name, getName());
-            boolean emailEquals = email == null || getEmail() == null || Helpers.equals(email, getEmail());
-            boolean channelEquals = channel == null || getChannelName() == null || Helpers.equals(channel, getChannelName());
+            boolean nameEquals = equalsText(name, getName());
+            boolean emailEquals = email == null || getEmail() == null || equalsText(email, getEmail());
+            boolean channelEquals = channel == null || getChannelName() == null || equalsText(channel, getChannelName());
             return (tokenEquals && pageIdEquals) || (nameEquals && emailEquals && channelEquals);
         }
 
         return super.equals(obj);
+    }
+
+    private static boolean equalsText(@Nullable String first, @Nullable String second) {
+        return Helpers.equals(ServiceHelper.removeDirectionMarks(first), ServiceHelper.removeDirectionMarks(second));
     }
 
     public String getChannelName() {
