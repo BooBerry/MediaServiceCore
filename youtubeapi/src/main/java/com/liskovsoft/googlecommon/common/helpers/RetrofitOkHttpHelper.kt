@@ -143,7 +143,6 @@ internal object RetrofitOkHttpHelper {
             val response = chain.proceed(chain.request())
 
             ConsistencyTokens.onResponse(response)
-            AccountChanges.onResponse(response)
 
             response
         })
