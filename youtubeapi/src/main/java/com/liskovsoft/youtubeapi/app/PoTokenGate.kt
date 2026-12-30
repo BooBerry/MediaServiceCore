@@ -233,6 +233,12 @@ internal object PoTokenGate {
     private fun backedOff(backoff: PoTokenBackoff): String = none("$CAUSE_BACKED_OFF, ${backoff.cause}")
 
     /**
+     * How long ago the TV poToken was made (see TvPoTokenProvider#getAgeMs), -1 for not known
+     */
+    @JvmStatic
+    fun getPoTokenAgeMs(poToken: String): Long = TvPoTokenProvider.getAgeMs(poToken) ?: -1
+
+    /**
      * The one the client's last call took, valid: nothing is made (see isTvPotMissing, getWebContentPoToken)
      */
     private fun isPoTokenInUse(client: AppClient, videoId: String?): Boolean = when {

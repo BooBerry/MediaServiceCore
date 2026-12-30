@@ -15,6 +15,7 @@ import com.liskovsoft.youtubeapi.formatbuilders.hlsbuilder.YouTubeUrlListBuilder
 import com.liskovsoft.youtubeapi.formatbuilders.mpdbuilder.YouTubeMPDBuilder;
 import com.liskovsoft.youtubeapi.formatbuilders.storyboard.YouTubeStoryParser;
 import com.liskovsoft.youtubeapi.formatbuilders.storyboard.YouTubeStoryParser.Storyboard;
+import com.liskovsoft.youtubeapi.formatbuilders.utils.XTags;
 import com.liskovsoft.youtubeapi.videoinfo.models.CaptionTrack;
 import com.liskovsoft.youtubeapi.videoinfo.models.EndScreenElement;
 import com.liskovsoft.youtubeapi.videoinfo.models.VideoDetails;
@@ -132,6 +133,8 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
             for (AdaptiveVideoFormat format : videoInfo.getAdaptiveFormats()) {
                 formatInfo.mAdaptiveFormats.add(YouTubeMediaFormat.from(format));
             }
+
+            formatInfo.mAdaptiveFormats = XTags.withoutDubPictures(formatInfo.mAdaptiveFormats);
         }
 
         if (videoInfo.getRegularFormats() != null) {

@@ -1,5 +1,7 @@
 package com.liskovsoft.mediaserviceinterfaces;
 
+import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
+
 public interface ServiceManager {
     /**
      * Of a video's formats (see #pickStreamType): its formats have no URLs, or SABR's URL besides, and it's played over SABR
@@ -72,6 +74,12 @@ public interface ServiceManager {
      */
     boolean isPoTokenMakeUnreachable();
     /**
+     * How long ago the poToken was made, in ms: -1 when that isn't known (e.g. a web client's, or not the TV's last one)
+     */
+    default long getPoTokenAgeMs(String poToken) {
+        return -1;
+    }
+    /**
      * The player's data is due its refresh, or past it (e.g. the app browsed for long without a video): the next video may load a new
      * player, which is slow on a slow device. A warm-up refreshes it (see #warmUpPlayback).
      */
@@ -116,6 +124,19 @@ public interface ServiceManager {
      * The videos are played from their plain files, not DASH, HLS or SABR, where a client has one
      */
     default void setPlainFilePlayed(boolean isPlayed) {
+    }
+    /**
+     * The video about to be opened is a live stream, as its card says, null for one that isn't: with DASH preferred for live streams,
+     * the clients that have it are asked for its formats first
+     */
+    default void setLiveVideo(String videoId) {
+    }
+    /**
+     * The formats fetched ahead for the video (see MediaItemService#prefetchFormatInfoObserve), still kept for its start: nothing is
+     * fetched, null for none
+     */
+    default MediaItemFormatInfo getPrefetchedFormatInfo(String videoId) {
+        return null;
     }
     /**
      * The formats kept (e.g. the next video's, fetched ahead) that the client gave more than a while ago are dropped: it refused media

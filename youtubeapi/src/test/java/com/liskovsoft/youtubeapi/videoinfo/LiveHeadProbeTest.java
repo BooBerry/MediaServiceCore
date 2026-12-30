@@ -64,6 +64,7 @@ public class LiveHeadProbeTest {
         mRelease.countDown();
         SabrLiveHead.setSource(null);
         LiveHeadProbe.forgetSabrHeadTimeouts(SABR_HOST);
+        LiveHeadProbe.forgetSabrHeadTimeouts(HOST);
     }
 
     /**
@@ -76,7 +77,7 @@ public class LiveHeadProbeTest {
         long startMs = System.currentTimeMillis();
 
         try {
-            probe.getInTime(LiveHeadProbe.STAGE_SEGMENT, URL, () -> call(-1, null), null);
+            probe.getInTime(LiveHeadProbe.STAGE_SEGMENT, URL, url -> call(-1, null), null);
             fail("answered");
         } catch (IllegalStateException e) {
             long tookMs = System.currentTimeMillis() - startMs;
@@ -97,7 +98,7 @@ public class LiveHeadProbeTest {
     public void aSegmentThatAnswersIsAskedForOnce() {
         LiveHeadProbe probe = new LiveHeadProbe(FIRST_MS, TRY_MS);
 
-        assertEquals("segment", probe.getInTime(LiveHeadProbe.STAGE_SEGMENT, URL, () -> call(0, Response.success("segment")), null));
+        assertEquals("segment", probe.getInTime(LiveHeadProbe.STAGE_SEGMENT, URL, url -> call(0, Response.success("segment")), null));
 
         assertEquals(1, mCalls.size());
         assertNull(probe.getTimeout());
@@ -112,7 +113,7 @@ public class LiveHeadProbeTest {
         AtomicInteger made = new AtomicInteger();
 
         String answer = probe.getInTime(LiveHeadProbe.STAGE_SEGMENT_CONTENT, URL,
-                () -> made.incrementAndGet() == 1 ? call(-1, null) : call(0, Response.success("content")), null);
+                url -> made.incrementAndGet() == 1 ? call(-1, null) : call(0, Response.success("content")), null);
 
         assertEquals("content", answer);
         assertEquals(2, mCalls.size());
@@ -129,7 +130,7 @@ public class LiveHeadProbeTest {
         LiveHeadProbe probe = new LiveHeadProbe(FIRST_MS, TRY_MS);
 
         try {
-            probe.getInTime(LiveHeadProbe.STAGE_SEGMENT, URL, () -> new FakeCall<String>(0, null) {
+            probe.getInTime(LiveHeadProbe.STAGE_SEGMENT, URL, url -> new FakeCall<String>(0, null) {
                 @Override
                 public Response<String> execute() {
                     throw new NumberFormatException("For input string: \"\"");
@@ -150,7 +151,7 @@ public class LiveHeadProbeTest {
         long startMs = System.currentTimeMillis();
 
         try {
-            probe.getHeaders(URL, () -> call(-1, null), null);
+            probe.getHeaders(URL, url -> call(-1, null), null);
             fail("answered");
         } catch (IllegalStateException e) {
             assertTrue(System.currentTimeMillis() - startMs < LATE_MS);
@@ -165,7 +166,7 @@ public class LiveHeadProbeTest {
         LiveHeadProbe probe = new LiveHeadProbe(FIRST_MS, TRY_MS);
 
         try {
-            probe.getHeaders(URL, () -> call(0, Response.error(403, ResponseBody.create("", (MediaType) null))), null);
+            probe.getHeaders(URL, url -> call(0, Response.error(403, ResponseBody.create("", (MediaType) null))), null);
             fail("answered");
         } catch (FormatUrlRefusedException e) {
             assertEquals(1, mCalls.size());
@@ -178,7 +179,7 @@ public class LiveHeadProbeTest {
         LiveHeadProbe probe = new LiveHeadProbe(FIRST_MS, TRY_MS);
         Headers headers = Headers.of("X-Head-Seqnum", "122185", "X-Head-Time-Millis", "244370000", "X-Walltime-Ms", "1797000000000");
 
-        DashInfoHeaders info = probe.getHeaders(URL, () -> call(0, Response.success(null, headers)), null);
+        DashInfoHeaders info = probe.getHeaders(URL, url -> call(0, Response.success(null, headers)), null);
 
         assertNotNull(info);
         assertEquals(1, mCalls.size());

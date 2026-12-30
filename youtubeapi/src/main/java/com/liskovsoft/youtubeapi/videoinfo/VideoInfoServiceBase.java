@@ -175,7 +175,7 @@ public abstract class VideoInfoServiceBase {
 
     /**
      * Each request is a stage of the fetch's "dash info" (one took 1.2 s, against 0.2 s for the others): the headers, then the segment
-     * when they don't say, then its content. Each is waited for 7.5 s at most, asked again alongside after 2.5 s (see LiveHeadProbe):
+     * when they don't say, then its content. Each is waited for 6.2 s at most, asked again alongside after 1.2 s (see LiveHeadProbe):
      * the headers' had the client's timeouts (VCKH1W13 #2: 20.5 s), and so had the segment's and its content's after them, where a
      * server that didn't answer cost 20 s each.
      *
@@ -196,15 +196,15 @@ public abstract class VideoInfoServiceBase {
         }
 
         try {
-            return probe.getHeaders(url, () -> mFileApi.getHeaders(url), detail);
+            return probe.getHeaders(url, mFileApi::getHeaders, detail);
         } catch (FormatUrlRefusedException ex) {
             return getDashInfoRefused(videoInfo, format, detail, probe);
         } catch (ArithmeticException | NumberFormatException | IllegalStateException ex) {
             try {
-                return probe.getInTime(LiveHeadProbe.STAGE_SEGMENT, url, () -> mDashInfoApi.getDashInfoUrl(url), detail);
+                return probe.getInTime(LiveHeadProbe.STAGE_SEGMENT, url, mDashInfoApi::getDashInfoUrl, detail);
             } catch (ArithmeticException | NumberFormatException exc) {
                 // Empty results received. Url isn't available or something like that
-                return probe.getInTime(LiveHeadProbe.STAGE_SEGMENT_CONTENT, url, () -> mDashInfoApi.getDashInfoContent(url), detail);
+                return probe.getInTime(LiveHeadProbe.STAGE_SEGMENT_CONTENT, url, mDashInfoApi::getDashInfoContent, detail);
             }
         }
     }
@@ -232,7 +232,7 @@ public abstract class VideoInfoServiceBase {
     }
 
     /**
-     * The SABR URL's head, waited for 7.5 s at most, a second try made alongside the first after 2.5 s (see LiveHeadProbe#getSabrHead):
+     * The SABR URL's head, waited for 6.2 s at most, a second try made alongside the first after 1.2 s (see LiveHeadProbe#getSabrHead):
      * each of the two waits is a "sabr head" stage, its detail what an unanswered try waited in and its server. Once the first try has
      * gone unanswered, the fetch's own second try isn't made (see getDashInfo).
      *

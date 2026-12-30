@@ -36,6 +36,7 @@ import com.liskovsoft.youtubeapi.videoinfo.models.formats.AdaptiveVideoFormat;
 import java.net.ConnectException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -204,6 +205,13 @@ public class VideoInfoService extends VideoInfoServiceBase {
      */
     private final Map<AppClient, Long> mBotChecks = new HashMap<>();
     private final MediaRefusals mMediaRefusals = new MediaRefusals();
+    /**
+     * The clients whose answer for a live stream had SABR's formats only, no DASH (see noteLiveAnswer), and the video last known to be
+     * live: by its card (see setLiveVideo), or by a client's answer. Guarded by the first.
+     */
+    private final Set<AppClient> mNoLiveDashClients = EnumSet.noneOf(AppClient.class);
+    @Nullable
+    private String mLiveVideoId;
     /**
      * Of each client at the attestation wall (see onAttestationWall), till when it's asked last, on the device's clock: read from the
      * data kept by the runs before once, null till then
@@ -717,6 +725,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
             keepPlaybackNonce(result);
             answers.put(type, result);
+            noteLiveAnswer(videoId, type, result);
             boolean accepted = result != null && infoTester.test(result);
             Attempt attempt = toAttempt(videoId, type, result, accepted);
 
@@ -781,11 +790,13 @@ public class VideoInfoService extends VideoInfoServiceBase {
     /**
      * The order's clients from the one asked first round to the one before it, those at the attestation wall (see onAttestationWall)
      * or the bot check (see noteBotChecks) after them, and those whose servers refused the video's media (see onMediaRefused) last. Not
-     * the one picked for the video: it's asked first as it was picked.
+     * the one picked for the video: it's asked first as it was picked. Of a live stream wanted as DASH, the ones that never had it (see
+     * isWithoutLiveDash) after the others.
      */
     @VisibleForTesting
     List<AppClient> getAskOrder(@Nullable String videoId, AppClient[] types, AppClient beginType) {
         List<AppClient> result = new ArrayList<>();
+        List<AppClient> withoutDash = new ArrayList<>();
         List<AppClient> walled = new ArrayList<>();
         List<AppClient> refused = new ArrayList<>();
         AppClient refresh = getRefreshClient(videoId);
@@ -796,7 +807,8 @@ public class VideoInfoService extends VideoInfoServiceBase {
         for (int i = 0; i <= types.length; i++) {
             List<AppClient> clients = type == picked ? result
                     : mMediaRefusals.contains(videoId, type) ? refused
-                    : isAtAttestationWall(type) || isAtBotCheck(type) ? walled : result;
+                    : isAtAttestationWall(type) || isAtBotCheck(type) ? walled
+                    : isWithoutLiveDash(videoId, type) ? withoutDash : result;
             clients.add(type);
             type = Helpers.getNextValue(types, type);
 
@@ -805,10 +817,79 @@ public class VideoInfoService extends VideoInfoServiceBase {
             }
         }
 
+        result.addAll(withoutDash);
         result.addAll(walled);
         result.addAll(refused);
 
         return result;
+    }
+
+    /**
+     * The video about to be opened is a live stream, as its card says, null for one that isn't: whose formats are asked of the clients
+     * that have DASH for one first, when that's wanted (see isWithoutLiveDash)
+     */
+    public void setLiveVideo(@Nullable String videoId) {
+        synchronized (mNoLiveDashClients) {
+            mLiveVideoId = videoId;
+        }
+    }
+
+    /**
+     * Whether the client that answered has DASH for a live stream: remembered for this run (see isWithoutLiveDash)
+     *
+     * @param answer null for none
+     */
+    @VisibleForTesting
+    void noteLiveAnswer(String videoId, AppClient client, @Nullable VideoInfo answer) {
+        if (answer == null || !isPlayable(answer)) {
+            return;
+        }
+
+        synchronized (mNoLiveDashClients) {
+            if (!answer.isLive()) {
+                // It ended since: any client's formats will do
+                if (videoId.equals(mLiveVideoId)) {
+                    mLiveVideoId = null;
+                }
+
+                return;
+            }
+
+            mLiveVideoId = videoId;
+
+            if (answer.hasDashFormats()) {
+                mNoLiveDashClients.remove(client);
+            } else if (answer.hasSabrFormats()) {
+                mNoLiveDashClients.add(client);
+            }
+        }
+    }
+
+    /**
+     * The video is a live stream wanted as DASH (see isStreamTypeWanted), and the client gave a live stream none before: its answer
+     * would be passed over. CSVJSWNZ: with "Prefer DASH for live streams" on, TV was asked first for each of 12 live starts, its SABR
+     * passed over 0.2-0.6 s later and VISIONOS asked, for one stream five times in an hour. Not of a video that isn't known to be live,
+     * nor when another type was picked for it.
+     */
+    private boolean isWithoutLiveDash(@Nullable String videoId, AppClient client) {
+        int pickedStreamType = getPickedStreamType(videoId);
+
+        if (videoId == null || pickedStreamType == ServiceManager.STREAM_TYPE_SABR
+                || (pickedStreamType == 0 && !isLiveDashPreferred())) {
+            return false;
+        }
+
+        synchronized (mNoLiveDashClients) {
+            return videoId.equals(mLiveVideoId) && mNoLiveDashClients.contains(client);
+        }
+    }
+
+    /**
+     * See MediaServiceData#isLiveDashPreferred. Not the settings': a test's.
+     */
+    @VisibleForTesting
+    boolean isLiveDashPreferred() {
+        return GlobalPreferences.isInitialized() && MediaServiceData.instance().isLiveDashPreferred();
     }
 
     /**

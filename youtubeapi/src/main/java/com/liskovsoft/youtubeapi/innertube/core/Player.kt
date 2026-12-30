@@ -172,7 +172,7 @@ internal class Player private constructor(
     }
 
     /**
-     * As VideoInfoServiceBase#getCumulativeDashInfo: each request waited for 7.5 s at most, asked again alongside after 2.5 s (see
+     * As VideoInfoServiceBase#getCumulativeDashInfo: each request waited for 6.2 s at most, asked again alongside after 1.2 s (see
      * LiveHeadProbe). This copy had the client's timeouts on the headers and the segment requests (20 s each), and two SABR head tries
      * one after the other, cut only by their calls' timeouts, which a name lookup that hangs doesn't hear (CVA62TES: 21.1 s for 2.5 s).
      *
@@ -185,7 +185,7 @@ internal class Player private constructor(
         val url = format.getUrl() ?: return getDashInfoSabr(formatInfo, format, detail, probe)
 
         return try {
-            probe.getHeaders(url, { fileApi.getHeaders(url) }, detail)
+            probe.getHeaders(url, { fileApi.getHeaders(it) }, detail)
         } catch (_: FormatUrlRefusedException) {
             // The format URLs are refused: the SABR URL's head (see VideoInfoServiceBase#getDashInfoRefused). Live formats have no range
             // here, so the answer is played from the SABR URL anyway.
@@ -203,7 +203,7 @@ internal class Player private constructor(
         val video = Helpers.findLast(formatInfo.getAdaptiveFormats(),
             Helpers.Filter { item -> MediaFormatUtils.isVideo(item!!.getMimeType()) }) // smallest format
 
-        // A first try that doesn't answer in 2.5 s gets a second alongside it (see LiveHeadProbe#getSabrHead)
+        // A first try that doesn't answer in 1.2 s gets a second alongside it (see LiveHeadProbe#getSabrHead)
         return probe.getSabrHead(sabrUrl, ustreamerConfig, formatInfo.getPoToken(), clientInfo, toSabrFormat(audio),
             video?.let { toSabrFormat(it) }, detail)?.let { DashInfoSabr(it) }
     }
@@ -213,10 +213,10 @@ internal class Player private constructor(
 
     private fun fallbackDashInfo(url: String, detail: String?, probe: LiveHeadProbe): DashInfo? {
         return try {
-            probe.getInTime(LiveHeadProbe.STAGE_SEGMENT, url, { dashInfoApi.getDashInfoUrl(url) }, detail)
+            probe.getInTime(LiveHeadProbe.STAGE_SEGMENT, url, { dashInfoApi.getDashInfoUrl(it) }, detail)
         } catch (_: Exception) {
             // Empty results received. Url isn't available or something like that
-            probe.getInTime(LiveHeadProbe.STAGE_SEGMENT_CONTENT, url, { dashInfoApi.getDashInfoContent(url) }, detail)
+            probe.getInTime(LiveHeadProbe.STAGE_SEGMENT_CONTENT, url, { dashInfoApi.getDashInfoContent(it) }, detail)
         }
     }
 

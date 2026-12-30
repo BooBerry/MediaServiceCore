@@ -12,6 +12,7 @@ import com.liskovsoft.mediaserviceinterfaces.NotificationsService;
 import com.liskovsoft.mediaserviceinterfaces.RemoteControlService;
 import com.liskovsoft.mediaserviceinterfaces.ServiceManager;
 import com.liskovsoft.mediaserviceinterfaces.SignInService;
+import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.sharedutils.rx.RxHelper;
 import com.liskovsoft.youtubeapi.app.AppService;
@@ -155,6 +156,11 @@ public class YouTubeServiceManager implements ServiceManager {
     }
 
     @Override
+    public long getPoTokenAgeMs(String poToken) {
+        return PoTokenGate.getPoTokenAgeMs(poToken);
+    }
+
+    @Override
     public void refreshPoTokenIfDue() {
         FormatInfoWrapper.refreshPoTokenIfDue();
     }
@@ -269,6 +275,17 @@ public class YouTubeServiceManager implements ServiceManager {
     @Override
     public void setPlainFilePlayed(boolean isPlayed) {
         VideoInfoService.instance().setPlainFilePlayed(isPlayed);
+    }
+
+    @Override
+    @Nullable
+    public MediaItemFormatInfo getPrefetchedFormatInfo(String videoId) {
+        return FormatInfoWrapper.peekPrefetched(videoId);
+    }
+
+    @Override
+    public void setLiveVideo(@Nullable String videoId) {
+        VideoInfoService.instance().setLiveVideo(videoId);
     }
 
     @Override
