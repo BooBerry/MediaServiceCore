@@ -13,8 +13,12 @@ import com.liskovsoft.youtubeapi.videoinfo.models.DashInfoHeaders;
 
 import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 import okhttp3.HttpUrl;
 import retrofit2.Call;
@@ -31,27 +35,64 @@ public final class LiveHeadProbe {
     private static final String TAG = LiveHeadProbe.class.getSimpleName();
     /**
      * The SABR live head's first try has this long alone: without its answer by then a second is made alongside it, which gets
-     * SABR_HEAD_TRY_MS, and the first answer of the two is taken (see getSabrHead, ProbeRace). 3GA34NQZ N6Sqn8meBKQ: the first try
+     * SABR_HEAD_TRY_MS, and the first answer of the two is taken (see getSabrHead, ProbeRace). It goes to the URL's other server when it
+     * names one (see #toFallbackUrl): HEMZ3F61 lost 7.5 s three times to two tries at one server, and the only second try that answered
+     * did in 0.18 s, so it isn't waited for 2.5 s any more, as before. 3GA34NQZ N6Sqn8meBKQ: the first try
      * took 6.0 s and the one after it answered in 1.7 s, a 16.5 s start. The fetch waits SABR_HEAD_FIRST_TRY_MS + SABR_HEAD_TRY_MS
      * for the head at most, whatever its requests are stuck in: CVA62TES's first try, cut at 2.5 s by its call's timeout, ran 21.1 s.
      * The same for the headers of a live format URL, which had the client's timeouts (VCKH1W13 #2's ran 20.5 s before it failed, where
      * the request after it answered in 0.46 s), and for the segment asked after them, which had them too.
      */
-    static final long SABR_HEAD_FIRST_TRY_MS = 2_500;
+    static final long SABR_HEAD_FIRST_TRY_MS = 1_200;
     static final long SABR_HEAD_TRY_MS = 5_000;
     /**
-     * A media server whose SABR live head timed out isn't asked for it again this long: the fetch goes on without the head at once, as
-     * it did after the 7.5 s of the two tries (see getSabrHead), and the app moves to another client, whose stream is on other servers
+     * A media server that left a live head's probe unanswered (its SABR head's, its headers' or its segment's) isn't asked again this
+     * long, only the stream's other one, if it names one: with none, the fetch goes on without the head at once, as it did after the
+     * time of the two tries (see getSabrHead), and the app moves to another client, whose stream is on other servers
      * (see VideoInfo#getLiveHeadFailure). electriceel VE0X8AY2, XFJS9T69, XG5MGK7R: one live stream opened three times in twenty
-     * minutes paid the 7.5 s each time, on a server that answered none of them.
+     * minutes paid the 7.5 s each time, on a server that answered none of them. D44FYG3D: the headers' and the segment's probes asked
+     * such a server again, 6-20 s in each of six opens, none of which played.<br/>
+     * A fetch that can't go on without the answer (the headers' and the segment's) asks again a server that failed in a fetch before (see
+     * #getNeededTryUrls).
      */
     private static final long SABR_HEAD_SKIP_MS = 5 * 60_000;
     /**
-     * By media server (the SABR URL's host): when its live head last timed out, elapsed realtime. Guarded by itself: two fetches may
-     * probe at once.
+     * One that answered with a failure of its own (an HTTP 5xx): it may be over soon (HEMZ3F61 #2: one 503, then it played on)
      */
-    private static final Map<String, Long> sSabrHeadTimeouts = new HashMap<>();
+    private static final long SERVER_ERROR_SKIP_MS = 30_000;
+    /**
+     * By media server (the URL's host): how a live head's probe of it last failed. Guarded by itself: two fetches may probe at once.
+     */
+    private static final Map<String, Failure> sFailures = new HashMap<>();
     private static final int HTTP_FORBIDDEN = 403;
+    private static final int HTTP_SERVER_ERROR = 500;
+    private static final String HTTP_ERROR = "HTTP ";
+    private static final String GOOGLEVIDEO_SUFFIX = ".googlevideo.com";
+    private static final Pattern HOST_LABEL = Pattern.compile("[A-Za-z0-9-]+");
+
+    /**
+     * Of a media server (see SABR_HEAD_SKIP_MS)
+     */
+    private static final class Failure {
+        /**
+         * ConnectionErrors#TIMED_OUT, or an HTTP code, e.g. "HTTP 503"
+         */
+        final String reason;
+        /**
+         * Elapsed realtime
+         */
+        final long atMs;
+
+        Failure(String reason, long atMs) {
+            this.reason = reason;
+            this.atMs = atMs;
+        }
+
+        long getSkipMs() {
+            return ConnectionErrors.TIMED_OUT.equals(reason) ? SABR_HEAD_SKIP_MS : SERVER_ERROR_SKIP_MS;
+        }
+    }
+
     /**
      * The fetch's stages of the probes (see FetchStages): one for each wait of a probe (see ProbeRace.Stages)
      */
@@ -65,12 +106,19 @@ public final class LiveHeadProbe {
     @Nullable
     private String mTimeout;
     private boolean mIsProbed;
+    /**
+     * The media servers that failed a probe of this fetch (see #getNeededTryUrls): the tries run on threads of their own
+     */
+    private final Set<String> mFailedHosts = Collections.synchronizedSet(new HashSet<>());
 
     /**
      * A request of a probe: made anew for each try
      */
     public interface Calls<T> {
-        Call<T> make();
+        /**
+         * @param url the probe's, or the one of the stream's other server (see #toFallbackUrl)
+         */
+        Call<T> make(String url);
     }
 
     public LiveHeadProbe() {
@@ -92,9 +140,9 @@ public final class LiveHeadProbe {
     }
 
     /**
-     * Of the last probe that got no answer in time, the SABR head's, the headers' or the segment's: why, with its server, e.g.
-     * "timed out (rr5---sn-4g5e6nzl.googlevideo.com)". Null for none. What the app is told of a live stream left without a head (see
-     * MediaItemFormatInfo#getLiveHeadFailure).
+     * Of the last probe that got no answer in time, the SABR head's, the headers' or the segment's, or a server's own failure: why, with
+     * its server, e.g. "timed out (rr5---sn-4g5e6nzl.googlevideo.com)", "HTTP 503 (rr5---sn-4g5e6nzl.googlevideo.com)". Null for none.
+     * What the app is told of a live stream left without a head (see MediaItemFormatInfo#getLiveHeadFailure).
      */
     @Nullable
     public String getTimeout() {
@@ -102,15 +150,147 @@ public final class LiveHeadProbe {
     }
 
     /**
-     * That probe (see getTimeout) was made in this fetch, not left out for having timed out a moment before (see SABR_HEAD_SKIP_MS)
+     * That probe (see getTimeout) was made in this fetch, not left out for its server having failed a moment before (see
+     * SABR_HEAD_SKIP_MS)
      */
     public boolean isProbed() {
         return mIsProbed;
     }
 
-    private void onTimedOut(@Nullable String host, boolean isProbed) {
-        mTimeout = withHost(ConnectionErrors.TIMED_OUT, host);
+    private void onUnanswered(String reason, @Nullable String host, boolean isProbed) {
+        mTimeout = withHost(reason, host);
         mIsProbed = isProbed;
+    }
+
+    /**
+     * The URLs of a probe's two tries: the one given, then the stream's other server's (see #toFallbackUrl), or the one given again when it
+     * names none. One whose server failed a moment before (see SABR_HEAD_SKIP_MS) isn't asked.
+     *
+     * @return null when none is left to ask
+     */
+    @Nullable
+    private static String[] getTryUrls(String url) {
+        String fallbackUrl = toFallbackUrl(url);
+        boolean isFailed = getFailure(getHost(url), android.os.SystemClock.elapsedRealtime()) != null;
+
+        if (fallbackUrl == null) {
+            return isFailed ? null : new String[] {url, url};
+        }
+
+        boolean isFallbackFailed = getFailure(getHost(fallbackUrl), android.os.SystemClock.elapsedRealtime()) != null;
+
+        if (isFailed && isFallbackFailed) {
+            return null;
+        }
+
+        return new String[] {isFailed ? fallbackUrl : url, isFallbackFailed ? url : fallbackUrl};
+    }
+
+    /**
+     * As #getTryUrls, for a request the fetch fails without: only a server that failed in this fetch isn't asked again. One that failed in
+     * a fetch before is, when no other is left: the video is tried again after a network that was down, and its live stream's servers,
+     * each timed out then, failed every fetch of the next SABR_HEAD_SKIP_MS without being asked.
+     *
+     * @return null when none is left to ask
+     */
+    @Nullable
+    private String[] getNeededTryUrls(String url) {
+        String[] urls = getTryUrls(url);
+
+        if (urls != null) {
+            return urls;
+        }
+
+        String fallbackUrl = toFallbackUrl(url);
+        String otherUrl = fallbackUrl != null ? fallbackUrl : url;
+        boolean isFailed = mFailedHosts.contains(getHost(url));
+        boolean isOtherFailed = mFailedHosts.contains(getHost(otherUrl));
+
+        if (isFailed && isOtherFailed) {
+            return null;
+        }
+
+        return new String[] {isFailed ? otherUrl : url, isOtherFailed ? url : otherUrl};
+    }
+
+    /**
+     * The URL on the host the player goes on at when its own doesn't answer, as electriceel's GoogleVideoHosts#toFallbackUrl makes it:
+     * r{fvip}---{the second of mn's networks}.googlevideo.com. Null when the URL names none (e.g. its parameters are in its path).
+     */
+    @Nullable
+    @VisibleForTesting
+    static String toFallbackUrl(String url) {
+        HttpUrl parsed = HttpUrl.parse(url);
+
+        if (parsed == null || !parsed.host().endsWith(GOOGLEVIDEO_SUFFIX)) {
+            return null;
+        }
+
+        String server = parsed.queryParameter("fvip");
+        String networks = parsed.queryParameter("mn");
+        String[] network = networks != null ? networks.split(",") : new String[0];
+
+        if (server == null || network.length < 2 || !HOST_LABEL.matcher(server).matches() || !HOST_LABEL.matcher(network[1]).matches()) {
+            return null;
+        }
+
+        String host = "r" + server + "---" + network[1] + GOOGLEVIDEO_SUFFIX;
+
+        return host.equalsIgnoreCase(parsed.host()) ? null
+                : parsed.newBuilder().host(host).addQueryParameter("fallback_count", "1").build().toString();
+    }
+
+    /**
+     * No server of the probe's is left to ask (see #getTryUrls): the stage says how the first one failed and when
+     */
+    private Failure onNotAsked(String stage, String url) {
+        String host = getHost(url);
+        long nowMs = android.os.SystemClock.elapsedRealtime();
+        Failure failure = getFailure(host, nowMs);
+
+        // Its time was up a moment ago: as it was told
+        if (failure == null) {
+            failure = new Failure(ConnectionErrors.TIMED_OUT, nowMs);
+        }
+
+        FetchStages.mark(stage, withHost("not asked: " + failure.reason + " " + (nowMs - failure.atMs) / 1_000 + " s ago", host));
+        onUnanswered(failure.reason, host, false);
+
+        return failure;
+    }
+
+    /**
+     * The probe's servers left it unanswered: but for one that answered with a failure of its own (see #notingFailure), which is skipped
+     * for less time
+     */
+    private void onTimedOut(String[] tryUrls, @Nullable String host) {
+        onUnanswered(ConnectionErrors.TIMED_OUT, host, true);
+
+        for (String url : tryUrls) {
+            mFailedHosts.add(getHost(url));
+
+            if (getFailure(getHost(url), android.os.SystemClock.elapsedRealtime()) == null) {
+                noteSabrHeadTimedOut(getHost(url));
+            }
+        }
+    }
+
+    /**
+     * A try's request: its server's own failure (e.g. "HTTP 503") is noted for that server, however the probe's other try ends
+     */
+    private <T> ProbeRace.Request<T> notingFailure(String url, ProbeRace.Texts texts, ProbeRace.Request<T> request) {
+        return (limitMs, progress) -> {
+            try {
+                return request.run(limitMs, progress);
+            } catch (Exception e) {
+                if (texts.isServerFailure(e)) {
+                    mFailedHosts.add(getHost(url));
+                    noteFailure(getHost(url), texts.ofError(e), android.os.SystemClock.elapsedRealtime());
+                }
+
+                throw e;
+            }
+        };
     }
 
     /**
@@ -136,20 +316,21 @@ public final class LiveHeadProbe {
             return null;
         }
 
-        String host = getHost(sabrUrl);
-        long timedOutAgoMs = getSabrHeadTimedOutAgoMs(host);
+        String[] urls = getTryUrls(sabrUrl);
 
-        // Its server answered none of its probes a moment ago (see SABR_HEAD_SKIP_MS): without the head, as after they timed out
-        if (timedOutAgoMs >= 0) {
-            FetchStages.mark(STAGE_SABR_HEAD, withHost("not asked: timed out " + timedOutAgoMs / 1_000 + " s ago", host));
+        // Its servers answered none of its probes a moment ago (see SABR_HEAD_SKIP_MS): without the head, as after they timed out
+        if (urls == null) {
+            onNotAsked(STAGE_SABR_HEAD, sabrUrl);
             mIsSabrHeadUnanswered = true;
-            onTimedOut(host, false);
             return null;
         }
 
-        ProbeRace.Outcome<SabrLiveHead> outcome = ProbeRace.run(
-                (limitMs, progress) -> source.fetch(sabrUrl, ustreamerConfig, poToken, client, audio, video, limitMs, progress),
-                mFirstTryMs, mTryMs, new ProbeStages(STAGE_SABR_HEAD, detail), SABR_HEAD_TEXTS);
+        ProbeRace.Request<SabrLiveHead> request = notingFailure(urls[0], SABR_HEAD_TEXTS,
+                (limitMs, progress) -> source.fetch(urls[0], ustreamerConfig, poToken, client, audio, video, limitMs, progress));
+        ProbeRace.Request<SabrLiveHead> other = urls[1].equals(urls[0]) ? request : notingFailure(urls[1], SABR_HEAD_TEXTS,
+                (limitMs, progress) -> source.fetch(urls[1], ustreamerConfig, poToken, client, audio, video, limitMs, progress));
+        ProbeRace.Outcome<SabrLiveHead> outcome = ProbeRace.run(request, other, mFirstTryMs, mTryMs,
+                new ProbeStages(STAGE_SABR_HEAD, detail), SABR_HEAD_TEXTS);
 
         if (outcome.isSecondTryMade) {
             mIsSabrHeadUnanswered = true;
@@ -157,20 +338,24 @@ public final class LiveHeadProbe {
 
         if (outcome.isAnswered) {
             Log.d(TAG, "SABR live %s", outcome.value);
-            forgetSabrHeadTimeouts(host);
+            forgetSabrHeadTimeouts(outcome.host);
 
             return outcome.value;
         }
 
         if (outcome.isTimedOut) {
             Log.e(TAG, "SABR live head timed out after %s ms", mFirstTryMs + mTryMs);
-            onTimedOut(outcome.host != null ? outcome.host : host, true);
-            // Not a probe the fetch's cancel cut short (see ProbeRace.Outcome#isCancelled): the server was waited out
-            noteSabrHeadTimedOut(host);
+            // Not a probe the fetch's cancel cut short (see ProbeRace.Outcome#isCancelled): the servers were waited out
+            onTimedOut(urls, outcome.host != null ? outcome.host : getHost(sabrUrl));
         } else if (outcome.isCancelled) {
             mIsSabrHeadUnanswered = true;
         } else if (outcome.error != null) {
             Log.e(TAG, "SABR live head: %s", outcome.error.getMessage());
+
+            if (SABR_HEAD_TEXTS.isServerFailure(outcome.error)) {
+                mIsSabrHeadUnanswered = true;
+                onUnanswered(outcome.error.getMessage(), outcome.host, true);
+            }
         }
 
         return null;
@@ -185,11 +370,13 @@ public final class LiveHeadProbe {
      * @param detail of the stages, before how they ended: e.g. "retry" for the fetch's second try
      * @throws FormatUrlRefusedException the request's own (a 403), as before
      * @throws IllegalStateException the request's own (it failed on its connection, or its headers can't be read), or for no answer
-     *                               in time: the segment is asked next, as after a request that failed
+     *                               in time, or a server's own failure, e.g. "HTTP 503 (rr3---sn-4g5e6nzl.googlevideo.com)": the segment
+     *                               is asked next, as after a request that failed, of a server that didn't (see SABR_HEAD_SKIP_MS).
+     *                               D44FYG3D: a 503's headers were read for the head eight times, and the same server asked again.
      */
     public DashInfoHeaders getHeaders(String url, Calls<Void> calls, @Nullable String detail) {
-        return race(STAGE_HEADERS, url, detail, progress -> {
-            Call<Void> call = calls.make();
+        return race(STAGE_HEADERS, url, detail, (tryUrl, progress) -> {
+            Call<Void> call = calls.make(tryUrl);
             progress.setCancel(call::cancel);
             // Range doesn't work???
             Response<Void> response = RetrofitHelper.getResponse(call);
@@ -197,6 +384,8 @@ public final class LiveHeadProbe {
             if (response != null && response.code() == HTTP_FORBIDDEN) {
                 throw new FormatUrlRefusedException(response.code());
             }
+
+            checkServerFailure(response, tryUrl);
 
             return new DashInfoHeaders(response != null ? response.headers() : null);
         });
@@ -215,32 +404,65 @@ public final class LiveHeadProbe {
      */
     @Nullable
     public <T> T getInTime(String stage, String url, Calls<T> calls, @Nullable String detail) {
-        return race(stage, url, detail, progress -> {
-            Call<T> call = calls.make();
+        return race(stage, url, detail, (tryUrl, progress) -> {
+            Call<T> call = calls.make(tryUrl);
             progress.setCancel(call::cancel);
+            Response<T> response = RetrofitHelper.getResponse(call);
+            checkServerFailure(response, tryUrl);
 
-            return RetrofitHelper.get(call);
+            return response != null ? response.body() : null;
         });
+    }
+
+    private static void checkServerFailure(@Nullable Response<?> response, String url) {
+        if (response != null && response.code() >= HTTP_SERVER_ERROR) {
+            throw new ServerFailureException(HTTP_ERROR + response.code(), getHost(url));
+        }
+    }
+
+    /**
+     * The server answered with a failure of its own: e.g. "HTTP 503 (rr3---sn-4g5e6nzl.googlevideo.com)"
+     */
+    private static final class ServerFailureException extends IllegalStateException {
+        /**
+         * E.g. "HTTP 503"
+         */
+        final String reason;
+
+        ServerFailureException(String reason, @Nullable String host) {
+            super(withHost(reason, host));
+            this.reason = reason;
+        }
     }
 
     private interface Request<T> {
         @Nullable
-        T run(SabrLiveHead.Progress progress) throws Exception;
+        T run(String url, SabrLiveHead.Progress progress) throws Exception;
     }
 
     @Nullable
     private <T> T race(String stage, String url, @Nullable String detail, Request<T> request) {
-        String host = getHost(url);
+        String[] urls = getNeededTryUrls(url);
+
+        if (urls == null) {
+            Failure failure = onNotAsked(stage, url);
+
+            throw ConnectionErrors.TIMED_OUT.equals(failure.reason) ? noAnswer(url, true, null)
+                    : new ServerFailureException(failure.reason, getHost(url));
+        }
+
         // The fetch's own, when its thread has ones (another account's): the requests run on other threads
         Map<String, String> authHeaders = RetrofitOkHttpHelper.getRequestAuthHeaders();
-
-        ProbeRace.Outcome<T> outcome = ProbeRace.run((limitMs, progress) -> {
-            progress.at(null, host);
-            return RetrofitOkHttpHelper.callWithAuthHeaders(authHeaders, () -> request.run(progress));
-        }, mFirstTryMs, mTryMs, new ProbeStages(stage, detail), REQUEST_TEXTS);
+        ProbeRace.Request<T> first = toProbe(request, urls[0], authHeaders);
+        ProbeRace.Outcome<T> outcome = ProbeRace.run(first, urls[1].equals(urls[0]) ? first : toProbe(request, urls[1], authHeaders),
+                mFirstTryMs, mTryMs, new ProbeStages(stage, detail), REQUEST_TEXTS);
 
         if (outcome.isAnswered) {
             return outcome.value;
+        }
+
+        if (outcome.error instanceof ServerFailureException) {
+            onUnanswered(((ServerFailureException) outcome.error).reason, outcome.host, true);
         }
 
         if (outcome.error instanceof RuntimeException) {
@@ -253,10 +475,21 @@ public final class LiveHeadProbe {
 
         if (outcome.isTimedOut) {
             Log.e(TAG, "Live %s timed out after %s ms", stage, mFirstTryMs + mTryMs);
-            onTimedOut(host, true);
+            onTimedOut(urls, outcome.host != null ? outcome.host : getHost(url));
         }
 
-        throw noAnswer(url, outcome.isTimedOut, outcome.error);
+        // Named by the server that was waited for last (see ProbeRace.Outcome#host)
+        String lastUrl = outcome.host != null && outcome.host.equals(getHost(urls[1])) ? urls[1] : urls[0];
+
+        throw noAnswer(lastUrl, outcome.isTimedOut, outcome.error);
+    }
+
+    private <T> ProbeRace.Request<T> toProbe(Request<T> request, String url, Map<String, String> authHeaders) {
+        return notingFailure(url, REQUEST_TEXTS, (limitMs, progress) -> {
+            progress.at(null, getHost(url));
+
+            return RetrofitOkHttpHelper.callWithAuthHeaders(authHeaders, () -> request.run(url, progress));
+        });
     }
 
     /**
@@ -286,7 +519,12 @@ public final class LiveHeadProbe {
 
         @Override
         public boolean isAnswer(Throwable error) {
-            return error.getMessage() != null && error.getMessage().startsWith("HTTP ");
+            return error.getMessage() != null && error.getMessage().startsWith(HTTP_ERROR);
+        }
+
+        @Override
+        public boolean isServerFailure(Throwable error) {
+            return error.getMessage() != null && error.getMessage().startsWith(HTTP_ERROR + "5");
         }
 
         @Override
@@ -297,18 +535,24 @@ public final class LiveHeadProbe {
 
     /**
      * How a stage of a format URL's request that failed is told: by the class of what the request threw, as before (see
-     * FetchStages#time). A 403, or an answer that can't be read, is the server's own, which the other request would get too.
+     * FetchStages#time), a server's own failure by its code. A 403, or an answer that can't be read, is an answer, which the other
+     * request would get too.
      */
     private static final ProbeRace.Texts REQUEST_TEXTS = new ProbeRace.Texts() {
         @Override
         public String ofError(Throwable error) {
-            return error.getClass().getSimpleName();
+            return error instanceof ServerFailureException ? ((ServerFailureException) error).reason : error.getClass().getSimpleName();
         }
 
         @Override
         public boolean isAnswer(Throwable error) {
             return error instanceof FormatUrlRefusedException || error instanceof ArithmeticException
-                    || error instanceof NumberFormatException;
+                    || error instanceof NumberFormatException || error instanceof ServerFailureException;
+        }
+
+        @Override
+        public boolean isServerFailure(Throwable error) {
+            return error instanceof ServerFailureException;
         }
 
         @Nullable
@@ -347,34 +591,34 @@ public final class LiveHeadProbe {
     }
 
     /**
-     * How long ago the server's SABR live head timed out, within SABR_HEAD_SKIP_MS: -1 for not within it, or no server
+     * How a live head's probe of the server failed a moment ago (see SABR_HEAD_SKIP_MS): null for none, or no server
      */
-    private static long getSabrHeadTimedOutAgoMs(@Nullable String host) {
-        return getSabrHeadTimedOutAgoMs(host, android.os.SystemClock.elapsedRealtime());
+    @Nullable
+    private static Failure getFailure(@Nullable String host, long nowMs) {
+        if (host == null) {
+            return null;
+        }
+
+        synchronized (sFailures) {
+            Failure failure = sFailures.get(host);
+
+            if (failure != null && nowMs - failure.atMs >= failure.getSkipMs()) {
+                sFailures.remove(host);
+                return null;
+            }
+
+            return failure;
+        }
     }
 
+    /**
+     * How long ago a live head's probe of the server failed (see #getFailure): -1 for none
+     */
     @VisibleForTesting
     static long getSabrHeadTimedOutAgoMs(@Nullable String host, long nowMs) {
-        if (host == null) {
-            return -1;
-        }
+        Failure failure = getFailure(host, nowMs);
 
-        synchronized (sSabrHeadTimeouts) {
-            Long atMs = sSabrHeadTimeouts.get(host);
-
-            if (atMs == null) {
-                return -1;
-            }
-
-            long agoMs = nowMs - atMs;
-
-            if (agoMs >= SABR_HEAD_SKIP_MS) {
-                sSabrHeadTimeouts.remove(host);
-                return -1;
-            }
-
-            return agoMs;
-        }
+        return failure != null ? nowMs - failure.atMs : -1;
     }
 
     private static void noteSabrHeadTimedOut(@Nullable String host) {
@@ -383,22 +627,26 @@ public final class LiveHeadProbe {
 
     @VisibleForTesting
     static void noteSabrHeadTimedOut(@Nullable String host, long nowMs) {
+        noteFailure(host, ConnectionErrors.TIMED_OUT, nowMs);
+    }
+
+    private static void noteFailure(@Nullable String host, String reason, long nowMs) {
         if (host == null) {
             return;
         }
 
-        synchronized (sSabrHeadTimeouts) {
+        synchronized (sFailures) {
             // A few servers a run: the ones before were of streams long gone
-            if (sSabrHeadTimeouts.size() >= 16 && !sSabrHeadTimeouts.containsKey(host)) {
-                sSabrHeadTimeouts.clear();
+            if (sFailures.size() >= 16 && !sFailures.containsKey(host)) {
+                sFailures.clear();
             }
 
-            sSabrHeadTimeouts.put(host, nowMs);
+            sFailures.put(host, new Failure(reason, nowMs));
         }
     }
 
     /**
-     * The server's SABR live head answered: its timeout before is forgotten
+     * The server's SABR live head answered: its failure before is forgotten
      */
     @VisibleForTesting
     static void forgetSabrHeadTimeouts(@Nullable String host) {
@@ -406,8 +654,8 @@ public final class LiveHeadProbe {
             return;
         }
 
-        synchronized (sSabrHeadTimeouts) {
-            sSabrHeadTimeouts.remove(host);
+        synchronized (sFailures) {
+            sFailures.remove(host);
         }
     }
 

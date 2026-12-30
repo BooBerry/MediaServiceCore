@@ -203,6 +203,17 @@ internal object TvPoTokenProvider {
     }
 
     /**
+     * How long ago the token was made, when it's the one made last: null for another one, or one kept by a run before without its time
+     */
+    fun getAgeMs(poToken: String): Long? {
+        val made = result ?: return null
+        val madeMs = issuedMs
+
+        return if (madeMs >= 0 && (poToken == made.playerRequestPoToken || poToken == made.streamingDataPoToken))
+            maxOf(0L, System.currentTimeMillis() - madeMs) else null
+    }
+
+    /**
      * In how long the one made is due to be made again (see isPotExpiring), 0 for now. Null for none made, or one that expired: the next
      * fetch or warm-up makes that one.
      */

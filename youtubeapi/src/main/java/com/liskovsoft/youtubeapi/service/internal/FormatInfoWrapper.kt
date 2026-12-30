@@ -260,6 +260,10 @@ internal object FormatInfoWrapper {
      */
     private const val OTHER_FETCH_WAIT_MS = 1_500L
     /**
+     * Of a fetch of the video playing, for its reload, as the app tells it (see setFetchTrigger)
+     */
+    const val TRIGGER_RELOAD_PREFETCH = "reload prefetch"
+    /**
      * The video's own prefetch running this long is stuck: its fetch has it cancelled, and gets the formats itself (see yieldLock). A
      * fetch takes 0.5-5 s; one waited for that much longer is given up anyway.
      */
@@ -480,6 +484,12 @@ internal object FormatInfoWrapper {
     }
 
     /**
+     * See ServiceManager#getPrefetchedFormatInfo
+     */
+    @JvmStatic
+    fun peekPrefetched(videoId: String?): MediaItemFormatInfo? = mCache.peekPrefetched(videoId)
+
+    /**
      * The name of the server the video fetched ahead streams from (see prefetchFormatInfo) is looked up now, through the player's
      * resolver: its start then finds it cached. An Android TV's lookups took 200-520 ms on 11 of 17 autoplay starts, 955 ms on another,
      * where a name looked up minutes before took 0-30 ms; the formats had been fetched 19 s before each (electriceel 0HCC641V). Not
@@ -572,7 +582,8 @@ internal object FormatInfoWrapper {
      */
     private fun yieldLock(videoId: String, isLate: Boolean = false) {
         // Read together: another fetch's scope isn't cancelled for this holder's name
-        val (holder, takenMs, scope) = synchronized(mHolderLock) { Triple(mLockHolder, mLockTakenMs, mLockHolderScope) }
+        val (held, trigger) = synchronized(mHolderLock) { Pair(Triple(mLockHolder, mLockTakenMs, mLockHolderScope), mLockHolderTrigger) }
+        val (holder, takenMs, scope) = held
 
         if (holder == null || scope == null || scope.isCancelled()) {
             return
@@ -588,7 +599,9 @@ internal object FormatInfoWrapper {
         val startBeganMs = synchronized(mStartLock) { mStartBeganMs }
         val isOtherPrefetch = isPrefetch && !isOwn
         val isOwnPrefetchLate = isPrefetch && isOwn && isLate && takenMs >= 0 && SystemClock.elapsedRealtime() - takenMs >= OWN_PREFETCH_STUCK_MS
-        val isOtherFetchBeforeStart = isLate && holder.startsWith("$LOCK_FETCH ") && startBeganMs >= 0 && takenMs in 0 until startBeganMs
+        // One for the reload of the video left: nobody gets them any more. HEMZ3F61 18:38:14: a click waited 1.5 s for such a one.
+        val isOtherFetchBeforeStart = (isLate || trigger == TRIGGER_RELOAD_PREFETCH) && holder.startsWith("$LOCK_FETCH ")
+                && startBeganMs >= 0 && takenMs in 0 until startBeganMs
 
         if (isOtherPrefetch || isOwnPrefetchLate || isOtherFetchBeforeStart) {
             Log.d(TAG, "The fetch of %s doesn't wait for %s: cancelled", videoId, holder)
@@ -1613,7 +1626,12 @@ internal object FormatInfoWrapper {
         return formatInfo
     }
 
-    private fun getCachedFormatInfo(videoId: String?): MediaItemFormatInfo? {
+    /**
+     * The formats the video was fetched with last, still usable, null for none. Read from anywhere, past the fetches' lock: a fetch of
+     * them has another video's prefetch cancelled first (see yieldLock).
+     */
+    @JvmStatic
+    fun getCachedFormatInfo(videoId: String?): MediaItemFormatInfo? {
         return mCache.get(videoId)
     }
 

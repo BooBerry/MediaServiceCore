@@ -2,6 +2,8 @@ package com.liskovsoft.youtubeapi.videoinfo;
 
 import androidx.annotation.Nullable;
 
+import com.liskovsoft.sharedutils.okhttp.RequestScope;
+
 import java.io.InterruptedIOException;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ExecutorService;
@@ -18,7 +20,11 @@ import java.util.concurrent.TimeUnit;
  * <li>The second try is made alongside the first, not in its place: the first goes on, and the first answer of the two is taken. A
  * try cut at 2.5 s and made again had 2.5 s, then 5 s, each on one connection; on a network where some connections hang and others
  * answer in 0.1 s both were lost (VCKH1W13 #1, Z16EV9TS #1). Now the first has all 7.5 s and the second its 5 s.</li>
+ * <li>The second may go to another server than the first (see LiveHeadProbe): then the first's own failure (an HTTP 503, a connection
+ * refused) is what the second is made for, at once, and an answer of either that only says its server fails doesn't end the probe.</li>
  * </ul>
+ * The fetch's cancel (see RequestScope) ends the wait at once: the tries' threads aren't the fetch's, and its calls' cancel doesn't reach
+ * them. HEMZ3F61 18:38:14: a cancelled fetch held the lock through its probe, 1 s more for the click behind it.<br/>
  * Each of the two waits is a stage of the fetch (see {@link Stages}), as each try was: the first try alone, then both.
  */
 final class ProbeRace {
@@ -76,6 +82,13 @@ final class ProbeRace {
          * The failure is the server's answer (e.g. an HTTP code): the other try would get the same, and isn't waited for
          */
         boolean isAnswer(Throwable error);
+
+        /**
+         * The failure is the server's own (e.g. an HTTP 503): another server may answer
+         */
+        default boolean isServerFailure(Throwable error) {
+            return false;
+        }
 
         /**
          * How an answer that doesn't tell is told, e.g. "no head"
@@ -136,26 +149,49 @@ final class ProbeRace {
      * @param tryMs the second try's time, and the first's from then: the probe ends firstTryMs + tryMs after it began at the latest
      */
     static <T> Outcome<T> run(Request<T> request, long firstTryMs, long tryMs, Stages stages, Texts texts) {
+        return run(request, request, firstTryMs, tryMs, stages, texts);
+    }
+
+    /**
+     * As #run(Request, long, long, Stages, Texts), the second try made to another server
+     *
+     * @param other the second try's, the first's own for the same server
+     */
+    static <T> Outcome<T> run(Request<T> request, Request<T> other, long firstTryMs, long tryMs, Stages stages, Texts texts) {
         BlockingQueue<Try<T>> ended = new LinkedBlockingQueue<>();
         OpenStage stage = new OpenStage(stages);
+        boolean isOtherServer = other != request;
+        RequestScope scope = RequestScope.current();
+        // Told to the queue as a try that ended: never one of the two
+        Try<T> cancel = new Try<>();
+        Runnable onCancel = () -> ended.add(cancel);
         Try<T> first = Try.start(request, firstTryMs + tryMs, ended);
         Try<T> second = null;
         stage.begin();
 
+        if (scope != null) {
+            scope.addOnCancel(onCancel);
+        }
+
         try {
             Try<T> done = ended.poll(firstTryMs, TimeUnit.MILLISECONDS);
 
-            // Answered, or failed otherwise than by its time: not asked again
-            if (done != null && !done.isTimedOut()) {
+            if (done == cancel) {
+                return cancelled(first, null, stage);
+            }
+
+            // Answered, or failed otherwise than by its time: not asked again, unless another server may answer
+            if (done != null && !done.isTimedOut() && !(isOtherServer && done.error != null
+                    && (texts.isServerFailure(done.error) || !texts.isAnswer(done.error)))) {
                 stage.end(describeEnded(done, texts));
 
                 return done.error == null ? new Outcome<>(done.value, true, false, false, false, null, done.progress.getHost())
                         : new Outcome<>(null, false, false, false, false, done.error, done.progress.getHost());
             }
 
-            stage.end(describeUnanswered(first, firstTryMs));
+            stage.end(done != null && !done.isTimedOut() ? describeEnded(done, texts) : describeUnanswered(first, firstTryMs));
             stage.begin();
-            second = Try.start(request, tryMs, ended);
+            second = Try.start(other, tryMs, ended);
             long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(tryMs);
             int pending = done != null ? 1 : 2;
 
@@ -167,19 +203,23 @@ final class ProbeRace {
                     break;
                 }
 
+                if (next == cancel) {
+                    return cancelled(first, second, stage);
+                }
+
                 pending--;
-                Try<T> other = next == first ? second : first;
+                Try<T> left = next == first ? second : first;
 
                 if (next.error == null) {
-                    other.abandon();
+                    left.abandon();
                     String noValue = next.value == null ? texts.ofNoValue() : null;
                     stage.end(next == second ? noValue : noValue == null ? FIRST_ANSWERED : FIRST_ANSWERED + ", " + noValue);
 
                     return new Outcome<>(next.value, true, false, false, true, null, next.progress.getHost());
                 }
 
-                if (!next.isTimedOut() && texts.isAnswer(next.error)) {
-                    other.abandon();
+                if (!next.isTimedOut() && texts.isAnswer(next.error) && !(isOtherServer && texts.isServerFailure(next.error))) {
+                    left.abandon();
                     stage.end(next == second ? describeEnded(next, texts) : FIRST_TRY + describeEnded(next, texts));
 
                     return new Outcome<>(null, false, false, false, true, next.error, next.progress.getHost());
@@ -203,19 +243,31 @@ final class ProbeRace {
 
             return new Outcome<>(null, false, true, false, true, null, host);
         } catch (InterruptedException e) {
-            first.abandon();
-
-            if (second != null) {
-                second.abandon();
-            }
-
-            stage.end(CANCELLED);
             Thread.currentThread().interrupt();
 
-            return new Outcome<>(null, false, false, true, second != null, null, first.progress.getHost());
+            return cancelled(first, second, stage);
         } finally {
+            if (scope != null) {
+                scope.removeOnCancel(onCancel);
+            }
+
             stage.end(null);
         }
+    }
+
+    /**
+     * The fetch was cancelled: the tries made are stopped, no server was waited out
+     */
+    private static <T> Outcome<T> cancelled(Try<T> first, @Nullable Try<T> second, OpenStage stage) {
+        first.abandon();
+
+        if (second != null) {
+            second.abandon();
+        }
+
+        stage.end(CANCELLED);
+
+        return new Outcome<>(null, false, false, true, second != null, null, first.progress.getHost());
     }
 
     /**

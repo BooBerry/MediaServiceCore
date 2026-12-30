@@ -21,6 +21,12 @@ public interface MediaFormat extends Comparable<MediaFormat> {
      * have the itag of a real format.
      */
     boolean isSr();
+    /**
+     * A picture made for one of the video's dubs, not for the original sound: the format's "vsat" tag names its language (e.g. pt-BR)
+     */
+    default boolean isDubPicture() {
+        return false;
+    }
 
     // DASH
     String getClen();

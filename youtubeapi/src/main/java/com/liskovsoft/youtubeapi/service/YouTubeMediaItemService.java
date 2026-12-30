@@ -144,7 +144,10 @@ public class YouTubeMediaItemService implements MediaItemService {
 
     @Override
     public MediaItemStoryboard getStoryboard(String videoId) {
-        MediaItemFormatInfo format = getFormatInfo(videoId);
+        // The video playing has them cached. Taken by a fetch, they had the next video's prefetch cancelled (see
+        // FormatInfoWrapper#yieldLock): the metadata of a video opened less than 20 s before its end came just after that prefetch began.
+        MediaItemFormatInfo cached = FormatInfoWrapper.getCachedFormatInfo(videoId);
+        MediaItemFormatInfo format = cached != null ? cached : getFormatInfo(videoId);
         return format != null ? format.createStoryboard() : null;
     }
 

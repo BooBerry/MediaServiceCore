@@ -16,6 +16,7 @@ import com.liskovsoft.youtubeapi.common.helpers.AppClient
 import com.liskovsoft.youtubeapi.formatbuilders.hlsbuilder.YouTubeUrlListBuilder
 import com.liskovsoft.youtubeapi.formatbuilders.mpdbuilder.YouTubeMPDBuilder
 import com.liskovsoft.youtubeapi.formatbuilders.storyboard.YouTubeStoryParser
+import com.liskovsoft.youtubeapi.formatbuilders.utils.XTags
 import com.liskovsoft.youtubeapi.innertube.models.PlayerResult
 import com.liskovsoft.youtubeapi.innertube.utils.getAdaptiveFormats
 import com.liskovsoft.youtubeapi.innertube.utils.getDubTranscripts
@@ -71,7 +72,7 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
     private val _videoPlaybackUstreamerConfig by lazy { playerResult.getVideoPlaybackUstreamerConfig() }
     private val _clientInfo by lazy { AppClient.WEB } // TODO: replace with real innertube client
     private val _adaptiveFormats by lazy {
-        playerResult.getAdaptiveFormats()?.map { MediaFormatImpl(it) }
+        playerResult.getAdaptiveFormats()?.map { MediaFormatImpl(it) }?.let { XTags.withoutDubPictures(it) }
     }
     private val _legacyFormats by lazy {
         playerResult.getLegacyFormats()?.map { MediaFormatImpl(it) }

@@ -149,6 +149,13 @@ public class VideoFormat {
         return XTags.isSr(mXtags, getUrlHolder().getXtags());
     }
 
+    /**
+     * Made for one of the video's dubs (see XTags)
+     */
+    public boolean isDubPicture() {
+        return XTags.isDubPicture(mXtags, getUrlHolder().getXtags());
+    }
+
     public String getContentLength() {
         return mContentLength;
     }
