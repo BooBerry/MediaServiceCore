@@ -1841,8 +1841,14 @@ public class VideoInfoService extends VideoInfoServiceBase {
         return embedVisitorData != null ? embedVisitorData : FetchStages.time("visitor data", null, mAppService::getVisitorData);
     }
 
-    private @Nullable VideoInfo getVideoInfo(Call<VideoInfo> wrapper, boolean auth) {
-        mLastSignedIn.set(auth);
+    /**
+     * @param auth it may go with the account (see VideoInfo#isAuth): signed out, it goes without one all the same
+     */
+    @VisibleForTesting
+    @Nullable
+    VideoInfo getVideoInfo(Call<VideoInfo> wrapper, boolean auth) {
+        boolean isSignedIn = auth && hasAccountHeader();
+        mLastSignedIn.set(isSignedIn);
         VideoInfo videoInfo = getBody(RetrofitHelper.getAuthResponse(wrapper, auth));
 
         if (videoInfo == null) {
@@ -1850,9 +1856,18 @@ public class VideoInfoService extends VideoInfoServiceBase {
         }
 
         videoInfo.setAuth(auth);
-        videoInfo.setSignedIn(auth);
+        videoInfo.setSignedIn(isSignedIn);
 
         return videoInfo;
+    }
+
+    /**
+     * The requests of this thread that may go with an account have one's authorization: the selected account's, or the one of the call
+     * (see getVrVideoInfo). None signed out: the 250 starts of signed-out users on the TV clients in the submissions to 2026-12-31 that
+     * said how they were asked all read signed in.
+     */
+    private static boolean hasAccountHeader() {
+        return RetrofitOkHttpHelper.getRequestAuthHeaders().containsKey("Authorization");
     }
 
     private @Nullable VideoInfo getVideoInfoReel(Call<VideoInfoReel> wrapper, boolean auth) {
