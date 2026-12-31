@@ -345,6 +345,13 @@ public class PlaylistServiceWrapper extends PlaylistService implements MediaServ
     }
 
     /**
+     * The Playlists section has some to show signed out too (see BrowseService2Wrapper.getMyPlaylists)
+     */
+    public static boolean hasPlaylistsOnDevice() {
+        return !PlaylistGroupServiceImpl.getPlaylistGroups().isEmpty();
+    }
+
+    /**
      * An entry of the Playlists section that is a playlist kept on this device, its videos read from here: the section gives it its
      * id as the channel id (see BrowseService2Wrapper). Else one on YouTube, opened as a channel ("VL" + the playlist id).
      */
@@ -460,7 +467,9 @@ public class PlaylistServiceWrapper extends PlaylistService implements MediaServ
 
     @Override
     public List<PlaylistInfo> getPlaylistsInfo(String videoId) {
-        List<PlaylistInfo> playlistInfos = getCachedPlaylistInfo(super.getPlaylistsInfo(videoId), videoId);
+        // Signed out, the ones kept on this device only, as in the Playlists section (see BrowseService2Wrapper.getMyPlaylists)
+        List<PlaylistInfo> youTubes = YouTubeSignInService.instance().isSigned() ? super.getPlaylistsInfo(videoId) : null;
+        List<PlaylistInfo> playlistInfos = getCachedPlaylistInfo(youTubes, videoId);
         mRecentEdits.apply(playlistInfos, videoId);
 
         if (playlistInfos == null) {

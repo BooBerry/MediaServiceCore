@@ -723,6 +723,14 @@ public class YouTubeMediaItemService implements MediaItemService {
     }
 
     /**
+     * The selected account, or no account when signed out, has playlists kept on this device: the Playlists section shows them signed
+     * out too
+     */
+    public boolean hasPlaylistsOnDevice() {
+        return PlaylistServiceWrapper.hasPlaylistsOnDevice();
+    }
+
+    /**
      * An entry of the Playlists section that is a playlist kept on this device (its videos are exported from here), not one on YouTube
      */
     public boolean isKeptOnDevice(MediaItem playlist) {

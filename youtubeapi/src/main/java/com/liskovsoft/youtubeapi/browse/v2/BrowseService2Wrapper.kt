@@ -123,12 +123,14 @@ internal object BrowseService2Wrapper: BrowseService2() {
         return subscribedChannels
     }
 
+    // Signed out, the ones kept on this device only: YouTube refuses the request (HTTP 401), and one that fails (e.g. a timeout) would
+    // hide them (electriceel#299)
     override fun getMyPlaylists(): MediaGroup? {
-        return getCachedPlaylists(super.getMyPlaylists())
+        return getCachedPlaylists(if (YouTubeSignInService.instance().isSigned) super.getMyPlaylists() else null)
     }
 
     override fun getMyPlaylistsByLastEdited(): MediaGroup? {
-        return getCachedPlaylists(super.getMyPlaylistsByLastEdited(), byTitle = false)
+        return getCachedPlaylists(if (YouTubeSignInService.instance().isSigned) super.getMyPlaylistsByLastEdited() else null, byTitle = false)
     }
 
     /**
@@ -170,10 +172,18 @@ internal object BrowseService2Wrapper: BrowseService2() {
     }
 
     override fun getGroup(reloadPageKey: String, type: Int, title: String?): MediaGroup? {
+        if (isPlaylistOnDevice(reloadPageKey)) {
+            return getCachedGroup(reloadPageKey, type)
+        }
+
         return super.getGroup(reloadPageKey, type, title) ?: getCachedGroup(reloadPageKey, type)
     }
 
     override fun getChannel(channelId: String?, params: String?): Pair<List<MediaGroup?>?, String?>? {
+        if (isPlaylistOnDevice(channelId)) {
+            return getCachedGroup(channelId, MediaGroup.TYPE_CHANNEL_UPLOADS)?.let { Pair(listOf(it), null) }
+        }
+
         val channel = super.getChannel(channelId, params) ?: getCachedGroup(channelId, MediaGroup.TYPE_CHANNEL_UPLOADS)?.let { Pair(listOf(it), null) }
 
         // Signed out, the page is a visitor's, never subscribed: the subscriptions are the channels kept on the device
@@ -187,6 +197,10 @@ internal object BrowseService2Wrapper: BrowseService2() {
     }
 
     override fun getChannelAsGrid(channelId: String?): MediaGroup? {
+        if (isPlaylistOnDevice(channelId)) {
+            return getCachedGroup(channelId, MediaGroup.TYPE_CHANNEL_UPLOADS)
+        }
+
         return super.getChannelAsGrid(channelId) ?: getCachedGroup(channelId, MediaGroup.TYPE_CHANNEL_UPLOADS)
     }
 
@@ -203,12 +217,21 @@ internal object BrowseService2Wrapper: BrowseService2() {
     }
 
     override fun getPlaylist(playlistId: String): MediaGroup? {
-        // The playlists kept on the device are the selected account's: not another's (see YouTubeSignInService.callAs)
-        if (YouTubeSignInService.instance().isSelectedAccountCall && PlaylistServiceWrapper.isCachedPlaylist(playlistId)) {
+        if (isPlaylistOnDevice(playlistId)) {
             return getPlaylistOnDevice(playlistId)
         }
 
         return super.getPlaylist(playlistId)
+    }
+
+    /**
+     * A playlist kept on this device by an id of its own, opened from here without asking YouTube, which doesn't know the id: each
+     * opening waited for up to three requests that failed, and so did each row of the Playlists section. Not the entry of a copy of a
+     * YouTube playlist from before, which has its YouTube id: YouTube's first (see getCachedGroup).
+     */
+    private fun isPlaylistOnDevice(id: String?): Boolean {
+        // The playlists kept on the device are the selected account's: not another's (see YouTubeSignInService.callAs)
+        return YouTubeSignInService.instance().isSelectedAccountCall && PlaylistServiceWrapper.isCachedPlaylist(id)
     }
 
     /**
