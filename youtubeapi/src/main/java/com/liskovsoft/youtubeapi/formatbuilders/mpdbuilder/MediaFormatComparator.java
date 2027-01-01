@@ -47,7 +47,27 @@ public class MediaFormatComparator implements Comparator<MediaFormat> {
             delta = rightItemBitrate - leftItemBitrate;
         }
 
+        // FIX: the original and its DRC copy of the same bitrate (often so for 140): a TreeSet took them for one and dropped the second
+        if (delta == 0) {
+            delta = getCopyRank(leftItem) - getCopyRank(rightItem);
+        }
+
+        if (delta == 0) {
+            delta = getITag(leftItem).compareTo(getITag(rightItem));
+        }
+
         return delta;
+    }
+
+    /**
+     * The original first, then DRC, voice boost and the upscaled video
+     */
+    private static int getCopyRank(MediaFormat item) {
+        return (item.isSr() ? 4 : 0) + (item.isVb() ? 2 : 0) + (item.isDrc() ? 1 : 0);
+    }
+
+    private static String getITag(MediaFormat item) {
+        return item.getITag() != null ? item.getITag() : "";
     }
 
     private int parseInt(String num) {
