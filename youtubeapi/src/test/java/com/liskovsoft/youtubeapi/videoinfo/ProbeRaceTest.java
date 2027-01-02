@@ -26,12 +26,15 @@ import static org.junit.Assert.assertTrue;
  * 5 s were both lost on networks whose other connections answered.
  */
 public class ProbeRaceTest {
-    private static final long FIRST_MS = 80;
-    private static final long TRY_MS = 300;
     /**
-     * Past it, a probe didn't end at its limit
+     * Waited out, in the tests of tries that don't answer: long enough for a try to have begun on a busy computer
      */
-    private static final long LATE_MS = 3_000;
+    private static final long FIRST_MS = 1_000;
+    private static final long TRY_MS = 1_000;
+    /**
+     * Never waited out: a try that ends in the test does first. Past it, a probe didn't end at its limit.
+     */
+    private static final long LATE_MS = 20_000;
     private static final String HOST = "rr5---sn-4g5e6nzl.googlevideo.com";
     private static final String HOST_PATTERN = "\\(rr5---sn-4g5e6nzl\\.googlevideo\\.com\\)";
     private static final ProbeRace.Texts TEXTS = new ProbeRace.Texts() {
@@ -75,6 +78,7 @@ public class ProbeRaceTest {
      * Ends the requests left hanging, once the test has what it wants
      */
     private final CountDownLatch mRelease = new CountDownLatch(1);
+    private final CountDownLatch mSecondMade = new CountDownLatch(1);
 
     @After
     public void tearDown() {
@@ -83,7 +87,7 @@ public class ProbeRaceTest {
 
     @Test
     public void aFirstTryThatAnswersIsntMadeAgain() {
-        ProbeRace.Outcome<String> outcome = run(n -> "head");
+        ProbeRace.Outcome<String> outcome = run(n -> "head", LATE_MS, LATE_MS);
 
         assertTrue(outcome.isAnswered);
         assertEquals("head", outcome.value);
@@ -91,13 +95,13 @@ public class ProbeRaceTest {
         assertFalse(outcome.isTimedOut);
         assertEquals(1, mCalls.get());
         // The first try has the probe's whole time: it isn't cut when the second is made
-        assertEquals(Collections.singletonList(FIRST_MS + TRY_MS), mLimits);
+        assertEquals(Collections.singletonList(LATE_MS + LATE_MS), mLimits);
         assertEquals(Collections.singletonList(null), mStages);
     }
 
     @Test
     public void anAnswerThatDoesntTellIsntAskedAgain() {
-        ProbeRace.Outcome<String> outcome = run(n -> null);
+        ProbeRace.Outcome<String> outcome = run(n -> null, LATE_MS, LATE_MS);
 
         assertTrue(outcome.isAnswered);
         assertNull(outcome.value);
@@ -112,7 +116,7 @@ public class ProbeRaceTest {
     public void aFirstTryThatFailsIsntMadeAgain() {
         ProbeRace.Outcome<String> outcome = run(n -> {
             throw new IOException("HTTP 403");
-        });
+        }, LATE_MS, LATE_MS);
 
         assertFalse(outcome.isAnswered);
         assertFalse(outcome.isTimedOut);
@@ -126,7 +130,7 @@ public class ProbeRaceTest {
 
     @Test
     public void aSecondTryIsMadeAlongsideAFirstThatHasntAnswered() {
-        ProbeRace.Outcome<String> outcome = run(n -> n == 1 ? hang(SabrLiveHead.Progress.PHASE_LOOKUP) : "head");
+        ProbeRace.Outcome<String> outcome = run(n -> n == 1 ? hang(SabrLiveHead.Progress.PHASE_LOOKUP) : "head", FIRST_MS, LATE_MS);
 
         assertTrue(outcome.isAnswered);
         assertEquals("head", outcome.value);
@@ -137,7 +141,7 @@ public class ProbeRaceTest {
         assertTrue(mStages.get(0), mStages.get(0).matches("timed out " + FIRST_MS + " ms, in lookup \\d+ ms " + HOST_PATTERN));
         assertNull(mStages.get(1));
         // The second has its own time
-        assertEquals(Long.valueOf(TRY_MS), mLimits.get(1));
+        assertEquals(Long.valueOf(LATE_MS), mLimits.get(1));
         // The first isn't waited for any more: stopped, as far as it can be
         assertTrue(mProgress.get(0).isCancelled());
     }
@@ -149,12 +153,12 @@ public class ProbeRaceTest {
     public void theFirstTryGoesOnBesideTheSecondAndItsAnswerIsTaken() {
         ProbeRace.Outcome<String> outcome = run(n -> {
             if (n == 1) {
-                sleep(FIRST_MS + 80);
+                awaitSecond();
                 return "first";
             }
 
             return hang(SabrLiveHead.Progress.PHASE_TLS);
-        });
+        }, FIRST_MS, LATE_MS);
 
         assertTrue(outcome.isAnswered);
         assertEquals("first", outcome.value);
@@ -217,9 +221,9 @@ public class ProbeRaceTest {
             }
 
             throw new IOException("HTTP 403");
-        });
+        }, FIRST_MS, LATE_MS);
 
-        assertTrue(System.currentTimeMillis() - startMs < FIRST_MS + TRY_MS);
+        assertTrue(System.currentTimeMillis() - startMs < LATE_MS);
         assertFalse(outcome.isAnswered);
         assertFalse(outcome.isTimedOut);
         assertEquals("HTTP 403", outcome.error.getMessage());
@@ -234,12 +238,12 @@ public class ProbeRaceTest {
     public void aSecondTryThatCouldntConnectLeavesTheFirstItsTime() {
         ProbeRace.Outcome<String> outcome = run(n -> {
             if (n == 1) {
-                sleep(FIRST_MS + 100);
+                awaitSecond();
                 return "first";
             }
 
             throw new IOException("refused");
-        });
+        }, FIRST_MS, LATE_MS);
 
         assertTrue(outcome.isAnswered);
         assertEquals("first", outcome.value);
@@ -253,11 +257,11 @@ public class ProbeRaceTest {
     public void twoTriesThatCouldntConnectArentATimeout() {
         ProbeRace.Outcome<String> outcome = run(n -> {
             if (n == 1) {
-                sleep(FIRST_MS + 60);
+                awaitSecond();
             }
 
             throw new IOException("refused");
-        });
+        }, FIRST_MS, LATE_MS);
 
         assertFalse(outcome.isAnswered);
         assertFalse(outcome.isTimedOut);
@@ -280,15 +284,15 @@ public class ProbeRaceTest {
             }
 
             throw new InterruptedIOException("timeout");
-        });
+        }, LATE_MS, LATE_MS);
 
         // Not waited out: both ended
-        assertTrue(System.currentTimeMillis() - startMs < FIRST_MS + TRY_MS);
+        assertTrue(System.currentTimeMillis() - startMs < LATE_MS);
         assertTrue(outcome.isTimedOut);
         assertTrue(outcome.isSecondTryMade);
         assertEquals(2, mCalls.get());
-        assertTrue(mStages.get(0), mStages.get(0).startsWith("timed out " + FIRST_MS + " ms"));
-        assertTrue(mStages.get(1), mStages.get(1).startsWith("timed out " + TRY_MS + " ms"));
+        assertTrue(mStages.get(0), mStages.get(0).startsWith("timed out " + LATE_MS + " ms"));
+        assertTrue(mStages.get(1), mStages.get(1).startsWith("timed out " + LATE_MS + " ms"));
     }
 
     /**
@@ -316,7 +320,7 @@ public class ProbeRaceTest {
             outcome.set(run(n -> {
                 started.countDown();
                 return hang(SabrLiveHead.Progress.PHASE_CONNECT);
-            }, 2_000, 2_000));
+            }, LATE_MS, LATE_MS));
             isInterrupted.set(Thread.currentThread().isInterrupted());
         });
 
@@ -354,6 +358,10 @@ public class ProbeRaceTest {
             progress.at(null, HOST);
             sProgress.set(progress);
 
+            if (call == 2) {
+                mSecondMade.countDown();
+            }
+
             return answer.of(call);
         }, firstTryMs, tryMs, mRecorder, TEXTS);
 
@@ -390,7 +398,10 @@ public class ProbeRaceTest {
         throw new IOException("Canceled");
     }
 
-    private static void sleep(long ms) throws InterruptedException {
-        Thread.sleep(ms);
+    /**
+     * The first try's answer comes while the second one goes on
+     */
+    private void awaitSecond() throws InterruptedException {
+        assertTrue(mSecondMade.await(LATE_MS, TimeUnit.MILLISECONDS));
     }
 }

@@ -1,6 +1,7 @@
 package com.liskovsoft.googlecommon.common.helpers.tests;
 
 import com.liskovsoft.googleapi.oauth2.OAuth2Service;
+import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
 import com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper;
 import com.liskovsoft.googlecommon.common.models.auth.AccessToken;
 import com.liskovsoft.googlecommon.common.models.auth.UserCode;
@@ -23,11 +24,17 @@ public class TestHelpers extends TestHelpersBase {
     private static final File TEST_TOKEN_FILE = new File(System.getProperty("user.home"), ".config/MediaServiceCore/test_refresh_token");
     // Google Drive's (OAuth2Service): another client and scope than YouTube's. Written by signInDrive().
     private static final File TEST_DRIVE_TOKEN_FILE = new File(System.getProperty("user.home"), ".config/MediaServiceCore/test_drive_refresh_token");
+    // For the device tests (androidTest), which can't see TEST_TOKEN_FILE: a copy of it, on the device for the run only
+    private static final File DEVICE_TOKEN_FILE = new File("/data/local/tmp/MediaServiceCore/test_refresh_token");
     private static String mAuthorization; // type: Bearer
     private static String mOAuth2Authorization; // type: Bearer
 
+    /**
+     * Of the channel of the account in ApiKeys. Null for the one signed in with {@link #signIn(String)}, which has none: YouTube refuses
+     * every signed in request with another account's.
+     */
     public static String getPageIdToken() {
-        return "102307470137119736718";
+        return !ApiKeys.RAW_JSON_AUTH_DATA_V2.isEmpty() ? "102307470137119736718" : null;
     }
 
     /**
@@ -116,7 +123,8 @@ public class TestHelpers extends TestHelpersBase {
     }
 
     private static String readRefreshToken() {
-        return readRefreshToken(TEST_TOKEN_FILE);
+        String refreshToken = readRefreshToken(TEST_TOKEN_FILE);
+        return refreshToken != null ? refreshToken : readRefreshToken(DEVICE_TOKEN_FILE);
     }
 
     private static String readRefreshToken(File file) {
@@ -218,9 +226,13 @@ public class TestHelpers extends TestHelpersBase {
         return mOAuth2Authorization;
     }
 
-    public static boolean urlExists(String url) {
+    /**
+     * Why the url doesn't work, as its server told it: e.g. "HTTP 403 (rr3---sn-4g5e6nzl.googlevideo.com)". Null when it does.
+     */
+    public static String getUrlError(String url) {
         // disable profiler because it could cause out of memory error
-        Response response = OkHttpManager.instance(false).doHeadRequest(url);
-        return response != null && response.isSuccessful();
+        try (Response response = OkHttpManager.instance(false).doHeadRequest(url)) {
+            return response.isSuccessful() ? null : RetrofitHelper.withHost("HTTP " + response.code(), response.request().url().host());
+        }
     }
 }

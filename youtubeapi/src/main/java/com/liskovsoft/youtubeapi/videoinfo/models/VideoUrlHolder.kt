@@ -77,6 +77,14 @@ internal class VideoUrlHolder(private var url: String? = null,
         }
     }
 
+    /**
+     * Ciphered, and its signature not solved (the TV player solves none, see TclPlayerDataExtractor): its server refuses the URL as it
+     * is (HTTP 403)
+     */
+    fun isSignatureMissing(): Boolean {
+        return getSParam() != null && realSignature == null
+    }
+
     fun getNParam(): String? {
         return getParam(PARAM_N)
     }

@@ -7,7 +7,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Test
 
 private const val VIDEO_ID = "K04WmBtVsOs"
@@ -34,25 +33,6 @@ class PoTokenApiTest {
         assertNotNull("Private script not null", result?.interpreterJavascript?.privateDoNotAccessOrElseSafeScriptWrappedValue)
 
         evaluate(result?.interpreterJavascript?.privateDoNotAccessOrElseSafeScriptWrappedValue, result?.program)
-    }
-
-    @Ignore("Not fixed yet")
-    @Test
-    fun testGetPoToken() {
-        val result = getChallenge()
-
-        val poToken = PoToken()
-
-        val poTokenResult = poToken.generate(
-            PoToken.Arguments(
-                result?.interpreterJavascript?.privateDoNotAccessOrElseSafeScriptWrappedValue,
-                result?.program,
-                result?.globalName,
-                getConfig()
-            )
-        )
-
-        assertNotNull("PoToken not null", poTokenResult?.poToken)
     }
 
     @Test

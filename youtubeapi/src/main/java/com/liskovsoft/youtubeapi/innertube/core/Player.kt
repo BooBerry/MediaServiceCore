@@ -191,7 +191,7 @@ internal class Player private constructor(
             // here, so the answer is played from the SABR URL anyway.
             getDashInfoSabr(formatInfo, format, detail, probe)
         } catch (_: Exception) {
-            fallbackDashInfo(url, detail, probe)
+            probe.getSegment(url, { dashInfoApi.getSegment(it) }, detail)
         }
     }
 
@@ -210,15 +210,6 @@ internal class Player private constructor(
 
     private fun toSabrFormat(format: MediaFormatImpl) = SabrLiveHead.Format(Helpers.parseInt(format.getITag()),
         Helpers.parseLong(format.getLmt()), format.getXtags(), Helpers.parseInt(format.getBitrate()))
-
-    private fun fallbackDashInfo(url: String, detail: String?, probe: LiveHeadProbe): DashInfo? {
-        return try {
-            probe.getInTime(LiveHeadProbe.STAGE_SEGMENT, url, { dashInfoApi.getDashInfoUrl(it) }, detail)
-        } catch (_: Exception) {
-            // Empty results received. Url isn't available or something like that
-            probe.getInTime(LiveHeadProbe.STAGE_SEGMENT_CONTENT, url, { dashInfoApi.getDashInfoContent(it) }, detail)
-        }
-    }
 
     private fun getSmallestAudio(formatInfo: MediaItemFormatInfoImpl): MediaFormatImpl? {
         val format = Helpers.findFirst(

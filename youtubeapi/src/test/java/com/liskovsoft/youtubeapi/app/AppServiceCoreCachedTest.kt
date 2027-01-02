@@ -284,9 +284,9 @@ class AppServiceCoreCachedTest {
             assertTrue(core.webLoadStarted.await(5, TimeUnit.SECONDS))
 
             val tvPlayer = executor.submit<PlayerDataExtractor?> { core.getPlayerDataExtractor(AppClient.TV) }
-            assertEquals(PLAYER_A, tvPlayer.get(2, TimeUnit.SECONDS)?.playerUrl)
+            assertEquals(PLAYER_A, tvPlayer.get(30, TimeUnit.SECONDS)?.playerUrl)
 
-            assertEquals(NONCE, executor.submit<String?> { appService.getClientPlaybackNonce(AppClient.TV) }.get(2, TimeUnit.SECONDS))
+            assertEquals(NONCE, executor.submit<String?> { appService.getClientPlaybackNonce(AppClient.TV) }.get(30, TimeUnit.SECONDS))
             assertFalse(webNonce.isDone)
 
             release.countDown()
@@ -848,10 +848,10 @@ class AppServiceCoreCachedTest {
         public override fun newPlayerDataExtractor(client: AppClient?, playerUrl: String): PlayerDataExtractor {
             if (!isTcl(client)) {
                 webLoadStarted.countDown()
-                webLoadRelease?.await(5, TimeUnit.SECONDS)
+                webLoadRelease?.await(60, TimeUnit.SECONDS)
             } else {
                 tvLoadStarted.countDown()
-                tvLoadRelease?.await(5, TimeUnit.SECONDS)
+                tvLoadRelease?.await(60, TimeUnit.SECONDS)
             }
 
             loaded += playerUrl

@@ -10,6 +10,7 @@ import com.liskovsoft.youtubeapi.service.YouTubeServiceManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Ignore
@@ -74,6 +75,6 @@ internal class PoTokenCloudServiceTest {
 
         val url = mediaItemDetails.adaptiveFormats[0].url
 
-        assertTrue("Video url is working", TestHelpers.urlExists("$url&pot=${poToken?.poToken}"))
+        assertNull("Video url is working", TestHelpers.getUrlError("$url&pot=${poToken?.poToken}"))
     }
 }

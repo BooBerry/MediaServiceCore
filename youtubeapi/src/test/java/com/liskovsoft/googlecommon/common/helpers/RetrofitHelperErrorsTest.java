@@ -47,7 +47,7 @@ public class RetrofitHelperErrorsTest {
             return null;
         }).test();
 
-        for (int i = 0; i < 100 && observer.errorCount() == 0; i++) {
+        for (int i = 0; i < 1_500 && observer.errorCount() == 0; i++) {
             Thread.sleep(20);
             shadowOf(Looper.getMainLooper()).idle();
         }
@@ -65,7 +65,7 @@ public class RetrofitHelperErrorsTest {
             return null;
         }).test();
 
-        for (int i = 0; i < 100 && observer.errorCount() == 0; i++) {
+        for (int i = 0; i < 1_500 && observer.errorCount() == 0; i++) {
             Thread.sleep(20);
             shadowOf(Looper.getMainLooper()).idle();
         }

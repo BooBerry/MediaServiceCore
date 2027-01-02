@@ -7,6 +7,7 @@ import com.liskovsoft.sharedutils.mylogger.Log
 import com.liskovsoft.sharedutils.okhttp.OkHttpManager
 import com.liskovsoft.youtubeapi.common.helpers.AppConstants
 import com.liskovsoft.youtubeapi.app.AppService
+import okhttp3.ConnectionPool
 import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
@@ -16,6 +17,7 @@ import java.util.Collections
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 
 internal object RetrofitOkHttpHelper {
     private val TAG = RetrofitOkHttpHelper::class.java.simpleName
@@ -34,6 +36,13 @@ internal object RetrofitOkHttpHelper {
 
     @JvmStatic
     val client: OkHttpClient by lazy { createClient() }
+
+    /**
+     * As [client], each call on a connection of its own, closed after it: for a request asked again beside one that isn't answered (see
+     * HedgedResponse), whose connection may be one of the pool that nobody answers on any more. The next idle one may be another.
+     */
+    @JvmStatic
+    val newConnectionClient: OkHttpClient by lazy { client.newBuilder().connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS)).build() }
 
     @JvmStatic
     var disableCompression: Boolean = false
@@ -88,6 +97,12 @@ internal object RetrofitOkHttpHelper {
      */
     @JvmStatic
     fun getRequestAuthHeaders(): Map<String, String> = threadAuthHeaders.get() ?: authHeaders
+
+    /**
+     * This thread's own (see callWithAuthHeaders), for a request it makes on another thread: null for none, the selected account's
+     */
+    @JvmStatic
+    fun getThreadAuthHeaders(): Map<String, String>? = threadAuthHeaders.get()
 
     private val commonHeaders = mapOf(
         // Enable compression in production

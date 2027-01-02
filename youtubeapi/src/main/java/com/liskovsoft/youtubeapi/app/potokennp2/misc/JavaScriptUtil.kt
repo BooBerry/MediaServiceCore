@@ -3,7 +3,6 @@ package com.liskovsoft.youtubeapi.app.potokennp2.misc
 import com.grack.nanojson.JsonObject
 import com.grack.nanojson.JsonParser
 import com.grack.nanojson.JsonWriter
-import com.liskovsoft.sharedutils.okhttp.OkHttpManager
 import com.liskovsoft.youtubeapi.app.potokennp2.core.FAILURE_NO_INTEGRITY_TOKEN
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenException
 import okio.ByteString.Companion.decodeBase64
@@ -92,7 +91,7 @@ internal fun parseDescrambledChallengeData(rawChallengeData: String, download: (
 /**
  * The BotGuard interpreter's script, null for no body (see parseDescrambledChallengeData)
  */
-internal fun downloadInterpreter(url: String): String? = OkHttpManager.instance().doGetRequest(url).body?.string()
+internal fun downloadInterpreter(url: String): String? = InterpreterScript.get(url).text
 
 /**
  * ```text

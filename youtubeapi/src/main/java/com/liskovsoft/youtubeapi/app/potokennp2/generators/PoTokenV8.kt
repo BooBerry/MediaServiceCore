@@ -14,6 +14,7 @@ import com.liskovsoft.youtubeapi.app.potokennp2.core.buildExceptionForJsError
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.hasThermalServiceBug
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.hasUsbServiceBug
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.V8Wrapper
+import com.liskovsoft.youtubeapi.app.potokennp2.misc.InterpreterScript
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.parseDescrambledChallengeData
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.parseIntegrityTokenData
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.potLibPrefix
@@ -180,6 +181,7 @@ internal class PoTokenV8 private constructor(
     private fun onJsInitializationError(error: String) {
         val msg = "onJsInitializationError: $error"
         Log.e(TAG, msg)
+        InterpreterScript.forget()
         onInitializationErrorCloseAndCancel(buildExceptionForJsError(msg))
     }
 

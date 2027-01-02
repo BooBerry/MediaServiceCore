@@ -1,5 +1,7 @@
 package com.liskovsoft.youtubeapi.videoinfo;
 
+import android.text.TextUtils;
+
 import com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper;
 import com.liskovsoft.googlecommon.common.helpers.tests.TestHelpers;
 import com.liskovsoft.youtubeapi.common.helpers.AppClient;
@@ -7,7 +9,6 @@ import com.liskovsoft.youtubeapi.videoinfo.models.VideoInfo;
 
 import org.junit.Assert;
 import org.junit.Before;
-import org.junit.Ignore;
 import org.junit.Test;
 
 /**
@@ -21,10 +22,21 @@ public class VideoInfoApiUnsignedTest extends BaseVideoInfoApiTest {
         RetrofitOkHttpHelper.getAuthHeaders().clear();
     }
 
-    @Ignore("Require sign-in")
+    /**
+     * Not played signed out, by any client: the app is told that it's the age, and why in words (signed in, it plays: see
+     * VideoInfoApiSignedTest)
+     */
     @Test
-    public void testThatAgeRestrictedVideoContainsRequiredFields() {
-        testThatNonLiveVideoInfoContainsRequiredFields(getVideoInfo(TestHelpers.VIDEO_ID_AGE_RESTRICTED));
+    public void testThatAgeRestrictedVideoIsToldAsOne() {
+        for (AppClient client : new AppClient[] {AppClient.ANDROID_VR, AppClient.VISIONOS, AppClient.TV}) {
+            VideoInfo videoInfo = getVideoInfo(client, TestHelpers.VIDEO_ID_AGE_RESTRICTED);
+
+            Assert.assertNotNull(client + " answers", videoInfo);
+            Assert.assertTrue(client + " doesn't play it", videoInfo.isUnplayable());
+            Assert.assertTrue(client + " asks to sign in", videoInfo.isAgeRestricted());
+            Assert.assertTrue(client + " says it's the age", videoInfo.isAgeGated());
+            Assert.assertFalse(client + " says why", TextUtils.isEmpty(videoInfo.getPlayabilityStatus()));
+        }
     }
 
     @Test
@@ -46,6 +58,6 @@ public class VideoInfoApiUnsignedTest extends BaseVideoInfoApiTest {
     public void testSabrFormats() {
         VideoInfo videoInfo = getVideoInfo(AppClient.WEB, TestHelpers.VIDEO_ID_MUSIC_2);
         decipherFormats(videoInfo);
-        Assert.assertTrue("Sabr format exists", TestHelpers.urlExists(videoInfo.getServerAbrStreamingUrl()));
+        Assert.assertNull("Sabr format exists", TestHelpers.getUrlError(videoInfo.getServerAbrStreamingUrl()));
     }
 }

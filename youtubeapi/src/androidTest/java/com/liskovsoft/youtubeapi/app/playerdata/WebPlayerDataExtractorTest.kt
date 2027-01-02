@@ -54,7 +54,7 @@ class WebPlayerDataExtractorTest {
     @Test
     fun testThatDecipherFunctionIsValid() {
         // The web one, as AppServiceCore#getPlayerDataExtractor(String) gives for no client
-        WebPlayerDataExtractor(getPlayerUrl()).validate()
+        assertTrue("PlayerExtractor validated", WebPlayerDataExtractor(getPlayerUrl()).validate())
     }
 
     @Test

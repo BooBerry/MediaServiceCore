@@ -12,12 +12,14 @@ import androidx.webkit.WebViewFeature
 import com.liskovsoft.sharedutils.mylogger.Log
 import com.liskovsoft.sharedutils.okhttp.OkHttpManager
 import com.liskovsoft.youtubeapi.app.potokennp2.core.BadWebViewException
+import com.liskovsoft.youtubeapi.app.potokennp2.core.EMPTY_RUN
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenGenerator
 import com.liskovsoft.youtubeapi.app.potokennp2.core.buildExceptionForJsError
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.evaluateJavascriptLegacy
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.hasThermalServiceBug
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.hasUsbServiceBug
+import com.liskovsoft.youtubeapi.app.potokennp2.misc.InterpreterScript
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.parseDescrambledChallengeData
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.parseIntegrityTokenData
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.potLibPrefix
@@ -72,6 +74,7 @@ internal class PoTokenWebView3 private constructor(
                     val fmt = "\"$message\", source: ${m.sourceId()} (${m.lineNumber()})"
                     Log.e(TAG, "This WebView implementation is broken: $fmt")
 
+                    InterpreterScript.forget()
                     // Next line cause crashes
                     onInitializationErrorCloseAndCancel(BadWebViewException(fmt))
                 }
@@ -151,7 +154,7 @@ internal class PoTokenWebView3 private constructor(
                     runBotGuard($parsedChallengeData).then(function (result) {
                         webPoSignalOutput = result.webPoSignalOutput
                         if (!webPoSignalOutput.length)
-                            $JS_INTERFACE.onJsInitializationError("webPoSignalOutput is empty")
+                            $JS_INTERFACE.onJsInitializationError("$EMPTY_RUN")
                         else
                             $JS_INTERFACE.onRunBotguardResult(result.botguardResponse)
                     }, function (error) {
@@ -172,6 +175,7 @@ internal class PoTokenWebView3 private constructor(
     @JavascriptInterface
     fun onJsInitializationError(error: String) {
         Log.e(TAG, error)
+        InterpreterScript.forget()
         onInitializationErrorCloseAndCancel(buildExceptionForJsError(error))
     }
 

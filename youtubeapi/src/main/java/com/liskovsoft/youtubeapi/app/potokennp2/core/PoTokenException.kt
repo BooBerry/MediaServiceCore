@@ -2,6 +2,7 @@ package com.liskovsoft.youtubeapi.app.potokennp2.core
 
 import com.liskovsoft.googlecommon.common.helpers.ConnectionErrors
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper
+import com.liskovsoft.sharedutils.mylogger.Log
 import okhttp3.Headers
 import okhttp3.Response
 import java.util.Date
@@ -47,6 +48,42 @@ internal fun buildExceptionForJsError(error: String): Throwable {
         PoTokenException(error)
 }
 
+private const val TAG = "PoTokenException"
+
+/**
+ * In the message of a BotGuard run that ended and gave nothing to make tokens with (see runAgainWhileEmpty), as the generators' scripts
+ * tell it (po_token.js too)
+ */
+internal const val EMPTY_RUN = "webPoSignalOutput is empty"
+
+/**
+ * Of a generator, at most: the first, then again while they end empty (see runAgainWhileEmpty)
+ */
+internal const val MAX_RUNS = 3
+
+/**
+ * Makes a generator, which runs BotGuard, again when its run ended empty: about one run in 20 does, and the next one doesn't (2 of 38 on
+ * the emulator, 2027-01-01, one with the script just downloaded; no more than 17 of 594 in the submissions, and no device's every time).
+ * Given up at the first, the fetch went without a token. Another failure (its network, its time, a server's error) is thrown as it is.
+ */
+internal fun <T> runAgainWhileEmpty(makeGenerator: () -> T): T {
+    for (run in 1 until MAX_RUNS) {
+        try {
+            return makeGenerator()
+        } catch (e: PoTokenException) {
+            if (!isEmptyRun(e)) {
+                throw e
+            }
+
+            Log.w(TAG, "BotGuard's run ended empty: run again (%s of %s)", run + 1, MAX_RUNS)
+        }
+    }
+
+    return makeGenerator()
+}
+
+internal fun isEmptyRun(error: Throwable): Boolean = error is PoTokenException && (error.message ?: "").contains(EMPTY_RUN)
+
 /**
  * How the message of responseCodeException begins: its host comes after
  */
@@ -62,6 +99,11 @@ internal const val FAILURE_TIMEOUT = "timeout"
  * BotGuard's GenerateIT answered with no integrity token (see parseIntegrityTokenData): its run wasn't trusted
  */
 internal const val FAILURE_NO_INTEGRITY_TOKEN = "no integrity token"
+
+/**
+ * BotGuard's runs all ended empty (see runAgainWhileEmpty)
+ */
+internal const val FAILURE_EMPTY_RUN = "BotGuard's run empty"
 
 /**
  * No WebView was made, the app being in the background (see checkNotInBackground): FY4E2RGY's two warm-ups after a sign-in said
@@ -170,6 +212,7 @@ private fun describeFailure(error: Throwable, withHost: Boolean = true): String 
         isTimeout(error) -> FAILURE_TIMEOUT
         message.contains("BotGuard request key") -> "no request key"
         message.contains(FAILURE_NO_INTEGRITY_TOKEN) -> FAILURE_NO_INTEGRITY_TOKEN
+        isEmptyRun(error) -> FAILURE_EMPTY_RUN
         message.contains(IN_BACKGROUND) -> FAILURE_IN_BACKGROUND
         error is RendererGoneException -> if (error.didCrash) "renderer crashed" else "renderer killed"
         // A BotGuard request that couldn't connect, e.g. "refused" (see PoTokenWebView#keepInitError), and its host when the exception

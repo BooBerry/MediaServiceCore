@@ -13,6 +13,7 @@ import com.liskovsoft.youtubeapi.videoinfo.BaseVideoInfoApiTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Ignore
@@ -59,7 +60,7 @@ class TclPlayerDataExtractorTest: BaseVideoInfoApiTest() {
     @Test
     fun testThatDecipherFunctionIsValid() {
         // The web one, as AppServiceCore#getPlayerDataExtractor(String) gives for no client
-        WebPlayerDataExtractor(getPlayerUrl()).validate()
+        assertTrue("PlayerExtractor validated", WebPlayerDataExtractor(getPlayerUrl()).validate())
     }
     
     @Test
@@ -91,7 +92,7 @@ class TclPlayerDataExtractorTest: BaseVideoInfoApiTest() {
 
         decipherFormats(videoInfo)
 
-        assertTrue("Sabr format exists", TestHelpers.urlExists(videoInfo.serverAbrStreamingUrl))
+        assertNull("Sabr format exists", TestHelpers.getUrlError(videoInfo.serverAbrStreamingUrl))
     }
 
     private fun testNSigPlayerUrl(url: String): String? {

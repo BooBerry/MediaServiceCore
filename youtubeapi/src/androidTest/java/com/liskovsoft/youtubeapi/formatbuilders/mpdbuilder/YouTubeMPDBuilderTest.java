@@ -20,6 +20,7 @@ import java.util.List;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -28,10 +29,7 @@ public class YouTubeMPDBuilderTest {
     private ServiceManager mService;
 
     @Before
-    public void setUp() throws Exception {
-        // Fix temp video url ban
-        Thread.sleep(3_000);
-
+    public void setUp() {
         GlobalPreferences.instance(InstrumentationRegistry.getInstrumentation().getContext());
         mService = YouTubeServiceManager.instance();
         mService.invalidateCache();
@@ -67,6 +65,12 @@ public class YouTubeMPDBuilderTest {
 
         InputStream mpdStream = mediaItemDetails.createMpdStream();
 
+        // What YouTube serves decides: a sabr video has no mpd (see YouTubeMPDBuilder#build)
+        if (!mediaItemDetails.containsDashFormats()) {
+            assertNull("No mpd for sabr", mpdStream);
+            return;
+        }
+
         assertNotNull("Mpd stream not null", mpdStream);
         String mpdContent = Helpers.toString(mpdStream);
         assertFalse("Mpd content not empty", mpdContent.isEmpty());
@@ -97,6 +101,6 @@ public class YouTubeMPDBuilderTest {
         }
 
         assertTrue("Video url is not empty", url != null);
-        assertTrue("Video url is working", TestHelpers.urlExists(url));
+        assertNull("Video url is working", TestHelpers.getUrlError(url));
     }
 }

@@ -17,16 +17,18 @@ import androidx.webkit.WebViewFeature
 import com.liskovsoft.googlecommon.common.helpers.ConnectionErrors
 import com.liskovsoft.googlecommon.common.helpers.DefaultHeaders
 import com.liskovsoft.sharedutils.mylogger.Log
+import com.liskovsoft.sharedutils.okhttp.CallConnection
 import com.liskovsoft.sharedutils.okhttp.OkHttpManager
 import com.liskovsoft.youtubeapi.app.potokennp2.core.BadWebViewException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.BotGuardRequestException
+import com.liskovsoft.youtubeapi.app.potokennp2.core.EMPTY_RUN
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenGenerator
 import com.liskovsoft.youtubeapi.app.potokennp2.core.RendererGoneException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.buildExceptionForJsError
 import com.liskovsoft.youtubeapi.app.potokennp2.core.responseCodeException
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.destroyBotGuard
-import com.liskovsoft.youtubeapi.app.potokennp2.misc.downloadInterpreter
+import com.liskovsoft.youtubeapi.app.potokennp2.misc.InterpreterScript
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.evaluateJavascriptLegacy
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.checkNotInBackground
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.hasThermalServiceBug
@@ -89,6 +91,11 @@ internal class TvPoTokenWebView4 private constructor(
     @Volatile
     private var request: String? = null
     /**
+     * What connections it takes, null for none going
+     */
+    @Volatile
+    private var requestConnection: CallConnection? = null
+    /**
      * BotGuard's steps as they went, each with its time, e.g. "att/get www.youtube.com 420 ms", "interpreter www.google.com 3900 ms",
      * "run 800 ms", "GenerateIT www.youtube.com 610 ms": told with the generator's moment (see describeInit). M90SRQ58, 07GRPCHC,
      * KPPJA1QV: the warm-up's poToken took 13-16 s on one Russian line, and nothing told the WebView's part from BotGuard's requests
@@ -130,6 +137,7 @@ internal class TvPoTokenWebView4 private constructor(
                     val fmt = "\"$message\", source: ${m.sourceId()} (${m.lineNumber()})"
                     Log.e(TAG, "This WebView implementation is broken: $fmt")
 
+                    InterpreterScript.forget()
                     // Next line cause crashes
                     onInitializationErrorCloseAndCancel(BadWebViewException(fmt))
                 }
@@ -235,7 +243,7 @@ internal class TvPoTokenWebView4 private constructor(
                     runBotGuard($parsedChallengeData).then(function (result) {
                         webPoSignalOutput = result.webPoSignalOutput
                         if (!webPoSignalOutput.length)
-                            $JS_INTERFACE.onJsInitializationError("webPoSignalOutput is empty")
+                            $JS_INTERFACE.onJsInitializationError("$EMPTY_RUN")
                         else
                             $JS_INTERFACE.onRunBotguardResult(result.botguardResponse)
                     }, function (error) {
@@ -343,8 +351,23 @@ internal class TvPoTokenWebView4 private constructor(
      * The challenge, with its interpreter's script downloaded as a BotGuard request of its own (see botGuardRequest): on a network
      * that reaches youtube.com, its host may be the one that fails (www.google.com, EV8S1ENN, N888ND4C)
      */
-    private fun parseChallengeData(rawChallengeData: String): String =
-        parseDescrambledChallengeData(rawChallengeData) { url -> botGuardRequest(STEP_INTERPRETER, url) { downloadInterpreter(url) } }
+    private fun parseChallengeData(rawChallengeData: String): String = parseDescrambledChallengeData(rawChallengeData, ::getInterpreter)
+
+    private fun getInterpreter(url: String): String? {
+        var isFromDisk = false
+
+        return botGuardRequest(STEP_INTERPRETER, url, { if (isFromDisk) "from disk" else null }) {
+            try {
+                InterpreterScript.get(url).also { isFromDisk = it.isFromDisk }.text
+            } catch (e: PoTokenException) {
+                // The server answered with an error: told as the other requests' are (see makeBotguardServiceRequest), not as a broken
+                // WebView, which running the error's page as the script was
+                val error = BotGuardRequestException(describeRequest(STEP_INTERPRETER, url), e)
+                onInitializationErrorCloseAndCancel(error)
+                throw error
+            }
+        }
+    }
 
     /**
      * Called during initialization by the JavaScript snippets from either
@@ -353,6 +376,7 @@ internal class TvPoTokenWebView4 private constructor(
     @JavascriptInterface
     fun onJsInitializationError(error: String) {
         Log.e(TAG, error)
+        InterpreterScript.forget()
         onInitializationErrorCloseAndCancel(buildExceptionForJsError(error))
     }
 
@@ -598,11 +622,17 @@ internal class TvPoTokenWebView4 private constructor(
      * them failed (EV8S1ENN, N888ND4C, see describePoTokenFailure).
      *
      * @param step see the STEP_ constants
+     * @param describeSource where its answer came from when it wasn't the network, null for the network
      */
-    private fun <T> botGuardRequest(step: String, url: String, block: () -> T): T {
+    private fun <T> botGuardRequest(step: String, url: String, describeSource: () -> String? = { null }, block: () -> T): T {
         val name = describeRequest(step, url)
         request = name
         val startMs = SystemClock.elapsedRealtime()
+        // What connections it takes, for one that's slow or fails: N71QMDHZ's interpreter took 10 s, and nothing told whether one
+        // connection hung or several were tried
+        val connection = CallConnection()
+        val previousConnection = connection.enter()
+        requestConnection = connection
         var isFailed = true
 
         try {
@@ -613,16 +643,25 @@ internal class TvPoTokenWebView4 private constructor(
             // Not only OkHttpManager's IllegalStateException: an IOException of the body's read too
             throw if (ConnectionErrors.isConnectionError(e)) BotGuardRequestException(name, e) else e
         } finally {
+            connection.exit(previousConnection)
             request = null
+            requestConnection = null
+            val ms = SystemClock.elapsedRealtime() - startMs
+            val source = describeSource() ?: if (isFailed || ms >= SLOW_REQUEST_MS) connection.describe() else null
             // Its time, for the generator's moment (see steps)
-            steps.add("$name ${SystemClock.elapsedRealtime() - startMs} ms" + if (isFailed) ", failed" else "")
+            steps.add("$name $ms ms" + (if (source != null) " ($source)" else "") + if (isFailed) ", failed" else "")
         }
     }
 
     /**
-     * BotGuard's steps so far (see steps), null for none
+     * BotGuard's steps so far (see steps), the request still going among them, null for none
      */
-    private fun describeSteps(): String? = synchronized(steps) { if (steps.isEmpty()) null else steps.joinToString(", ") }
+    private fun describeSteps(): String? {
+        val going = request?.let { name -> "$name still going" + (requestConnection?.let { " (${it.describe()})" } ?: "") }
+        val told = synchronized(steps) { steps.toList() } + listOfNotNull(going)
+
+        return if (told.isEmpty()) null else told.joinToString(", ")
+    }
 
     /**
      * E.g. "interpreter www.google.com"
@@ -716,6 +755,10 @@ internal class TvPoTokenWebView4 private constructor(
          * A wait for the request key this long or longer is one of BotGuard's steps (see steps)
          */
         private const val KEY_WAIT_TOLD_MS = 50L
+        /**
+         * A BotGuard request this long or longer tells its connections (see botGuardRequest)
+         */
+        private const val SLOW_REQUEST_MS = 1_000L
 
         /**
          * E.g. "main thread after 120 ms, WebView 4210 ms, BotGuard 5810 ms": the wait for the main thread, the WebView's making on it

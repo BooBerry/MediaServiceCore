@@ -9,6 +9,7 @@ import com.liskovsoft.youtubeapi.app.potokennp2.generators.PoTokenWebView
 import com.liskovsoft.youtubeapi.app.potokennp2.core.BadWebViewException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenGenerator
+import com.liskovsoft.youtubeapi.app.potokennp2.core.runAgainWhileEmpty
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.runOnMainThreadSync
 import com.liskovsoft.youtubeapi.app.potokennp2.visitor.VisitorService
 
@@ -86,8 +87,7 @@ internal object WebPoTokenProvider {
                     // create a new webPoTokenGenerator
                     val context = AppService.instance().context
                     webPoTokenGenerator = try {
-                        (poTokenFactory ?: PoTokenWebView)
-                            .newPoTokenGenerator(context)
+                        runAgainWhileEmpty { (poTokenFactory ?: PoTokenWebView).newPoTokenGenerator(context) }
                     } catch (e: Exception) {
                         when (e) {
                             is BadWebViewException, is PoTokenException -> {
@@ -95,7 +95,7 @@ internal object WebPoTokenProvider {
                                 // PoTokenException: mintCallback is not defined
                                 // PoTokenWebView2/3 may fail due to too many requests. Switching to the default variant.
                                 if (poTokenFactory != null && poTokenFactory != PoTokenWebView)
-                                    PoTokenWebView.newPoTokenGenerator(context)
+                                    runAgainWhileEmpty { PoTokenWebView.newPoTokenGenerator(context) }
                                 else
                                     throw e
                             }
