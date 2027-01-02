@@ -13,6 +13,7 @@ import com.liskovsoft.googlecommon.common.helpers.ConnectionErrors
 import com.liskovsoft.sharedutils.mylogger.Log
 import com.liskovsoft.sharedutils.okhttp.OkHttpManager
 import com.liskovsoft.youtubeapi.app.potokennp2.core.BadWebViewException
+import com.liskovsoft.youtubeapi.app.potokennp2.core.EMPTY_RUN
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenException
 import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenGenerator
 import com.liskovsoft.youtubeapi.app.potokennp2.core.RendererGoneException
@@ -158,7 +159,10 @@ internal class PoTokenWebView private constructor(
                     data = $parsedChallengeData
                     runBotGuard(data).then(function (result) {
                         this.webPoSignalOutput = result.webPoSignalOutput
-                        $JS_INTERFACE.onRunBotguardResult(result.botguardResponse)
+                        if (!result.webPoSignalOutput.length)
+                            $JS_INTERFACE.onJsInitializationError("$EMPTY_RUN")
+                        else
+                            $JS_INTERFACE.onRunBotguardResult(result.botguardResponse)
                     }, function (error) {
                         $JS_INTERFACE.onJsInitializationError(error + "\n" + error.stack)
                     })

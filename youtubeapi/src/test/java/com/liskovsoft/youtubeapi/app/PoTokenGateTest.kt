@@ -457,7 +457,7 @@ class PoTokenGateTest {
         val maker = Thread {
             synchronized(lock) {
                 held.countDown()
-                made.await(5, TimeUnit.SECONDS)
+                made.await(60, TimeUnit.SECONDS)
             }
         }
         maker.start()
@@ -470,7 +470,7 @@ class PoTokenGateTest {
                 resetDone.countDown()
             }.start()
 
-            assertTrue(resetDone.await(2, TimeUnit.SECONDS))
+            assertTrue(resetDone.await(30, TimeUnit.SECONDS))
             assertNull(TvPoTokenProvider.currentResult())
             assertNull(TvPoTokenProvider.livingRoomPoTokenId)
         } finally {

@@ -1,6 +1,7 @@
 package com.liskovsoft.youtubeapi.videoinfo;
 
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import androidx.annotation.NonNull;
@@ -60,7 +61,7 @@ public abstract class BaseVideoInfoApiTest {
         assertNotNull("Contains mime type", track.getMimeType());
         assertNotNull("Contains codecs", track.getCodecs());
 
-        assertTrue("Subtitle url exists", TestHelpers.urlExists(track.getBaseUrl()));
+        assertNull("Subtitle url exists", TestHelpers.getUrlError(track.getBaseUrl()));
 
         testThatNonLiveVideoInfoContainsRequiredFields(result);
     }
@@ -105,16 +106,26 @@ public abstract class BaseVideoInfoApiTest {
         VideoInfo result = null;
 
         for (AppClient client : AppClient.values()) {
+            if (!isTested(client)) {
+                continue;
+            }
+
             result = getVideoInfo(client, videoId);
 
-            // TODO: tv clients are fully broken because of '-tcl' player
-            if (result != null && !result.isUnplayable() && !client.isTVClient()) {
+            if (result != null && !result.isUnplayable()) {
                 break;
             }
         }
 
-
         return result;
+    }
+
+    /**
+     * The video is asked of the client (see {@link #getVideoInfo(String)})
+     */
+    protected boolean isTested(AppClient client) {
+        // TODO: tv clients are fully broken because of '-tcl' player
+        return !client.isTVClient();
     }
 
     @NonNull

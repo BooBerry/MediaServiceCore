@@ -1,5 +1,7 @@
 package com.liskovsoft.youtubeapi.videoinfo;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import com.liskovsoft.googlecommon.common.api.FileApi;
@@ -8,7 +10,7 @@ import com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper;
 import com.liskovsoft.googlecommon.common.helpers.tests.TestHelpers;
 import com.liskovsoft.youtubeapi.common.helpers.AppClient;
 import com.liskovsoft.youtubeapi.videoinfo.V2.DashInfoApi;
-import com.liskovsoft.youtubeapi.videoinfo.models.DashInfoContent;
+import com.liskovsoft.youtubeapi.videoinfo.models.DashInfo;
 import com.liskovsoft.youtubeapi.videoinfo.models.DashInfoUrl;
 import com.liskovsoft.youtubeapi.videoinfo.models.VideoInfo;
 
@@ -67,18 +69,27 @@ public class DashInfoApiTest extends BaseVideoInfoApiTest {
         assertTrue("start time not null", dashInfo.getStartTimeMs() > 0);
     }
 
-    @Ignore("Don't work anymore. Why?")
+    /**
+     * The newest segment tells the head that the headers do: what the fetch falls back to without them (see LiveHeadProbe#getSegment)
+     */
     @Test
-    public void testDashInfoContentNotEmpty() throws IOException {
+    public void testDashInfoContentNotEmpty() {
         VideoInfo videoInfo = getVideoInfo(TestHelpers.VIDEO_ID_LIVE);
-        Call<DashInfoContent> dashInfoWrapper = mDashService.getDashInfoContent(getSmallestAudio(videoInfo).getUrl());
+        String url = getSmallestAudio(videoInfo).getUrl();
+        LiveHeadProbe probe = new LiveHeadProbe();
 
-        DashInfoContent dashInfo = dashInfoWrapper.execute().body();
+        DashInfo headers = probe.getHeaders(url, mFileService::getHeaders, null);
+        DashInfo content = probe.getSegment(url, mDashService::getSegment, null);
 
-        assertTrue("start segment not null", dashInfo.getStartSegmentNum() > 0);
-        assertTrue("start segment time not null", dashInfo.getStartTimeMs() > 0);
+        assertNotNull("the segment tells the head", content);
+        assertTrue("start segment not null", content.getStartSegmentNum() > 0);
+        assertTrue("start segment time not null", content.getStartTimeMs() > 0);
+        // The headers were asked a moment before, and the newest segment is a few behind the head at most
+        assertEquals("segment duration", headers.getSegmentDurationUs(), content.getSegmentDurationUs(), 1_000d);
+        assertEquals("start segment", headers.getStartSegmentNum(), content.getStartSegmentNum(), 15d);
+        assertEquals("start segment time", headers.getStartSegmentTimeUs(), content.getStartSegmentTimeUs(), 30_000_000d);
     }
-    
+
     @Test
     public void testDashInfoHeadersNotEmpty() throws IOException {
         VideoInfo videoInfo = getVideoInfo(TestHelpers.VIDEO_ID_LIVE);

@@ -9,10 +9,13 @@ import com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.youtubeapi.videoinfo.V2.FetchStages;
+import com.liskovsoft.youtubeapi.videoinfo.models.DashInfoContent;
 import com.liskovsoft.youtubeapi.videoinfo.models.DashInfoHeaders;
 
+import java.io.EOFException;
 import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
+import java.security.cert.CertificateException;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -20,7 +23,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import javax.net.ssl.SSLPeerUnverifiedException;
+
 import okhttp3.HttpUrl;
+import okhttp3.ResponseBody;
 import retrofit2.Call;
 import retrofit2.Response;
 
@@ -99,7 +105,6 @@ public final class LiveHeadProbe {
     public static final String STAGE_SABR_HEAD = "sabr head";
     public static final String STAGE_HEADERS = "headers";
     public static final String STAGE_SEGMENT = "segment";
-    public static final String STAGE_SEGMENT_CONTENT = "segment content";
     private final long mFirstTryMs;
     private final long mTryMs;
     private boolean mIsSabrHeadUnanswered;
@@ -263,10 +268,15 @@ public final class LiveHeadProbe {
      * The probe's servers left it unanswered: but for one that answered with a failure of its own (see #notingFailure), which is skipped
      * for less time
      */
-    private void onTimedOut(String[] tryUrls, @Nullable String host) {
+    private void onTimedOut(String[] tryUrls, @Nullable String host, Set<String> brokenHosts) {
         onUnanswered(ConnectionErrors.TIMED_OUT, host, true);
 
         for (String url : tryUrls) {
+            // It broke a connection of this probe, and hung another at most: one that answers at times is asked by the next fetch
+            if (brokenHosts.contains(getHost(url))) {
+                continue;
+            }
+
             mFailedHosts.add(getHost(url));
 
             if (getFailure(getHost(url), android.os.SystemClock.elapsedRealtime()) == null) {
@@ -346,7 +356,7 @@ public final class LiveHeadProbe {
         if (outcome.isTimedOut) {
             Log.e(TAG, "SABR live head timed out after %s ms", mFirstTryMs + mTryMs);
             // Not a probe the fetch's cancel cut short (see ProbeRace.Outcome#isCancelled): the servers were waited out
-            onTimedOut(urls, outcome.host != null ? outcome.host : getHost(sabrUrl));
+            onTimedOut(urls, outcome.host != null ? outcome.host : getHost(sabrUrl), outcome.brokenHosts);
         } else if (outcome.isCancelled) {
             mIsSabrHeadUnanswered = true;
         } else if (outcome.error != null) {
@@ -392,25 +402,27 @@ public final class LiveHeadProbe {
     }
 
     /**
-     * A request asked when the headers didn't tell (the segment, then its content), waited for as they are. It had the client's
-     * timeouts: after a headers probe given up at 7.5 s, a server that didn't answer cost 20 s more here. Each of the two waits is a
-     * stage of that name, its detail as the headers'.
+     * The stream's newest segment, asked when the headers didn't tell, waited for as they are. It had the client's timeouts: after a
+     * headers probe given up at 7.5 s, a server that didn't answer cost 20 s more here. Each of the two waits is a "segment" stage, its
+     * detail as the headers'.<br/>
+     * Before, it was read as a manifest first, which gave nothing for every segment, so its content was never asked and the fetch had
+     * no head.
      *
-     * @param stage {@link #STAGE_SEGMENT} or {@link #STAGE_SEGMENT_CONTENT}
      * @return null for an answer with nothing in it, as before
      * @throws IllegalStateException the request's own (it failed on its connection), or for no answer in time, named as a request that
      *                               timed out is (see RetrofitHelper#getResponse): it fails the fetch, as before, and what the user is
      *                               told names the server
      */
     @Nullable
-    public <T> T getInTime(String stage, String url, Calls<T> calls, @Nullable String detail) {
-        return race(stage, url, detail, (tryUrl, progress) -> {
-            Call<T> call = calls.make(tryUrl);
+    public DashInfoContent getSegment(String url, Calls<ResponseBody> calls, @Nullable String detail) {
+        return race(STAGE_SEGMENT, url, detail, (tryUrl, progress) -> {
+            Call<ResponseBody> call = calls.make(tryUrl);
             progress.setCancel(call::cancel);
-            Response<T> response = RetrofitHelper.getResponse(call);
+            Response<ResponseBody> response = RetrofitHelper.getResponse(call);
             checkServerFailure(response, tryUrl);
+            ResponseBody body = response != null ? response.body() : null;
 
-            return response != null ? response.body() : null;
+            return body != null ? new DashInfoContent(body.bytes()) : null;
         });
     }
 
@@ -475,7 +487,7 @@ public final class LiveHeadProbe {
 
         if (outcome.isTimedOut) {
             Log.e(TAG, "Live %s timed out after %s ms", stage, mFirstTryMs + mTryMs);
-            onTimedOut(urls, outcome.host != null ? outcome.host : getHost(url));
+            onTimedOut(urls, outcome.host != null ? outcome.host : getHost(url), outcome.brokenHosts);
         }
 
         // Named by the server that was waited for last (see ProbeRace.Outcome#host)
@@ -499,8 +511,7 @@ public final class LiveHeadProbe {
      *
      * @param isTimedOut false for a fetch that was cancelled, or a request that failed with a checked exception
      */
-    @VisibleForTesting
-    static IllegalStateException noAnswer(String url, boolean isTimedOut, @Nullable Throwable error) {
+    public static IllegalStateException noAnswer(String url, boolean isTimedOut, @Nullable Throwable error) {
         Throwable cause = error != null ? error : isTimedOut ? new SocketTimeoutException("timeout") : new InterruptedIOException("cancelled");
         HttpUrl parsed = HttpUrl.parse(url);
 
@@ -525,6 +536,11 @@ public final class LiveHeadProbe {
         @Override
         public boolean isServerFailure(Throwable error) {
             return error.getMessage() != null && error.getMessage().startsWith(HTTP_ERROR + "5");
+        }
+
+        @Override
+        public boolean isBroken(Throwable error) {
+            return isConnectionBroken(error);
         }
 
         @Override
@@ -555,12 +571,39 @@ public final class LiveHeadProbe {
             return error instanceof ServerFailureException;
         }
 
+        @Override
+        public boolean isBroken(Throwable error) {
+            return isConnectionBroken(error);
+        }
+
         @Nullable
         @Override
         public String ofNoValue() {
             return null;
         }
     };
+
+    /**
+     * The try's connection was made and broke: reset or closed, in its TLS handshake too. Not one refused or with no way to it, nor a
+     * certificate that isn't the server's: the next would fail alike.
+     */
+    public static boolean isConnectionBroken(@Nullable Throwable error) {
+        int depth = 0;
+
+        for (Throwable cause = error; cause != null && depth < 10; cause = cause.getCause(), depth++) {
+            if (cause instanceof CertificateException || cause instanceof SSLPeerUnverifiedException) {
+                return false;
+            }
+
+            if (cause instanceof EOFException) {
+                return true;
+            }
+        }
+
+        String reason = ConnectionErrors.describe(error);
+
+        return ConnectionErrors.BROKEN.equals(reason) || ConnectionErrors.TLS_FAILED.equals(reason);
+    }
 
     /**
      * The stages of a probe (see ProbeRace.Stages): each a stage of the fetch open on this thread

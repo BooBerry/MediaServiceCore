@@ -37,6 +37,7 @@ import java.util.List;
 
 import okhttp3.Headers;
 import okhttp3.HttpUrl;
+import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.ResponseBody;
 import retrofit2.Call;
@@ -179,16 +180,7 @@ public class RetrofitHelper {
         try {
             Response<T> response = wrapper.execute();
             answered = response;
-
-            if (response != null) {
-                // The one that answered, after any redirect
-                sHost.set(response.raw().request().url().host());
-
-                if (!response.isSuccessful()) {
-                    sErrorCode.set(response.code());
-                }
-            }
-
+            noteAnswer(response);
             // An error answer is kept for its host: what the server said, for the error recorded later (see ErrorAnswers)
             ErrorAnswers.onAnswer(response);
 
@@ -220,6 +212,25 @@ public class RetrofitHelper {
         }
 
         return null;
+    }
+
+    /**
+     * The answer of the last request on this thread: of one that answered on another thread too, in place of the one made here (see
+     * HedgedResponse), whose own failure isn't told then
+     */
+    static void noteAnswer(@Nullable Response<?> response) {
+        sConnectException.remove();
+        sErrorCode.remove();
+        sHost.remove();
+
+        if (response != null) {
+            // The one that answered, after any redirect
+            sHost.set(response.raw().request().url().host());
+
+            if (!response.isSuccessful()) {
+                sErrorCode.set(response.code());
+            }
+        }
     }
 
     /**
@@ -342,19 +353,15 @@ public class RetrofitHelper {
     }
 
     public static Retrofit buildRetrofit(Converter.Factory factory) {
-        Retrofit.Builder builder = createBuilder();
-
-        return builder
-                .addConverterFactory(factory)
-                .build();
+        return buildRetrofit(factory, RetrofitOkHttpHelper.getClient());
     }
 
-    private static Retrofit.Builder createBuilder() {
-        Retrofit.Builder retrofitBuilder = new Retrofit.Builder().baseUrl(DEFAULT_BASE_URL);
-
-        retrofitBuilder.client(RetrofitOkHttpHelper.getClient());
-
-        return retrofitBuilder;
+    private static Retrofit buildRetrofit(Converter.Factory factory, OkHttpClient client) {
+        return new Retrofit.Builder()
+                .baseUrl(DEFAULT_BASE_URL)
+                .client(client)
+                .addConverterFactory(factory)
+                .build();
     }
 
     /**
@@ -393,6 +400,17 @@ public class RetrofitHelper {
         }
 
         return result.isEmpty() ? null : Helpers.join("; ", result.toArray(new CharSequence[0]));
+    }
+
+    /**
+     * As #create, each request on a connection of its own (see RetrofitOkHttpHelper#newConnectionClient)
+     */
+    public static <T> T createOnNewConnections(Class<T> clazz) {
+        if (!clazz.isAnnotationPresent(WithJsonPath.class)) {
+            throw new IllegalStateException("RetrofitHelper: not a JsonPath class: " + clazz.getName());
+        }
+
+        return buildRetrofit(JsonPathConverterFactory.create(), RetrofitOkHttpHelper.getNewConnectionClient()).create(clazz);
     }
 
     public static <T> T create(Class<T> clazz) {

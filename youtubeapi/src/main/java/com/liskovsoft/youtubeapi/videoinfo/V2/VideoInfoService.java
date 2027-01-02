@@ -16,6 +16,7 @@ import com.liskovsoft.youtubeapi.app.PoTokenGate;
 import com.liskovsoft.youtubeapi.common.helpers.AppClient;
 import com.liskovsoft.googlecommon.common.helpers.ConnectionErrors;
 import com.liskovsoft.googlecommon.common.helpers.ErrorAnswers;
+import com.liskovsoft.googlecommon.common.helpers.HedgedResponse;
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
 import com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper;
 import com.liskovsoft.youtubeapi.service.YouTubeSignInService;
@@ -66,6 +67,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
     private static final AppClient WEB_CLIENT = AppClient.WEB_EMBED;
     private static VideoInfoService sInstance;
     private final VideoInfoApi mVideoInfoApi;
+    private final DirectVisitor mDirectVisitor = new DirectVisitor();
     private final WebStoryboardLookup mWebStoryboardLookup =
             new WebStoryboardLookup(videoId -> getVideoInfo(AppClient.WEB_DUMMY, videoId, null), SystemClock::elapsedRealtime);
     // TODO: TV clients are broken because of recently introduced '-tcl' player variant (different nParam and nSignature)
@@ -127,6 +129,10 @@ public class VideoInfoService extends VideoInfoServiceBase {
      * 4.3 s for it with subtitles off (the warm-up's check took 18.0 s).
      */
     private static final long TRANSLATION_LANGUAGES_WAIT_MS = 1_000;
+    /**
+     * A /player request this long or longer tells its connection (see timeRequest)
+     */
+    private static final long SLOW_REQUEST_MS = 1_000;
     /**
      * After the subtitles stage's detail when the check wasn't waited for to its end (see TRANSLATION_LANGUAGES_WAIT_MS)
      */
@@ -1679,6 +1685,9 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
         if (client == AppClient.INITIAL) {
             result = InitialResponseService.getVideoInfo(videoId, client.isAuthSupported() && mUseAuth);
+        } else if (client == AppClient.VISIONOS) {
+            result = mDirectVisitor.ask(visitorData -> getVideoInfo(client,
+                    VideoInfoApiHelper.getVideoInfoQuery(client, videoId, clickTrackingParams, visitorData), false, visitorData));
         } else {
             String videoInfoQuery = VideoInfoApiHelper.getVideoInfoQuery(client, videoId, clickTrackingParams);
             result = getVideoInfo(client, videoInfoQuery);
@@ -1806,17 +1815,24 @@ public class VideoInfoService extends VideoInfoServiceBase {
     }
 
     private VideoInfo getVideoInfo(AppClient client, String videoInfoQuery, boolean auth) {
-        String visitorData = getVisitorData(client);
+        return getVideoInfo(client, videoInfoQuery, auth, null);
+    }
+
+    /**
+     * @param askedAs the visitor of the query, null for the client's own
+     */
+    private VideoInfo getVideoInfo(AppClient client, String videoInfoQuery, boolean auth, @Nullable String askedAs) {
+        String visitorData = askedAs != null ? askedAs : getVisitorData(client);
         VideoInfo result;
 
         if (client.isReelClient()) {
-            Call<VideoInfoReel> wrapper = mVideoInfoApi.getVideoInfoReel(videoInfoQuery, visitorData,
-                    client.getUserAgent(), client.getInnerTubeName(), client.getClientVersion());
-            result = FetchStages.time("request", null, () -> getVideoInfoReel(wrapper, auth));
+            HedgedResponse<VideoInfoReel> request = toRequest(api -> api.getVideoInfoReel(videoInfoQuery, visitorData,
+                    client.getUserAgent(), client.getInnerTubeName(), client.getClientVersion()), auth);
+            result = timeRequest(request, () -> getVideoInfoReel(request, auth));
         } else {
-            Call<VideoInfo> wrapper = mVideoInfoApi.getVideoInfo(videoInfoQuery, visitorData,
-                    client.getUserAgent(), client.getInnerTubeName(), client.getClientVersion());
-            result = FetchStages.time("request", null, () -> getVideoInfo(wrapper, auth));
+            HedgedResponse<VideoInfo> request = toRequest(api -> api.getVideoInfo(videoInfoQuery, visitorData,
+                    client.getUserAgent(), client.getInnerTubeName(), client.getClientVersion()), auth);
+            result = timeRequest(request, () -> getVideoInfo(request, auth));
         }
 
         // The answer to a request sent with visitor data has none of its own: the one sent tells the country (see
@@ -1826,6 +1842,51 @@ public class VideoInfoService extends VideoInfoServiceBase {
         }
 
         return result;
+    }
+
+    /**
+     * Asked again alongside, on a connection of its own, when it isn't answered in 2 s (see HedgedResponse)
+     */
+    private <T> HedgedResponse<T> toRequest(PlayerCall<T> call, boolean auth) {
+        return new HedgedResponse<>(call.of(mVideoInfoApi), () -> call.of(getNewConnectionApi()), auth);
+    }
+
+    private interface PlayerCall<T> {
+        Call<T> of(VideoInfoApi api);
+    }
+
+    private static VideoInfoApi getNewConnectionApi() {
+        return NewConnectionApi.INSTANCE;
+    }
+
+    /**
+     * Made when a request is first asked again
+     */
+    private static final class NewConnectionApi {
+        static final VideoInfoApi INSTANCE = RetrofitHelper.createOnNewConnections(VideoInfoApi.class);
+    }
+
+    /**
+     * The "request" stage: one that was slow, asked again, or not answered says what connection it went on, and while it hangs. NN79NGR2
+     * #1: no answer for 20 s, and whether its connection was one of the pool, idle since the video before, wasn't told. The class of what
+     * it threw comes first, as FetchStages#time tells it.
+     */
+    private static VideoInfo timeRequest(HedgedResponse<?> request, FetchStages.Timed<VideoInfo> timed) {
+        FetchStages.Span span = FetchStages.begin("request");
+        long startMs = SystemClock.elapsedRealtime();
+        String failure = null;
+        request.setOnAskedAgain(() -> span.describe(request.describe()));
+
+        try {
+            return timed.run();
+        } catch (RuntimeException e) {
+            failure = e.getClass().getSimpleName();
+            throw e;
+        } finally {
+            String connection = !request.isAnswered() || request.isAskedAgain()
+                    || SystemClock.elapsedRealtime() - startMs >= SLOW_REQUEST_MS ? request.describe() : null;
+            span.end(failure != null && connection != null ? failure + ", " + connection : failure != null ? failure : connection);
+        }
     }
 
     /**
@@ -1847,9 +1908,14 @@ public class VideoInfoService extends VideoInfoServiceBase {
     @VisibleForTesting
     @Nullable
     VideoInfo getVideoInfo(Call<VideoInfo> wrapper, boolean auth) {
+        return getVideoInfo(new HedgedResponse<>(wrapper, null, auth), auth);
+    }
+
+    @Nullable
+    private VideoInfo getVideoInfo(HedgedResponse<VideoInfo> request, boolean auth) {
         boolean isSignedIn = auth && hasAccountHeader();
         mLastSignedIn.set(isSignedIn);
-        VideoInfo videoInfo = getBody(RetrofitHelper.getAuthResponse(wrapper, auth));
+        VideoInfo videoInfo = getBody(request.get());
 
         if (videoInfo == null) {
             return null;
@@ -1870,8 +1936,8 @@ public class VideoInfoService extends VideoInfoServiceBase {
         return RetrofitOkHttpHelper.getRequestAuthHeaders().containsKey("Authorization");
     }
 
-    private @Nullable VideoInfo getVideoInfoReel(Call<VideoInfoReel> wrapper, boolean auth) {
-        VideoInfoReel videoInfo = getBody(RetrofitHelper.getAuthResponse(wrapper, auth));
+    private @Nullable VideoInfo getVideoInfoReel(HedgedResponse<VideoInfoReel> request, boolean auth) {
+        VideoInfoReel videoInfo = getBody(request.get());
 
         if (videoInfo == null || videoInfo.getVideoInfo() == null) {
             return null;
@@ -1892,14 +1958,20 @@ public class VideoInfoService extends VideoInfoServiceBase {
         return response != null ? response.body() : null;
     }
 
+    @Nullable
     private VideoInfoHls getVideoInfoIOSHls(String videoId, String clickTrackingParams) {
-        return RetrofitHelper.get(createVideoInfoIOSHlsCall(videoId, clickTrackingParams), IOS_CLIENT.isAuthSupported() && mUseAuth);
+        // The fetch waits for it: asked again as its other /player requests are
+        Response<VideoInfoHls> response = toRequest(createVideoInfoIOSHlsCall(videoId, clickTrackingParams),
+                IOS_CLIENT.isAuthSupported() && mUseAuth).get();
+
+        return response != null ? response.body() : null;
     }
 
-    private Call<VideoInfoHls> createVideoInfoIOSHlsCall(String videoId, String clickTrackingParams) {
+    private PlayerCall<VideoInfoHls> createVideoInfoIOSHlsCall(String videoId, String clickTrackingParams) {
         String videoInfoQuery = VideoInfoApiHelper.getVideoInfoQuery(IOS_CLIENT, videoId, clickTrackingParams);
+        String visitorData = mAppService.getVisitorData();
 
-        return mVideoInfoApi.getVideoInfoHls(videoInfoQuery, mAppService.getVisitorData(),
+        return api -> api.getVideoInfoHls(videoInfoQuery, visitorData,
                 IOS_CLIENT.getUserAgent(), IOS_CLIENT.getInnerTubeName(), IOS_CLIENT.getClientVersion());
     }
 
@@ -1911,7 +1983,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
      * previews too, while a request that threw is made again by the next ask.
      */
     private Lazy<String> createStoryboardFallback(String videoId, String clickTrackingParams) {
-        Call<VideoInfoHls> call = createVideoInfoIOSHlsCall(videoId, clickTrackingParams);
+        Call<VideoInfoHls> call = createVideoInfoIOSHlsCall(videoId, clickTrackingParams).of(mVideoInfoApi);
 
         return LazyKt.lazy(() -> {
             // Signed out, as the fixes' requests (see applyFixesIfNeeded). A call is only good for one try.

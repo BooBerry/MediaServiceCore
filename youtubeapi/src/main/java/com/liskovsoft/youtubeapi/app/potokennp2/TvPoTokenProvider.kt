@@ -13,6 +13,7 @@ import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenResult
 import com.liskovsoft.youtubeapi.app.potokennp2.core.describePoTokenFailure
 import com.liskovsoft.youtubeapi.app.potokennp2.core.isBotGuardUnreachable
 import com.liskovsoft.youtubeapi.app.potokennp2.core.isNoNetwork
+import com.liskovsoft.youtubeapi.app.potokennp2.core.runAgainWhileEmpty
 import com.liskovsoft.youtubeapi.app.potokennp2.generators.TvPoTokenWebView4
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.isRefusedInBackground
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.runOnMainThread
@@ -577,7 +578,11 @@ internal object TvPoTokenProvider {
 
         beforeGenerator()
 
-        val newGenerator = { TvPoTokenWebView4.newPoTokenGenerator(AppService.instance().context, requestKey, challenge, AppClient.TV) }
+        val newGenerator = {
+            runAgainWhileEmpty {
+                TvPoTokenWebView4.newPoTokenGenerator(AppService.instance().context, requestKey, challenge, AppClient.TV)
+            }
+        }
         // BotGuard gets ready while the /tv page comes
         var firstGenerator: PoTokenGenerator? = newGenerator()
         // Its wait after the generator, told in the poToken's stage when there was one (see PAGE_WAIT_TOLD_MS)
@@ -675,7 +680,7 @@ internal object TvPoTokenProvider {
             val next = try {
                 mint()
             } catch (e: Exception) {
-                // An attempt: BotGuard failing is mostly once (e.g. webPoSignalOutput is empty), the one made before stays
+                // An attempt, whatever failed (its runs all empty too, see runAgainWhileEmpty): the one made before stays
                 Log.e(TAG, "Could not make the TV poToken again: %s", e.message)
                 continue
             }

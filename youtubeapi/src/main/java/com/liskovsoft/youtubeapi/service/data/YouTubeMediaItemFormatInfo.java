@@ -138,11 +138,18 @@ public class YouTubeMediaItemFormatInfo implements MediaItemFormatInfo {
         }
 
         if (videoInfo.getRegularFormats() != null) {
-            formatInfo.mUrlFormats = new ArrayList<>();
+            List<MediaFormat> urlFormats = new ArrayList<>();
 
             for (RegularVideoFormat format : videoInfo.getRegularFormats()) {
-                formatInfo.mUrlFormats.add(YouTubeMediaFormat.from(format));
+                // Its server refuses it: a music video's only URL from TV was given unsigned, and failed with HTTP 403 when the player
+                // was set to old codecs (see VideoLoaderController#acceptAdaptiveFormats). SABR plays it. Kept when there's nothing else:
+                // the player switches the client on the refusal, and reloads an answer without formats from the same client.
+                if (!formatInfo.mContainsAdaptiveVideoFormats || !format.getUrlHolder().isSignatureMissing()) {
+                    urlFormats.add(YouTubeMediaFormat.from(format));
+                }
             }
+
+            formatInfo.mUrlFormats = urlFormats.isEmpty() ? null : urlFormats;
         }
 
         VideoDetails videoDetails = videoInfo.getVideoDetails();

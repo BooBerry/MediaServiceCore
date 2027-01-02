@@ -264,6 +264,11 @@ internal object FormatInfoWrapper {
      */
     const val TRIGGER_RELOAD_PREFETCH = "reload prefetch"
     /**
+     * Of a card's preview, as the app tells it (see setFetchTrigger): it goes on when its video is opened, whose fetch waits for it as
+     * for the video's own prefetch
+     */
+    const val TRIGGER_PREVIEW = "preview"
+    /**
      * The video's own prefetch running this long is stuck: its fetch has it cancelled, and gets the formats itself (see yieldLock). A
      * fetch takes 0.5-5 s; one waited for that much longer is given up anyway.
      */
@@ -576,7 +581,8 @@ internal object FormatInfoWrapper {
      * check of one. Clicks waited 2.2-13.9 s on 6 devices: MRPMC1GV 11.2 s behind "next video's prefetch L138_RI3FEc", N8TJN6Y6 6.8 s
      * behind "fetch etqtsqIHSrU". The video's own fetch is waited for: its formats are the ones it gets. So is its own prefetch, till
      * it has run OWN_PREFETCH_STUCK_MS: then it's cancelled, and the fetch gets them itself. B9H4GFHJ 01:25:08: an autoplay gave up
-     * after 60 s behind its own video's prefetch, still going 80 s in.
+     * after 60 s behind its own video's prefetch, still going 80 s in. A card's preview counts as a prefetch of its video (see
+     * TRIGGER_PREVIEW).
      *
      * @param isLate the fetch has waited OTHER_FETCH_WAIT_MS
      */
@@ -590,18 +596,21 @@ internal object FormatInfoWrapper {
         }
 
         val isPrefetch = holder.startsWith("$LOCK_PREFETCH ") || holder.startsWith("$LOCK_FOCUS_PREFETCH ")
+        val isPreview = trigger == TRIGGER_PREVIEW
         val isOwn = holder.endsWith(" $videoId")
 
-        if (isOwn && !(isLate && isPrefetch)) {
+        if (isOwn && !(isLate && (isPrefetch || isPreview))) {
             return
         }
 
         val startBeganMs = synchronized(mStartLock) { mStartBeganMs }
         val isOtherPrefetch = isPrefetch && !isOwn
-        val isOwnPrefetchLate = isPrefetch && isOwn && isLate && takenMs >= 0 && SystemClock.elapsedRealtime() - takenMs >= OWN_PREFETCH_STUCK_MS
-        // One for the reload of the video left: nobody gets them any more. HEMZ3F61 18:38:14: a click waited 1.5 s for such a one.
-        val isOtherFetchBeforeStart = (isLate || trigger == TRIGGER_RELOAD_PREFETCH) && holder.startsWith("$LOCK_FETCH ")
-                && startBeganMs >= 0 && takenMs in 0 until startBeganMs
+        val isOwnPrefetchLate = (isPrefetch || isPreview) && isOwn && isLate && takenMs >= 0
+                && SystemClock.elapsedRealtime() - takenMs >= OWN_PREFETCH_STUCK_MS
+        // One for the reload of the video left, or a preview's: nobody gets them any more. HEMZ3F61 18:38:14: a click waited 1.5 s for
+        // such a one.
+        val isOtherFetchBeforeStart = !isOwn && (isLate || trigger == TRIGGER_RELOAD_PREFETCH || isPreview)
+                && holder.startsWith("$LOCK_FETCH ") && startBeganMs >= 0 && takenMs in 0 until startBeganMs
 
         if (isOtherPrefetch || isOwnPrefetchLate || isOtherFetchBeforeStart) {
             Log.d(TAG, "The fetch of %s doesn't wait for %s: cancelled", videoId, holder)
@@ -619,13 +628,15 @@ internal object FormatInfoWrapper {
     }
 
     /**
-     * When a fetch looks at the lock's holder again (see yieldLock): OTHER_FETCH_WAIT_MS on, or once its own video's prefetch holding it
-     * has run OWN_PREFETCH_STUCK_MS, whichever is later
+     * When a fetch looks at the lock's holder again (see yieldLock): OTHER_FETCH_WAIT_MS on, or once its own video's prefetch, or its
+     * card's preview, holding it has run OWN_PREFETCH_STUCK_MS, whichever is later
      */
     private fun getYieldDelayMs(videoId: String): Long {
-        val (holder, takenMs) = synchronized(mHolderLock) { Pair(mLockHolder, mLockTakenMs) }
+        val (held, trigger) = synchronized(mHolderLock) { Pair(Pair(mLockHolder, mLockTakenMs), mLockHolderTrigger) }
+        val (holder, takenMs) = held
+        val isOwn = isPrefetchOf(holder, videoId) || trigger == TRIGGER_PREVIEW && holder == "$LOCK_FETCH $videoId"
 
-        if (holder == null || takenMs < 0 || !isPrefetchOf(holder, videoId)) {
+        if (takenMs < 0 || !isOwn) {
             return OTHER_FETCH_WAIT_MS
         }
 

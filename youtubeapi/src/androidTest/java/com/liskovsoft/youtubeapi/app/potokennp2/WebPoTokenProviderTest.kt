@@ -12,6 +12,10 @@ import org.junit.Before
 import org.junit.Test
 
 private const val VIDEO_ID = "K04WmBtVsOs"
+/**
+ * Of a whole one: 116-216 characters, another length each time (a cold start one, which BotGuard didn't make, is shorter)
+ */
+private const val MIN_TOKEN_LENGTH = 100
 
 class WebPoTokenProviderTest {
     @Before
@@ -39,7 +43,7 @@ class WebPoTokenProviderTest {
     fun testWebPoTokenIsNotEmpty3() {
         WebPoTokenProvider.poTokenFactory = PoTokenWebView3
 
-        assertWebPoTokenLength(124) // SABR pot length
+        assertWebPoTokenIsWhole()
     }
 
     @Test
@@ -60,8 +64,7 @@ class WebPoTokenProviderTest {
     fun testWebPoTokenIsNotEmpty4() {
         WebPoTokenProvider.poTokenFactory = PoTokenWebView4
 
-        // NOTE: the new pot is shorter
-        assertWebPoTokenLength(120) // SABR pot length
+        assertWebPoTokenIsWhole()
     }
 
     @Test
@@ -78,11 +81,15 @@ class WebPoTokenProviderTest {
         assertPoTokenResponse()
     }
 
-    private fun assertWebPoTokenLength(length: Int) {
+    private fun assertWebPoTokenIsWhole() {
         val webClientPoToken = WebPoTokenProvider.getPoToken(VIDEO_ID)
 
         Assert.assertNotNull("PoToken not empty", webClientPoToken)
-        Assert.assertEquals("PoToken length is $length", length, webClientPoToken?.playerRequestPoToken?.length)
+
+        for (token in listOf(webClientPoToken?.playerRequestPoToken, webClientPoToken?.streamingDataPoToken)) {
+            val length = token?.length ?: 0
+            Assert.assertTrue("PoToken is whole, its length is $length", length >= MIN_TOKEN_LENGTH)
+        }
     }
 
     private fun assertWebPoTokenIsNotEmpty() {
@@ -107,6 +114,6 @@ class WebPoTokenProviderTest {
 
         val webClientPoToken = WebPoTokenProvider.getPoToken(videoIdMusic)
 
-        Assert.assertTrue("Video url is working", TestHelpers.urlExists("$url&pot=${webClientPoToken?.streamingDataPoToken}"))
+        Assert.assertNull("Video url is working", TestHelpers.getUrlError("$url&pot=${webClientPoToken?.streamingDataPoToken}"))
     }
 }

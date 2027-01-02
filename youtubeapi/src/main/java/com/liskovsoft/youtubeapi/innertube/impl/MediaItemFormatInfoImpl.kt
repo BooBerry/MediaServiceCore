@@ -404,10 +404,11 @@ internal data class MediaItemFormatInfoImpl(private val playerResult: PlayerResu
     }
 
     /**
-     * Sync live data
+     * Sync live data. Not from one whose segment duration is 0 or less, as VideoInfo#sync: it tells no start, and the stream would be
+     * taken for one that began now, at segment -1.
      */
     fun sync(dashInfo: DashInfo?) {
-        if (dashInfo == null) {
+        if (dashInfo == null || dashInfo.getSegmentDurationUs() <= 0) {
             return
         }
 

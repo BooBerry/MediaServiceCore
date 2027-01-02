@@ -12,6 +12,7 @@ import com.liskovsoft.youtubeapi.common.models.items.ItemWrapper;
 import com.liskovsoft.youtubeapi.track.models.WatchTimeEmptyResult;
 import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService;
 import com.liskovsoft.youtubeapi.videoinfo.models.VideoInfo;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import retrofit2.Call;
@@ -20,11 +21,14 @@ import retrofit2.Response;
 import java.io.IOException;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import androidx.test.platform.app.InstrumentationRegistry;
 
 public class TrackingApiTest {
+    private static final int HISTORY_TRIES = 30;
+    private static final long HISTORY_TRY_MS = 2_000;
     private AppService mAppService;
     private TrackingApi mTrackingApi;
     private VideoInfoService mVideoInfoService;
@@ -32,10 +36,7 @@ public class TrackingApiTest {
     private BrowseService mBrowseService;
 
     @Before
-    public void setUp() throws InterruptedException {
-        // Fix temp video url ban
-        Thread.sleep(3_000);
-
+    public void setUp() {
         GlobalPreferences.instance(InstrumentationRegistry.getInstrumentation().getContext());
         mTrackingApi = RetrofitHelper.create(TrackingApi.class);
         mAppService = AppService.instance();
@@ -45,6 +46,12 @@ public class TrackingApiTest {
         }
         mBrowseService = BrowseService.instance();
         RetrofitOkHttpHelper.getAuthHeaders().put("Authorization", TestHelpers.getAuthorization());
+    }
+
+    @After
+    public void tearDown() {
+        // The tests after go signed out
+        RetrofitOkHttpHelper.getAuthHeaders().clear();
     }
 
     //@Test
@@ -74,19 +81,9 @@ public class TrackingApiTest {
 
         assertTrue("Update watch time response successful", response.isSuccessful());
 
-        Thread.sleep(10_000); // history is usually updated with a delay
+        TileItem historyItem = awaitWatched(videoIdSimple);
 
-        GridTab history = mBrowseService.getHistory();
-
-        TileItem historyItem = null;
-
-        for (ItemWrapper itemWrapper : history.getItemWrappers()) {
-            if (itemWrapper.getTileItem() != null) {
-                historyItem = itemWrapper.getTileItem();
-                break;
-            }
-        }
-
+        assertNotNull("History has a video", historyItem);
         assertEquals("History updated", videoIdSimple, historyItem.getVideoId());
 
         //WatchNextResult watchNextResult = mWatchNextServiceSigned.getWatchNextResult(videoIdSimple, sAuthorization);
@@ -96,6 +93,43 @@ public class TrackingApiTest {
         int percentWatched = historyItem.getPercentWatched();
 
         assertTrue("Watch time position update successful. Percent watched: " + percentWatched, percentWatched > 0);
+    }
+
+    /**
+     * The history is updated with a delay: it's asked till it has the video first, with how much of it was watched
+     *
+     * @return its first video, whichever it is, once it has been asked for the last time
+     */
+    private TileItem awaitWatched(String videoId) throws InterruptedException {
+        TileItem result = null;
+
+        for (int i = 0; i < HISTORY_TRIES; i++) {
+            result = getFirstOfHistory();
+
+            if (result != null && videoId.equals(result.getVideoId()) && result.getPercentWatched() > 0) {
+                break;
+            }
+
+            Thread.sleep(HISTORY_TRY_MS);
+        }
+
+        return result;
+    }
+
+    private TileItem getFirstOfHistory() {
+        GridTab history = mBrowseService.getHistory();
+
+        if (history == null || history.getItemWrappers() == null) {
+            return null;
+        }
+
+        for (ItemWrapper itemWrapper : history.getItemWrappers()) {
+            if (itemWrapper.getTileItem() != null) {
+                return itemWrapper.getTileItem();
+            }
+        }
+
+        return null;
     }
 
     private Response<WatchTimeEmptyResult> createWatchRecord(String videoId, String playbackNonce) throws IOException {

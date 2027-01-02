@@ -1,21 +1,31 @@
 package com.liskovsoft.youtubeapi.browse.v2
 
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
+import com.liskovsoft.youtubeapi.app.AppService
 import com.liskovsoft.youtubeapi.browse.v2.gen.*
 import com.liskovsoft.youtubeapi.common.helpers.AppClient
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper
 import com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper
+import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper
 import com.liskovsoft.googlecommon.common.helpers.tests.TestHelpers
 import com.liskovsoft.youtubeapi.common.helpers.PostDataHelper
 import com.liskovsoft.youtubeapi.common.models.gen.getParams
+import com.liskovsoft.youtubeapi.common.models.gen.getFeedbackEndpoint
 import com.liskovsoft.youtubeapi.common.models.gen.getFeedbackToken
 import com.liskovsoft.youtubeapi.common.models.gen.getFeedbackToken2
 import com.liskovsoft.youtubeapi.common.models.gen.getTitle
+import com.liskovsoft.youtubeapi.common.models.gen.getVideoId
 import com.liskovsoft.youtubeapi.common.models.gen.isLive
 import com.liskovsoft.youtubeapi.common.models.impl.mediagroup.MediaGroupOptions
 import com.liskovsoft.youtubeapi.next.v2.gen.WatchNextResultContinuation
 import com.liskovsoft.youtubeapi.next.v2.gen.getItems
 import com.liskovsoft.youtubeapi.next.v2.gen.getContinuationToken
+import com.liskovsoft.youtubeapi.next.v2.gen.containsShorts
+import com.liskovsoft.youtubeapi.next.v2.gen.getShelves
+import com.liskovsoft.youtubeapi.track.TrackingService
+import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoApi
+import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoApiHelper
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -32,6 +42,17 @@ class BrowseApiUnsignedTest {
      */
     private lateinit var mService: BrowseApi
 
+    private companion object {
+        /**
+         * A show, trailers and songs: a few kinds, none made for kids (those aren't kept in the history)
+         */
+        val WATCHED_VIDEOS = listOf(TestHelpers.VIDEO_ID_2, TestHelpers.VIDEO_ID_3, TestHelpers.VIDEO_ID_CAPTIONS,
+            TestHelpers.VIDEO_ID_MUSIC_2, "dQw4w9WgXcQ")
+        const val HOME_TRIES = 15
+        const val HOME_TRY_MS = 2_000L
+        var isHomeSetUp = false
+    }
+
     @Before
     fun setUp() {
         // fix issue: No password supplied for PKCS#12 KeyStore
@@ -43,80 +64,62 @@ class BrowseApiUnsignedTest {
         RetrofitOkHttpHelper.disableCompression = true
     }
 
-    @Ignore("Needs setup")
     @Test
     fun testThatHomeNotEmpty() {
-        val home = getHome()
+        val videos = getHomeRows().flatMap { it.getItems() ?: emptyList() }.filter { it?.getVideoId() != null }
 
-        assertNotNull("Contains videos", home?.getItems()?.getOrNull(0))
+        assertTrue("Contains videos", videos.isNotEmpty())
+        assertNotNull("Video has title", videos.first()?.getTitle())
     }
 
-    @Ignore("Needs setup")
     @Test
     fun testThatHomeCanBeContinued() {
-        val home = getHome()
+        val token = getHome()?.getContinuationToken()
 
-        assertNotNull("Contains continuation token", home?.getContinuationToken())
+        assertNotNull("Contains continuation token", token)
 
-        checkContinuationWeb(home?.getContinuationToken())
+        val nextRows = getContinuationTV(token!!)?.getShelves()
+
+        assertTrue("Next page contains videos", nextRows?.any { row -> row?.getItems()?.any { it?.getVideoId() != null } == true } == true)
     }
 
-    @Ignore("Needs setup")
+    /**
+     * What "Not interested" needs: both tokens, or the menu they're asked with (see BaseMediaItem.getFeedbackEndpoint), which is what
+     * the videos have
+     */
     @Test
     fun testThatHomeContainsAllTokens() {
-        val home = getHome()
+        val videos = getHomeRows().filter { it.shelfRenderer?.containsShorts() == false }.flatMap { it.getItems() ?: emptyList() }
+            .filter { it?.getVideoId() != null }
 
-        val item = home?.getItems()?.firstOrNull { it?.getFeedbackToken() != null }
-
-        assertNotNull("Home contains feedback token 1", item?.getFeedbackToken())
-        assertNotNull("Home contains feedback token 2", item?.getFeedbackToken2())
+        assertTrue("Contains videos", videos.isNotEmpty())
+        videos.forEach {
+            assertTrue("Video ${it?.getVideoId()} contains feedback tokens",
+                it?.getFeedbackEndpoint() != null || (it?.getFeedbackToken() != null && it.getFeedbackToken2() != null))
+        }
     }
 
-    @Ignore("Needs setup")
     @Test
     fun testThatHomeContainsSections() {
-        val home = getHome()
+        val rows = getHomeRows()
 
-        val sections = home?.getSections()
-        val tabs = home?.getTabs()
-        val chips = home?.getChips()
-
-        val section = sections?.firstOrNull()
-        val tab = tabs?.firstOrNull()
-        val chip = chips?.firstOrNull()
-
-        assertTrue("Result contains either sections, tabs or chips", section != null || tab != null || chip != null)
-
-        if (section != null) {
-            assertNotNull("Section contains title", section.getTitle())
-            assertNotNull("Section contains items", section.getItems()?.firstOrNull())
-        }
-
-        if (tab != null) {
-            //assertNotNull("Section contains title", tab.getTitle())
-            assertNotNull("Section contains items", tab.getItems()?.firstOrNull())
-        }
-
-        if (chip != null) {
-            assertNotNull("Section contains title", chip.getTitle())
-            assertNotNull("Section contains items", chip.getContinuationToken() != null)
+        assertTrue("Contains rows", rows.isNotEmpty())
+        rows.forEach {
+            assertFalse("Row contains title", it.getTitle().isNullOrEmpty())
+            assertTrue("Row ${it.getTitle()} contains videos", it.getItems()?.any { item -> item?.getVideoId() != null } == true)
         }
     }
 
-    @Ignore("Needs setup")
     @Test
-    fun testThatChipsCanBeContinued() {
-        val home = getHome()
+    fun testThatHomeRowsCanBeContinued() {
+        val rows = getHomeRows().filter { it.getContinuationToken() != null }
 
-        val chips = home?.getChips()
+        assertTrue("Contains rows to continue", rows.isNotEmpty())
+        rows.forEach {
+            val nextPage = getContinuationTV(it.getContinuationToken()!!)
 
-        assertNotNull("Contains chips", chips)
-
-        val chip = chips?.getOrNull(2) // first chip is empty, second one is Posts
-
-        assertNotNull("Chip has title", chip?.getTitle())
-
-        checkContinuationWeb(chip?.getContinuationToken(), false) // Chips usually don't support multiple continuation
+            assertTrue("Row ${it.getTitle()} continues", nextPage?.getItems()?.any { item -> item?.getVideoId() != null } == true)
+        }
     }
 
     @Ignore("Doesn't contains chips")
@@ -364,10 +367,50 @@ class BrowseApiUnsignedTest {
         return RetrofitHelper.get(subsResult)
     }
 
-    private fun getHome(): BrowseResult? {
-        val homeResult = mService.getBrowseResult(BrowseApiHelper.getHomeQuery(AppClient.WEB))
+    private fun getHomeRows(): List<Shelf> = getHome()?.getShelves()?.filterNotNull() ?: emptyList()
 
-        return RetrofitHelper.get(homeResult)
+    /**
+     * As the app asks for it (see BrowseService2.getHome). Signed out, it has no rows till the visitor has watched something ("Make
+     * YouTube your own"), so a few videos are watched first, once for the class. The rows come 2-12 s later.
+     */
+    private fun getHome(): BrowseResultTV? {
+        var home = loadHome()
+
+        if (home?.getShelves().isNullOrEmpty() && !isHomeSetUp) {
+            isHomeSetUp = true
+            WATCHED_VIDEOS.forEach { watch(it) }
+        }
+
+        var tries = 0
+        while (home?.getShelves().isNullOrEmpty() && tries++ < HOME_TRIES) {
+            Thread.sleep(HOME_TRY_MS)
+            home = loadHome()
+        }
+
+        return home
+    }
+
+    private fun loadHome(): BrowseResultTV? =
+        RetrofitHelper.get(mService.getBrowseResultTV(BrowseApiHelper.getHomeQuery(AppClient.TV)))
+
+    /**
+     * Half of the video, told to YouTube as the player does (see TrackingService). Its answer is of a client that needs no signature:
+     * the library that decodes it runs on a device only.
+     */
+    private fun watch(videoId: String) {
+        val client = AppClient.VISIONOS
+        val videoInfo = RetrofitHelper.get(
+            RetrofitHelper.create(VideoInfoApi::class.java).getVideoInfo(
+                VideoInfoApiHelper.getVideoInfoQuery(client, videoId, null), AppService.instance().visitorData,
+                client.userAgent, client.innerTubeName, client.clientVersion
+            )
+        )
+        val lengthSec = videoInfo?.videoDetails?.lengthSeconds?.toFloatOrNull()
+
+        assertNotNull("Video $videoId plays", lengthSec)
+
+        TrackingService.instance().updateWatchTime(videoId, lengthSec!! / 2, lengthSec, videoInfo.eventId,
+            videoInfo.visitorMonitoringData, videoInfo.ofParam, YouTubeHelper.generateCPNParameter2())
     }
 
     private fun getAltHome(): BrowseResult? {

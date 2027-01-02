@@ -8,6 +8,7 @@ import com.liskovsoft.youtubeapi.common.helpers.AppClient;
 import com.liskovsoft.youtubeapi.innertube.initialresponse.InitialResponseService;
 import com.liskovsoft.youtubeapi.videoinfo.models.VideoInfo;
 
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Ignore;
 import org.junit.Test;
@@ -24,7 +25,24 @@ public class VideoInfoApiSignedTest extends BaseVideoInfoApiTest {
         initBase();
         RetrofitOkHttpHelper.setDisableCompression(true);
         RetrofitOkHttpHelper.getAuthHeaders().put("Authorization", TestHelpers.getAuthorization());
-        RetrofitOkHttpHelper.getAuthHeaders().put("X-Goog-Pageid", TestHelpers.getPageIdToken());
+
+        if (TestHelpers.getPageIdToken() != null) {
+            RetrofitOkHttpHelper.getAuthHeaders().put("X-Goog-Pageid", TestHelpers.getPageIdToken());
+        }
+    }
+
+    @After
+    public void tearDown() {
+        // The tests after go signed out
+        RetrofitOkHttpHelper.getAuthHeaders().clear();
+    }
+
+    /**
+     * Only the ones that take the sign-in: the others' answer is a signed out one
+     */
+    @Override
+    protected boolean isTested(AppClient client) {
+        return client.isAuthSupported();
     }
 
     @Test
